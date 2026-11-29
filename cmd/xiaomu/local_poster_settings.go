@@ -50,7 +50,7 @@ func (a *app) localPosterSettingsDialog(c *ui.Context) {
 		panel.Width(min(520, max(240, winW-32))).Padding(24).Gap(12).Radius(26).TextColor(p.text)
 		applyPane(panel, p, p.dialogMat)
 		applyDialogPanelPose(c, panel)
-		ui.Text(c, "封面设置").FontSize(22).Bold()
+		ui.Text(c, "封面设置").FontSize(dialogTitleFontSize).Bold()
 		submit := false
 		ui.Scroll(c).FillWidth().MaxHeight(max(120, winH-156)).Gap(10).ScrollbarStyle(appScrollbar).Children(func() {
 			if usesWorker {

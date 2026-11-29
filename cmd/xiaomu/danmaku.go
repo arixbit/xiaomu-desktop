@@ -1047,7 +1047,7 @@ func (a *app) danmakuOffsetControls(c *ui.Context) {
 		}
 		ui.Text(c, formatDanmakuOffset(s.offset)).FontSize(12).FontFeatures("tnum").TextColor(paletteFor(c).textMuted).
 			TextAlign(ui.End).Grow(1).ContentTransition(ctNumeric)
-		if glassButton(c, "重置").Label("重置弹幕时间偏移").Padding(5, 9).Disabled(s.offset == 0).Clicked() {
+		if glassButton(c, "重置").Label("重置弹幕时间偏移").FontSize(12).Padding(5, 9).Disabled(s.offset == 0).Clicked() {
 			s.offset = 0
 		}
 	})

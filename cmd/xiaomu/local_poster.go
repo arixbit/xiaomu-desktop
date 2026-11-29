@@ -409,7 +409,7 @@ func (a *app) localPosterDialog(c *ui.Context) {
 		applyPane(panel, p, p.dialogMat)
 		applyDialogPanelPose(c, panel)
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Text(c, "匹配封面").FontSize(21).Bold().Grow(1)
+			ui.Text(c, "匹配封面").FontSize(dialogTitleFontSize).Bold().Grow(1)
 			if glassButton(c, "关闭").Clicked() {
 				a.closeLocalPosterDialog()
 			}

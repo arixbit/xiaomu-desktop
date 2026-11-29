@@ -14,6 +14,8 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+const followingNewBadgeFontSize = 11
+
 // Favorites store a title and an optional site reference, never resolved media.
 // A title can be saved before its sources finish loading.
 type favoriteEntry struct {
@@ -363,7 +365,7 @@ func (a *app) homeFavoriteCard(c *ui.Context, e favoriteEntry, fixedWidth float3
 				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, e.Name).FontSize(13.5).Bold().TextColor(p.text).SingleLine()
 					if hasNew {
-						ui.Text(c, "有新集").Shrink(0).Padding(1.5, 6).Radius(5).FontSize(10).Bold().
+						ui.Text(c, "有新集").Shrink(0).Padding(1.5, 6).Radius(5).FontSize(followingNewBadgeFontSize).Bold().
 							Background(p.accent).TextColor(p.accentText).SingleLine()
 					} else if !hasHist {
 						ui.Text(c, "未开始").Shrink(0).Padding(1.5, 6).Radius(5).FontSize(10).
@@ -481,7 +483,7 @@ func (a *app) favoritesView(c *ui.Context) {
 			if !hasLib {
 				note = fmt.Sprintf("当前未添加片源 · 共追 %d 部剧仍保存在本机", len(a.favorites.entries))
 			}
-			ui.Text(c, note).FontSize(13).FontFeatures("tnum").TextColor(p.textMuted).Grow(1).ContentTransition(ctNumeric)
+			ui.Text(c, note).FontSize(listSummaryFontSize).FontFeatures("tnum").TextColor(p.textMuted).Grow(1).ContentTransition(ctNumeric)
 			if !hasLib {
 				if primaryButton(c, "添加片源").Clicked() {
 					a.openImportDialog()
@@ -539,7 +541,7 @@ func (a *app) favoriteGridCard(c *ui.Context, e favoriteEntry, hasLib bool) ui.E
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, e.Name).FontSize(15).Bold().TextColor(p.text).SingleLine()
 					if hasNew {
-						ui.Text(c, "有新集").Shrink(0).Padding(2, 7).Radius(5).FontSize(10.5).Bold().
+						ui.Text(c, "有新集").Shrink(0).Padding(2, 7).Radius(5).FontSize(followingNewBadgeFontSize).Bold().
 							Background(p.accent).TextColor(p.accentText).SingleLine()
 					}
 				})

@@ -885,7 +885,7 @@ func (a *app) importDialog(c *ui.Context) {
 			title = "更换片源"
 			hint = "粘贴新地址将替换当前片源，你的观看历史与追剧都会保留。"
 		}
-		ui.Text(c, title).FontSize(24).Bold()
+		ui.Text(c, title).FontSize(dialogTitleFontSize).Bold()
 		ui.Scroll(c).FillWidth().MaxHeight(max(float32(120), winH-176)).Gap(12).ScrollbarStyle(appScrollbar).Children(func() {
 			ui.Text(c, hint).TextColor(p.textMuted)
 			if ui.TextInput(c, &b.importURL).Label("配置地址").Placeholder("https://example.com/config.json").FillWidth().AutoFocus().Submitted() {

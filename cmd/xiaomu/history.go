@@ -686,7 +686,7 @@ func (a *app) historyView(c *ui.Context) {
 	}
 	ui.Column(c).Fill().Gap(12).Children(func() {
 		ui.Row(c).FillWidth().Padding(0, scrollGutter, 0, 0).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "观看记录仅保存在本机").FontSize(12.5).TextColor(p.textMuted).Grow(1)
+			ui.Text(c, "观看记录仅保存在本机").FontSize(listSummaryFontSize).TextColor(p.textMuted).Grow(1)
 			a.localPosterSettingsButton(c)
 			if a.historyClearButton(c) {
 				snapshot := append([]historyEntry(nil), h.entries...)

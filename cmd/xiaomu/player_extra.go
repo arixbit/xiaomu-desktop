@@ -1241,7 +1241,7 @@ func (a *app) subtitleDialog(c *ui.Context, p mediaPlayer) {
 						}
 						ui.Text(c, formatSubtitleDelay(a.playerExtra.subDelay)).FontSize(12).FontFeatures("tnum").
 							TextColor(pal.textMuted).TextAlign(ui.End).Grow(1).ContentTransition(ctNumeric)
-						if glassButton(c, "重置").Label("重置字幕偏移").Padding(5, 9).
+						if glassButton(c, "重置").Label("重置字幕偏移").FontSize(12).Padding(5, 9).
 							Disabled(!subActive || a.playerExtra.subDelay == 0).Clicked() {
 							a.resetSubtitleDelay(p)
 						}

@@ -781,7 +781,7 @@ func (a *app) liveView(c *ui.Context) {
 						if len(live.sources) > 1 {
 							countText = fmt.Sprintf("共 %d 个频道 · %d 个直播来源", len(live.channels), len(live.sources))
 						}
-						ui.Text(c, countText).FontSize(12).FontFeatures("tnum").TextColor(p.textFaint).SingleLine().ContentTransition(ctNumeric)
+						ui.Text(c, countText).FontSize(listSummaryFontSize).FontFeatures("tnum").TextColor(p.textFaint).SingleLine().ContentTransition(ctNumeric)
 					}
 				})
 			})
@@ -921,7 +921,7 @@ func (a *app) liveDialog(c *ui.Context) {
 			title = "更换直播源"
 			hint = "粘贴新地址将替换当前直播源，你的频道收藏都会保留。"
 		}
-		ui.Text(c, title).FontSize(24).Bold()
+		ui.Text(c, title).FontSize(dialogTitleFontSize).Bold()
 		ui.Scroll(c).FillWidth().MaxHeight(max(float32(120), winH-176)).Gap(12).ScrollbarStyle(appScrollbar).Children(func() {
 			ui.Text(c, hint).TextColor(p.textMuted)
 			if ui.TextInput(c, &live.input).Label("直播地址").Placeholder("https://example.com/channels.m3u").FillWidth().AutoFocus().Submitted() {

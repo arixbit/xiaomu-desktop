@@ -1,6 +1,7 @@
 package main
 
 import (
+	_ "embed"
 	"runtime"
 
 	"github.com/egoist/mygo/plugins/updater"
@@ -42,6 +43,13 @@ const (
 )
 
 var librarySearchIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15 15L21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`))
+
+// sidebarLogoSVG matches xiaomu-icon/xiaomu-icon-light.svg.
+//
+//go:embed assets/sidebar-logo.svg
+var sidebarLogoSVG []byte
+
+var sidebarLogo = ui.MustParseSVG(sidebarLogoSVG)
 
 func glassButton(c *ui.Context, label string) ui.Element {
 	p := paletteFor(c)
@@ -289,12 +297,26 @@ func (a *app) sidebar(c *ui.Context) {
 		side.DragWindow().Label("拖动窗口（侧边栏）")
 	}
 	side.Children(func() {
+		brandSize, brandGap, brandInset := float32(20), float32(8), float32(12)
+		titleBottom := float32(12)
+		if shortWin {
+			titleBottom = 6
+		}
 		if rail {
-			titleBottom := float32(10)
-			if shortWin {
-				titleBottom = 4
-			}
-			ui.Text(c, "小幕").FontSize(15).Bold().FillWidth().TextAlign(ui.Center).Padding(0, 0, titleBottom, 0)
+			brandSize, brandGap, brandInset = 14, 3, 0
+			titleBottom -= 2
+		}
+		brand := ui.Row(c.Key("sidebar-brand")).FillWidth().AlignItems(ui.Center).
+			Padding(0, brandInset, titleBottom, brandInset).Gap(brandGap)
+		if rail {
+			brand.Justify(ui.Center)
+		}
+		brand.Children(func() {
+			ui.Image(c, sidebarLogo).Size(brandSize, brandSize).Fit(ui.Contain).Shrink(0).PassThrough()
+			ui.Text(c, "小幕").FontSize(brandSize).Bold().SingleLine()
+		})
+
+		if rail {
 			rowH := float32(40)
 			if shortWin {
 				rowH = 32
@@ -328,11 +350,6 @@ func (a *app) sidebar(c *ui.Context) {
 			}
 			return
 		}
-		titleBottom := float32(12)
-		if shortWin {
-			titleBottom = 6
-		}
-		ui.Text(c, "小幕").FontSize(20).Bold().Padding(0, 12, titleBottom, 12)
 		hasNewFollow := a.hasAnyFollowingNew()
 		for _, tab := range tabs {
 			if tab.kind == routeSources {
@@ -702,7 +719,7 @@ func (a *app) linkDialog(c *ui.Context) {
 		panel.Width(520).MaxWidth(520).MaxHeight(max(float32(260), winH-32)).Padding(24).Gap(12).Radius(26).TextColor(p.text)
 		applyPane(panel, p, p.dialogMat)
 		applyDialogPanelPose(c, panel)
-		ui.Text(c, "打开链接").FontSize(24).Bold()
+		ui.Text(c, "打开链接").FontSize(dialogTitleFontSize).Bold()
 		hint := "粘贴视频直链（mp4 / m3u8）或夸克、UC、阿里云盘、百度网盘分享链接"
 		if mpvBackendSupported() || a.openMPV != nil {
 			hint = "粘贴视频直链（mp4 / m3u8 / rtsp / rtmp）或夸克、UC、阿里云盘、百度网盘分享链接"
