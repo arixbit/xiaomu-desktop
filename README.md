@@ -15,22 +15,29 @@ macOS 13+ · Apple Silicon / Intel · Windows 10/11 · x64 / ARM64 · [下载最
 ## 界面预览
 
 <p>
-  <a href="docs/screenshots/home.webp?raw=true"><img src="docs/screenshots/home.webp" alt="首页，展示继续观看、追剧和热播榜单" width="48%"></a>
-  <a href="docs/screenshots/detail.webp?raw=true"><img src="docs/screenshots/detail.webp" alt="影片详情页，展开来源、线路和分集" width="48%"></a>
+  <a href="docs/screenshots/1.png?raw=true"><img src="docs/screenshots/1.png" alt="首页，展示继续观看、追剧更新和热门榜单" width="48%"></a>
+  <a href="docs/screenshots/2.png?raw=true"><img src="docs/screenshots/2.png" alt="直播页，按分组浏览频道" width="48%"></a>
 </p>
 <p>
-  <a href="docs/screenshots/player.webp?raw=true"><img src="docs/screenshots/player.webp" alt="播放器，右侧显示来源、线路和选集" width="49%"></a>
-  <a href="docs/screenshots/danmaku.webp?raw=true"><img src="docs/screenshots/danmaku.webp" alt="弹幕播放，展示滚动弹幕、进度条高能密度曲线与播放控制栏" width="47%"></a>
+  <a href="docs/screenshots/6.png?raw=true"><img src="docs/screenshots/6.png" alt="弹幕播放，展示滚动弹幕和进度条高能密度曲线" width="48%"></a>
+  <a href="docs/screenshots/7.png?raw=true"><img src="docs/screenshots/7.png" alt="点播播放页，右侧显示选集和片头片尾跳过设置" width="48%"></a>
 </p>
 
-点击截图查看原尺寸。截图展示了导入配置后的界面，播放内容来自用户自备的片源。
+点击截图查看原图。截图涵盖点播、直播和本地播放，播放内容来自用户自备的片源或本地文件。
 
 <details>
-<summary>更多界面截图（2 张）</summary>
+<summary>更多界面截图（5 张）</summary>
 
 <p>
-  <a href="docs/screenshots/search.webp?raw=true"><img src="docs/screenshots/search.webp" alt="跨站搜索结果，影片卡片显示来源数量" width="48%"></a>
-  <a href="docs/screenshots/history.webp?raw=true"><img src="docs/screenshots/history.webp" alt="本机播放历史和续播进度" width="48%"></a>
+  <a href="docs/screenshots/3.png?raw=true"><img src="docs/screenshots/3.png" alt="播放历史，按日期展示观看记录和续播进度" width="48%"></a>
+  <a href="docs/screenshots/4.png?raw=true"><img src="docs/screenshots/4.png" alt="追剧页，展示收藏剧集和更新状态" width="48%"></a>
+</p>
+<p>
+  <a href="docs/screenshots/8.png?raw=true"><img src="docs/screenshots/8.png" alt="本地视频播放，右侧展开同目录文件列表" width="48%"></a>
+  <a href="docs/screenshots/9.png?raw=true"><img src="docs/screenshots/9.png" alt="本地视频播放，悬停进度条查看画面预览" width="48%"></a>
+</p>
+<p>
+  <a href="docs/screenshots/5.png?raw=true"><img src="docs/screenshots/5.png" alt="播放器基础界面，底部显示进度条和播放控件" width="100%"></a>
 </p>
 
 </details>
