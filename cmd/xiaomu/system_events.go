@@ -27,8 +27,8 @@ var playableFileExts = map[string]bool{
 	".m3u8": true,
 }
 
-// mpvExtraFileExts are additional container extensions handled natively when
-// mygo-player (libmpv) is supported on the current platform.
+// mpvExtraFileExts are additional container extensions accepted as local
+// files (file dialog, drag-and-drop, CLI, and OnOpenFile).
 var mpvExtraFileExts = map[string]bool{
 	".mkv":  true,
 	".webm": true,
@@ -54,10 +54,7 @@ var subtitleFileExts = map[string]bool{
 }
 
 func playableFileExtensions() []string {
-	if mpvBackendSupported() {
-		return []string{"mp4", "mkv", "mov", "m4v", "m3u8", "webm", "flv", "ts", "m2ts", "avi", "wmv", "mpg", "mpeg", "rmvb", "3gp", "ogv"}
-	}
-	return []string{"mp4", "mov", "m4v", "m3u8"}
+	return []string{"mp4", "mkv", "mov", "m4v", "m3u8", "webm", "flv", "ts", "m2ts", "avi", "wmv", "mpg", "mpeg", "rmvb", "3gp", "ogv"}
 }
 
 func subtitleFileExtensions() []string {
@@ -66,10 +63,7 @@ func subtitleFileExtensions() []string {
 
 func isPlayableFile(path string) bool {
 	ext := strings.ToLower(filepath.Ext(path))
-	if playableFileExts[ext] {
-		return true
-	}
-	return mpvBackendSupported() && mpvExtraFileExts[ext]
+	return playableFileExts[ext] || mpvExtraFileExts[ext]
 }
 
 func isSubtitleFile(path string) bool {
@@ -335,11 +329,7 @@ func (a *app) openLocalFileWithSubtitles(path string, subtitles []string) bool {
 
 func (a *app) openLocalFileAt(path string, subtitles []string, at time.Duration, keepPanel bool) bool {
 	if !isPlayableFile(path) {
-		if mpvBackendSupported() {
-			a.status = "小幕不支持打开该文件格式，请选择常见视频文件（如 mp4、mkv、mov、ts、flv 等）"
-		} else {
-			a.status = "小幕只能打开 mp4、mov、m4v 或 m3u8 视频文件"
-		}
+		a.status = "小幕不支持打开该文件格式，请选择常见视频文件（如 mp4、mkv、mov、ts、flv 等）"
 		return false
 	}
 	open, touched := a.panelOpen, a.panelTouched
