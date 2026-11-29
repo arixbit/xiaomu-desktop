@@ -78,11 +78,11 @@ func TestBrowserFlow(t *testing.T) {
 		return nil, nil
 	}
 	tt := ui.NewTester(a.view, 960, 640)
-	if !tt.HasText("添加片源，开始观看") {
-		t.Fatalf("first launch should ask for a source: %v", tt.Texts())
+	if !tt.HasText("开始播放") || !tt.HasText("本地视频和视频链接无需先导入片源。") {
+		t.Fatalf("first launch should explain the available playback paths: %v", tt.Texts())
 	}
-	if !tt.HasText("地址只保存在本机。") {
-		t.Fatalf("first launch should explain local storage: %v", tt.Texts())
+	if _, ok := tt.Find("配置地址"); ok {
+		t.Fatal("welcome should ask for the config address only after opening import")
 	}
 	if brand, ok := tt.Find("小幕"); !ok || brand.Y < 50 {
 		t.Fatalf("sidebar overlaps the macOS title bar: rect=%+v found=%v texts=%v", brand, ok, tt.Texts())
@@ -93,9 +93,22 @@ func TestBrowserFlow(t *testing.T) {
 			t.Fatalf("click %q: %v; status %s; texts %v", label, err, a.status, tt.Texts())
 		}
 	}
-	click("配置地址")
-	tt.Type(srv.URL + "/depot.json")
+	click("导入片源")
+	if !a.browser.importOpen || !tt.Focused("配置地址") {
+		t.Fatalf("welcome import did not open and focus the config dialog: %v", tt.Texts())
+	}
+	tt.Type(srv.URL + "/missing.json")
 	click("导入")
+	if !a.browser.importOpen || a.browser.importErr == "" || a.library.root != nil {
+		t.Fatalf("failed import left the config dialog or changed the library: open=%v error=%q", a.browser.importOpen, a.browser.importErr)
+	}
+	click("配置地址")
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type(srv.URL + "/depot.json")
+	tt.Key(0, ui.KeyEnter)
+	if a.browser.importOpen {
+		t.Fatalf("successful import left the config dialog open: %s", a.browser.importErr)
+	}
 	if len(a.library.feed.items) != 1 || a.browser.session != nil {
 		t.Fatalf("import did not populate recommendations automatically: items=%d status=%s", len(a.library.feed.items), a.status)
 	}
@@ -177,7 +190,7 @@ func TestBrowserFlow(t *testing.T) {
 		t.Fatal("removing the source kept its library")
 	}
 	click("首页")
-	if !tt.HasText("添加片源，开始观看") {
+	if !tt.HasText("开始播放") {
 		t.Fatalf("home did not return to the welcome: %v", tt.Texts())
 	}
 }

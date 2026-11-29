@@ -321,8 +321,7 @@ func (a *app) sidebar(c *ui.Context) {
 				a.openLocalFileDialog()
 			}
 			if railIconButton(c, navIconLink, "打开链接", "粘贴视频直链或网盘分享链接", btnH).Clicked() {
-				a.linkErr = ""
-				a.linkOpen = true
+				a.openLinkDialog()
 			}
 			if updateRailButton(c, a.availableUpdate, btnH).Clicked() {
 				updater.CheckForUpdates()
@@ -365,8 +364,7 @@ func (a *app) sidebar(c *ui.Context) {
 			a.openLocalFileDialog()
 		}
 		if openLinkBtn.Clicked() {
-			a.linkErr = ""
-			a.linkOpen = true
+			a.openLinkDialog()
 		}
 		if updBtn.Clicked() {
 			updater.CheckForUpdates()
@@ -688,6 +686,11 @@ func (a *app) statusView(c *ui.Context) {
 			}
 		}
 	})
+}
+
+func (a *app) openLinkDialog() {
+	a.linkErr = ""
+	a.linkOpen = true
 }
 
 // linkDialog plays one address the user pastes, without a library.
