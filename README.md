@@ -19,25 +19,26 @@ macOS 13+ · Apple Silicon / Intel · Windows 10/11 · x64 / ARM64 · [下载最
   <a href="docs/screenshots/2.png?raw=true"><img src="docs/screenshots/2.png" alt="直播页，按分组浏览频道" width="48%"></a>
 </p>
 <p>
-  <a href="docs/screenshots/6.png?raw=true"><img src="docs/screenshots/6.png" alt="弹幕播放，展示滚动弹幕和进度条高能密度曲线" width="48%"></a>
-  <a href="docs/screenshots/7.png?raw=true"><img src="docs/screenshots/7.png" alt="点播播放页，右侧显示选集和片头片尾跳过设置" width="48%"></a>
+  <a href="docs/screenshots/3.png?raw=true"><img src="docs/screenshots/3.png" alt="影片详情页，展示影片简介、片源和分集" width="48%"></a>
+  <a href="docs/screenshots/4.png?raw=true"><img src="docs/screenshots/4.png" alt="弹幕播放，展示滚动弹幕和进度条高能密度曲线" width="48%"></a>
 </p>
 
 点击截图查看原图。截图涵盖点播、直播和本地播放，播放内容来自用户自备的片源或本地文件。
 
 <details>
-<summary>更多界面截图（5 张）</summary>
+<summary>更多界面截图（6 张）</summary>
 
 <p>
-  <a href="docs/screenshots/3.png?raw=true"><img src="docs/screenshots/3.png" alt="播放历史，按日期展示观看记录和续播进度" width="48%"></a>
-  <a href="docs/screenshots/4.png?raw=true"><img src="docs/screenshots/4.png" alt="追剧页，展示收藏剧集和更新状态" width="48%"></a>
+  <a href="docs/screenshots/6.png?raw=true"><img src="docs/screenshots/6.png" alt="播放器基础界面，底部显示进度条和播放控件" width="48%"></a>
+  <a href="docs/screenshots/8.png?raw=true"><img src="docs/screenshots/8.png" alt="点播播放页，右侧显示选集和片头片尾跳过设置" width="48%"></a>
 </p>
 <p>
-  <a href="docs/screenshots/8.png?raw=true"><img src="docs/screenshots/8.png" alt="本地视频播放，右侧展开同目录文件列表" width="48%"></a>
-  <a href="docs/screenshots/9.png?raw=true"><img src="docs/screenshots/9.png" alt="本地视频播放，悬停进度条查看画面预览" width="48%"></a>
+  <a href="docs/screenshots/9.png?raw=true"><img src="docs/screenshots/9.png" alt="本地视频播放，右侧展开同目录文件列表" width="48%"></a>
+  <a href="docs/screenshots/10.png?raw=true"><img src="docs/screenshots/10.png" alt="本地视频播放，悬停进度条查看画面预览" width="48%"></a>
 </p>
 <p>
-  <a href="docs/screenshots/5.png?raw=true"><img src="docs/screenshots/5.png" alt="播放器基础界面，底部显示进度条和播放控件" width="100%"></a>
+  <a href="docs/screenshots/11.png?raw=true"><img src="docs/screenshots/11.png" alt="播放历史，按日期展示观看记录和续播进度" width="48%"></a>
+  <a href="docs/screenshots/12.png?raw=true"><img src="docs/screenshots/12.png" alt="追剧页，展示收藏剧集和更新状态" width="48%"></a>
 </p>
 
 </details>
