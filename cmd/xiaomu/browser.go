@@ -778,33 +778,87 @@ func emptyStateWithAction(c *ui.Context, title, hint, actionLabel string, onActi
 
 // welcomeView is the home page before any source was imported.
 func (a *app) welcomeView(c *ui.Context) {
-	b := &a.browser
 	p := paletteFor(c)
-	ui.Column(c).Fill().Center().Children(func() {
-		box := ui.Column(c).Width(540).MaxWidth(540).Padding(30).Gap(18).Radius(30)
-		applyPane(box, p, p.paneMat)
-		box.Children(func() {
-			ui.Text(c, "添加片源，开始观看").FontSize(30).Bold()
-			ui.Text(c, "小幕不内置任何片源。粘贴你自己的配置地址，影片和直播就会出现在这里。地址只保存在本机。").
-				TextColor(p.textMuted)
-			if ui.TextInput(c, &b.configURL).Label("配置地址").Placeholder("https://example.com/config.json").FillWidth().Submitted() {
-				a.loadConfig(b.configURL)
-			}
-			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "自动识别影视配置与直播频道表，也可直接拖入本地视频。").FontSize(13).TextColor(p.textMuted).Grow(1)
-				if glassButton(c, "打开本地视频").Clicked() {
-					a.openLocalFileDialog()
-				}
-				importLabel := "导入"
-				if a.running(jobConfig) {
-					importLabel = "导入中…"
-				}
-				if primaryButton(c, importLabel).Disabled(a.running(jobConfig)).Clicked() {
-					a.loadConfig(b.configURL)
-				}
+	winW, winH := c.Size()
+	compact := winW < sidebarCompactAt || winH < 540
+	padding, gap, titleSize := float32(23), float32(12), float32(28)
+	if compact {
+		padding, gap, titleSize = 15, 8, 23
+	}
+
+	zone := ui.Box(c.Key("welcome-drop")).Fill()
+	dragging := zone.FileDragOver()
+	if files := zone.DroppedFiles(); len(files) > 0 {
+		a.handleDroppedFiles(files)
+	}
+	zone.Children(func() {
+		ui.Column(c).Fill().Padding(8, 12).Center().Children(func() {
+			box := ui.Column(c).FillWidth().MaxWidth(560).Padding(padding).Gap(gap).Radius(padding)
+			applyPane(box, p, p.paneMat)
+			box.Children(func() {
+				ui.Column(c).Gap(3).FillWidth().Children(func() {
+					ui.Text(c, "开始播放").FontSize(titleSize).Bold()
+					ui.Text(c, "本地视频和视频链接无需先导入片源。").FontSize(13).TextColor(p.textMuted)
+				})
+				ui.Column(c).FillWidth().Gap(5).Children(func() {
+					if welcomeAction(c, p, navIconFile, "打开本地视频", "选择文件，或拖入视频", compact, true).Clicked() {
+						a.openLocalFileDialog()
+					}
+					if welcomeAction(c, p, navIconLink, "打开视频链接", "粘贴视频直链或网盘分享链接", compact, false).Clicked() {
+						a.openLinkDialog()
+					}
+					if welcomeAction(c, p, navIconSources, "导入片源", "添加自备的影视配置或 IPTV 列表", compact, false).Clicked() {
+						a.openImportDialog()
+					}
+				})
 			})
 		})
+		if dragging {
+			ui.Column(c).Absolute().Top(6).Right(6).Bottom(6).Left(6).Center().Gap(10).
+				Radius(16).Background(p.dialogScrim).Border(2, p.accentBorder).PassThrough().Children(func() {
+				ui.Icon(c, navIconFile).Size(28, 28).TextColor(p.accentLightText).PassThrough()
+				ui.Text(c, "松开以打开本地视频").FontSize(22).Bold().TextColor(p.text).PassThrough()
+			})
+		}
 	})
+}
+
+func welcomeAction(c *ui.Context, p appPalette, icon *ui.SVG, title, detail string, compact, primary bool) ui.Element {
+	height := float32(58)
+	if compact {
+		height = 49
+	}
+	btn := ui.ButtonBase(c.Key("welcome-"+title)).FillWidth().MinHeight(height).Padding(5, 10).Gap(10).
+		Justify(ui.Start).Radius(10).Cursor(ui.CursorPointer).Label(title).Description(detail).
+		FocusRingColor(p.accent).FocusRingOffset(0)
+	bg, border, iconBg, iconFg := p.surfaceSubtle, ui.Transparent, p.controlBg, p.textMuted
+	if btn.Hovered() {
+		bg, border = p.surfaceHover, p.borderControl
+	}
+	if primary {
+		bg, border, iconBg, iconFg = p.accentSoft, p.accentBorder, p.accentBorder, p.accentText
+		if btn.Hovered() {
+			border = p.accentHover
+		}
+	}
+	btn.Background(btn.AnimateColor("welcome-bg", bg, animColor)).
+		Border(1, btn.AnimateColor("welcome-border", border, animColor))
+	applyPressPose(btn)
+	btn.Children(func() {
+		ui.Column(c).Size(32, 32).Shrink(0).Center().Radius(8).Background(iconBg).PassThrough().Children(func() {
+			ui.Icon(c, icon).Size(17, 17).TextColor(iconFg).PassThrough()
+		})
+		ui.Column(c).Grow(1).MinWidth(0).Gap(2).PassThrough().Children(func() {
+			ui.Text(c, title).FontSize(15).Bold().TextColor(p.text).PassThrough()
+			ui.Text(c, detail).FontSize(12).TextColor(p.textMuted).PassThrough()
+		})
+		if primary && !compact {
+			ui.Text(c, openFileShortcutHint()).FontSize(11).TextColor(p.accentLightText).
+				Padding(2, 5).Radius(4).Border(1, p.accentBorder).SingleLine().PassThrough()
+		}
+		ui.Icon(c, iconChevronRight).Size(15, 15).TextColor(p.textMuted).PassThrough()
+	})
+	return btn
 }
 
 func (a *app) importDialog(c *ui.Context) {
@@ -826,12 +880,12 @@ func (a *app) importDialog(c *ui.Context) {
 		applyPane(panel, p, p.dialogMat)
 		applyDialogPanelPose(c, panel)
 		title := "添加片源"
-		hint := "粘贴影视配置或直播频道表地址（自动识别），导入后即可全库搜索与观看。"
+		hint := "粘贴影视配置或直播频道表地址。小幕会自动识别类型，地址只保存在本机。"
 		if a.library.root != nil {
 			title = "更换片源"
 			hint = "粘贴新地址将替换当前片源，你的观看历史与追剧都会保留。"
 		}
-		ui.Text(c, title).FontSize(24).Bold()
+		ui.Text(c, title).FontSize(dialogTitleFontSize).Bold()
 		ui.Scroll(c).FillWidth().MaxHeight(max(float32(120), winH-176)).Gap(12).ScrollbarStyle(appScrollbar).Children(func() {
 			ui.Text(c, hint).TextColor(p.textMuted)
 			if ui.TextInput(c, &b.importURL).Label("配置地址").Placeholder("https://example.com/config.json").FillWidth().AutoFocus().Submitted() {

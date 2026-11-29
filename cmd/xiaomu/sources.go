@@ -198,7 +198,7 @@ func (a *app) sourcesView(c *ui.Context) {
 			applyInnerSurface(banner, p, 9).Children(func() {
 				loadingIndicator(c, 12, p.accent)
 				ui.Text(c, fmt.Sprintf("测速中 %d/%d…", a.speedTest.done, a.speedTest.total)).
-					FontSize(12.5).FontFeatures("tnum").TextColor(p.textMuted).ContentTransition(ctNumeric)
+					FontSize(listSummaryFontSize).FontFeatures("tnum").TextColor(p.textMuted).ContentTransition(ctNumeric)
 				if a.speedTest.total > 0 {
 					ui.Progress(c, float64(a.speedTest.done)/float64(a.speedTest.total)).Grow(1).Label("测速进度")
 				}
@@ -284,7 +284,7 @@ func (a *app) sourcesVODTab(c *ui.Context, stats sourcesSiteStats) {
 							}
 						})
 					})
-					ui.Text(c, "点击站点直接进入分类浏览").FontSize(12).TextColor(p.textFaint)
+					ui.Text(c, "点击站点直接进入分类浏览").FontSize(listSummaryFontSize).TextColor(p.textFaint)
 				})
 
 				renderedSites := 0

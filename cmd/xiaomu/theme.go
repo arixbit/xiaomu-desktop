@@ -86,6 +86,11 @@ var (
 
 const scrollGutter float32 = 14
 
+const (
+	dialogTitleFontSize = 24
+	listSummaryFontSize = 12.5
+)
+
 // appDarkTheme returns Xiaomu's always-dark cinema theme accented with warm
 // coral while preserving desktop accessibility preferences (HighContrast, TextScale).
 func appDarkTheme(c *ui.Context) *ui.Theme {

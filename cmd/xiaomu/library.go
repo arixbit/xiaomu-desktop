@@ -723,7 +723,7 @@ func (a *app) scanBar(c *ui.Context, s *libraryScan) {
 		if s.running {
 			loadingIndicator(c.Key("scan-spinner"), 13, p.accent)
 		}
-		ui.Text(c, s.summary()).FontSize(12.5).FontFeatures("tnum").TextColor(p.textMuted).
+		ui.Text(c, s.summary()).FontSize(listSummaryFontSize).FontFeatures("tnum").TextColor(p.textMuted).
 			SingleLine().Grow(1).MinWidth(0).ContentTransition(ctNumeric)
 		if s.running {
 			value := -1.0

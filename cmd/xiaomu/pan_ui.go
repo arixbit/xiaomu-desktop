@@ -231,7 +231,7 @@ func (a *app) panAuthPromptDialog(c *ui.Context) {
 		panel.Width(520).MaxWidth(520).Padding(26).Gap(14).Radius(26).TextColor(pal.text)
 		applyPane(panel, pal, pal.dialogMat)
 		applyDialogPanelPose(c, panel)
-		ui.Text(c, "需要登录"+p.Label()).FontSize(22).Bold()
+		ui.Text(c, "需要登录"+p.Label()).FontSize(dialogTitleFontSize).Bold()
 		if a.panUI.promptReason != "" {
 			ui.Text(c, a.panUI.promptReason).TextColor(pal.textMuted)
 		}

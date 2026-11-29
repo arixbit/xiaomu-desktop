@@ -86,7 +86,7 @@ func TestDialogValidationErrorsStayInsideDialogWithoutStaleToast(t *testing.T) {
 	tt := ui.NewTester(a.view, 1120, 760)
 
 	// 1. Link dialog error stays inside dialog; canceling leaves no global status toast.
-	if err := tt.Click("打开链接"); err != nil {
+	if err := tt.Click("打开视频链接"); err != nil {
 		t.Fatal(err)
 	}
 	if !tt.Focused("地址") {
@@ -106,15 +106,21 @@ func TestDialogValidationErrorsStayInsideDialogWithoutStaleToast(t *testing.T) {
 	}
 
 	// 2. Import dialog auto-focuses input and keeps empty-URL error inside dialog.
-	a.browser.importOpen = true
-	tt.Frame()
+	if err := tt.Click("导入片源"); err != nil {
+		t.Fatal(err)
+	}
 	if !tt.Focused("配置地址") {
 		t.Fatal("opening import dialog should auto-focus config URL input")
 	}
-	a.loadConfig("")
-	tt.Frame()
+	tt.Key(0, ui.KeyEnter)
 	if a.browser.importErr == "" || a.status != "" {
 		t.Fatalf("import dialog error leaked into global status: importErr=%q status=%q", a.browser.importErr, a.status)
+	}
+	if err := tt.Click("取消"); err != nil {
+		t.Fatal(err)
+	}
+	if a.browser.importOpen || a.browser.importErr != "" || a.library.root != nil {
+		t.Fatalf("canceling import should return to the unconfigured home: open=%v error=%q", a.browser.importOpen, a.browser.importErr)
 	}
 }
 

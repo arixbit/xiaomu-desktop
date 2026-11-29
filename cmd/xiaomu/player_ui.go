@@ -2554,7 +2554,7 @@ func (a *app) speedControls(c *ui.Context, p mediaPlayer) {
 	keyedPopover(c, "pop-speed", btn, &a.playerPopovers.speed, func(panel ui.Element) {
 		stylePlayerPopoverPanel(panel, 240).
 			AttachTo(btn, ui.AnchorTopEnd, ui.AnchorBottomEnd).Margin(0, 0, a.popoverDockOffset(p), 0).AttachEdgeMargin(12)
-		ui.Text(c, "播放倍速").FontSize(13).Bold()
+		ui.Text(c, "播放倍速").FontSize(14).Bold()
 		ui.Row(c).FillWidth().Wrap().Gap(6).Children(func() {
 			for _, choice := range playerSpeedChoices {
 				active := math.Abs(rate-choice) < 0.01
