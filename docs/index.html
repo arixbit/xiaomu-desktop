@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>小幕 Xiaomu — 全格式原生多源影视播放器</title>
-<meta name="description" content="小幕是一款面向 macOS 与 Windows（x64 / ARM64）的原生多源影视播放器：内置 libmpv 全格式硬解、弹幕、聚合网盘/AList、本地视频续播连播、IPTV 直播、豆瓣热播与跨站搜索。免费开源。">
+<title>小幕 Xiaomu — 原生多源桌面播放器</title>
+<meta name="description" content="小幕是一款支持 macOS 和 Windows 的免费开源桌面播放器。导入自备的 TVBox 配置和 IPTV 列表，打开网盘分享或本地视频，使用跨站搜索、弹幕、字幕、续播和追剧。">
 <link rel="icon" href="assets/icon.svg">
 <link rel="stylesheet" href="assets/style.css">
 </head>
@@ -31,8 +31,8 @@
     <div class="wrap hero-inner">
       <img class="hero-icon" src="assets/icon.svg" alt="小幕图标" width="96" height="96">
       <h1>小幕 <span class="latin">Xiaomu</span></h1>
-      <p class="tagline">一个入口，聚合你的所有片源。</p>
-      <p class="lede">原生桌面全格式多源影视播放器。导入自己的 TVBox 配置、网盘/AList、IPTV 直播，或直接打开本地视频，弹幕、多音轨字幕、续播与追剧一步到位。</p>
+      <p class="tagline">原生多源桌面播放器</p>
+      <p class="lede">导入自备的 TVBox 配置和 IPTV 列表，或直接打开视频链接、网盘分享和本地文件。支持跨站搜索、弹幕、多音轨、字幕、续播和追剧。</p>
       <div class="cta">
         <a class="btn btn-primary" href="#install">免费下载（macOS / Windows）</a>
         <a class="btn btn-ghost" href="https://github.com/arixbit/xiaomu-desktop/releases/latest">GitHub Releases</a>
@@ -49,11 +49,11 @@
   <section id="features" class="section">
     <div class="wrap">
       <h2>功能</h2>
-      <p class="section-intro">原生界面与全格式硬解播放结合，看片、追剧、刷弹幕与看本地剧集不用来回切换。</p>
+      <p class="section-intro">在原生桌面界面里搜索片源、播放本地视频、看直播和追剧。</p>
       <div class="grid">
         <article class="card">
-          <h3>全格式硬解与桌面播控</h3>
-          <p>集成 <code>mygo-player</code>（<code>libmpv</code>，零 cgo），原生直解 MKV、MP4、MOV、WebM、FLV、TS、AVI 等容器；支持多音轨、字幕偏移/样式与在线匹配、置顶迷你小窗（<code>T</code>）、画面比例/旋转、单集循环、长按 2× 倍速、截图与定时关闭。</p>
+          <h3>多格式播放与桌面播控</h3>
+          <p>通过 <code>mygo-player</code>（<code>libmpv</code>，零 cgo）播放 MKV、MP4、MOV、WebM、FLV、TS、AVI 等常见容器，支持硬件解码、多音轨、字幕偏移/样式与在线匹配、置顶迷你小窗（<code>T</code>）、画面比例/旋转、单集循环、长按 2× 倍速、截图与定时关闭。</p>
         </article>
         <article class="card">
           <h3>原生弹幕播放</h3>
@@ -73,15 +73,15 @@
         </article>
         <article class="card">
           <h3>继续观看与追剧提醒</h3>
-          <p>首页顶部展示最近 6 部的海报、分集和进度，点击直接断点续播；收藏剧集自动检查新集并发系统通知，每部剧可单独设定片头片尾跳过秒数。</p>
+          <p>首页顶部展示最近 6 部的海报、分集和进度，点击即可续播。加载片源后检查追剧更新，发现新集时可发送系统通知。每部剧可单独设置片头片尾跳过时长。</p>
         </article>
         <article class="card">
           <h3>IPTV 直播、节目单与回看</h3>
-          <p>支持 M3U/M3U8、TXT 频道表与 TVBox 附带直播，渲染台标、收藏置顶与上次频道一键恢复；内置 XMLTV / DIYP 节目单与往期回看，<code>libmpv</code> 后端原生支持 HLS、HTTP-FLV、RTSP 与 RTMP。</p>
+          <p>支持 M3U/M3U8、TXT 频道表和 TVBox 直播，可显示台标、收藏频道和恢复上次观看。可读取直播源提供的 XMLTV / DIYP 节目单，并在支持回看的频道播放往期节目。<code>libmpv</code> 后端支持 HLS、HTTP-FLV、RTSP 和 RTMP。</p>
         </article>
         <article class="card">
           <h3>系统原生集成</h3>
-          <p>支持全格式视频文件关联双击打开与 <code>xiaomu://</code> 链接播放或搜索；控制中心显示正在播放信息，支持媒体键暂停、切集与切频道，播放期间自动防熄屏。</p>
+          <p>可双击打开已关联的常见视频文件，也可通过 <code>xiaomu://</code> 链接打开应用播放或搜索。系统媒体控件显示正在播放的信息，支持媒体键暂停、切集与切频道，播放期间自动防熄屏。</p>
         </article>
         <article class="card">
           <h3>应用内签名更新</h3>
@@ -129,7 +129,7 @@
   <section id="install" class="section">
     <div class="wrap">
       <h2>下载与安装</h2>
-      <p class="section-intro">选择你的桌面平台下载最新版，均附带 <code>SHA256SUMS</code> 校验文件与全格式 <code>libmpv</code> 播放组件。</p>
+      <p class="section-intro">选择你的桌面平台下载最新版。安装包内置 <code>libmpv</code> 播放组件，下载页提供 <code>SHA256SUMS</code> 校验文件。</p>
       <div class="install-grid">
         <div class="platform-card">
           <h3>macOS（13+ Apple Silicon / Intel）</h3>
