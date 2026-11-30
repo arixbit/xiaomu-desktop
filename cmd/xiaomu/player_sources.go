@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -138,7 +139,7 @@ func (a *app) switchSourceInternal(item library.Item, isRetry bool) {
 				a.failureUI.copySeq++
 				a.failureUI.copied = false
 				a.failureUI.copyFailed = false
-				if a.continueRouteWalk("这个来源没有提供可播放线路") {
+				if a.continueRouteWalk(errors.New("这个来源没有提供可播放线路")) {
 					return
 				}
 				choice.failed = true
@@ -168,7 +169,7 @@ func (a *app) switchSourceInternal(item library.Item, isRetry bool) {
 					return
 				}
 			}
-			if a.continueRouteWalk("未匹配当前分集") {
+			if a.continueRouteWalk(errors.New("未匹配当前分集")) {
 				return
 			}
 			a.failureUI.retrying = false
@@ -187,7 +188,7 @@ func (a *app) switchSourceInternal(item library.Item, isRetry bool) {
 		a.failureUI.copied = false
 		a.failureUI.copyFailed = false
 		_ = a.sourceMemory.record(t.name, item, "", 0, false, time.Now())
-		if a.continueRouteWalk(jobError("读取来源", err)) {
+		if a.continueRouteWalk(err) {
 			return
 		}
 		choice.failed = true
@@ -259,7 +260,7 @@ func (a *app) playPanelEpisodeInternal(line int, episode catalog.Episode, at tim
 		choice.message = "正在解析分集…"
 	}
 	start := time.Now()
-	fail := func(message string) {
+	fail := func(cause error, message string) {
 		if a.panelChoice != choice {
 			return
 		}
@@ -268,7 +269,17 @@ func (a *app) playPanelEpisodeInternal(line int, episode catalog.Episode, at tim
 		a.failureUI.copySeq++
 		a.failureUI.copied = false
 		a.failureUI.copyFailed = false
-		if a.continueRouteWalk(message) {
+		if a.routeWalk.canAdvance(cause) {
+			a.routeWalk.tried[routeTryKey(choice.item, name)] = struct{}{}
+			if next, matched, ok := a.nextWalkLine(choice.item, choice.detail, line, episode); ok {
+				a.routeWalk.hops++
+				a.panelSource = next
+				a.announceRouteHop(choice.detail.Sources[next].Name, false)
+				a.playPanelEpisodeInternal(next, matched, at, false)
+				return
+			}
+		}
+		if a.continueRouteWalk(cause) {
 			return
 		}
 		choice.failed = true
@@ -295,7 +306,7 @@ func (a *app) playPanelEpisodeInternal(line int, episode catalog.Episode, at tim
 			}
 			a.flushHistory()
 			if !a.openEpisodeMedia(play) {
-				fail(a.status)
+				fail(errors.New(a.status), a.status)
 				return
 			}
 			t := a.title
@@ -322,6 +333,6 @@ func (a *app) playPanelEpisodeInternal(line int, episode catalog.Episode, at tim
 			}
 		}}, nil
 	}, func(err error) {
-		fail(jobError("解析分集", err))
+		fail(err, jobError("解析分集", err))
 	})
 }
