@@ -146,12 +146,23 @@ type mpvMediaPlayer struct {
 	closed bool
 }
 
-func openMPVPlayer(target string, opts mpvplayer.OpenOptions) (*mpvMediaPlayer, error) {
+func mpvMainPlayerOptions() mpvplayer.Options {
+	preventSleep := false
+	pauseOnLock := false
 	// Leave HWDec empty so mygo-player chooses its platform-optimal default
 	// (HWDecAutoSafe / VideoToolbox on macOS, HWDecAutoCopy / D3D11VA on Windows).
-	p, err := mpvplayer.New(mpvplayer.Options{
-		Volume: 100,
-	})
+	// Disable mygo-player's built-in power hooks: Xiaomu's playbackPower owns
+	// display wake assertions (including HLS near-EOF release), and an external
+	// pause bypassing mpvMediaPlayer.Pause() would desync Playing() state.
+	return mpvplayer.Options{
+		Volume:            100,
+		PreventSleep:      &preventSleep,
+		PauseOnLockScreen: &pauseOnLock,
+	}
+}
+
+func openMPVPlayer(target string, opts mpvplayer.OpenOptions) (*mpvMediaPlayer, error) {
+	p, err := mpvplayer.New(mpvMainPlayerOptions())
 	if err != nil {
 		return nil, err
 	}
