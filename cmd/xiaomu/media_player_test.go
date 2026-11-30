@@ -269,3 +269,41 @@ func TestFormatTrackLabels(t *testing.T) {
 		t.Fatalf("displayTrackLang(mul) = %q, want empty", got)
 	}
 }
+
+func TestMPVOptionsDisableConflictingV06Defaults(t *testing.T) {
+	mainOpts := mpvMainPlayerOptions()
+	if mainOpts.Volume != 100 {
+		t.Fatalf("main Volume = %v, want 100", mainOpts.Volume)
+	}
+	if mainOpts.PreventSleep == nil || *mainOpts.PreventSleep {
+		t.Fatalf("main PreventSleep = %v, want explicit false (owned by playbackPower)", mainOpts.PreventSleep)
+	}
+	if mainOpts.PauseOnLockScreen == nil || *mainOpts.PauseOnLockScreen {
+		t.Fatalf("main PauseOnLockScreen = %v, want explicit false (avoids Playing() desync)", mainOpts.PauseOnLockScreen)
+	}
+
+	remotePreview := mpvSeekPreviewOptions(false, nil)
+	if remotePreview.KeepOpen == nil || !*remotePreview.KeepOpen {
+		t.Fatalf("preview KeepOpen = %v, want true", remotePreview.KeepOpen)
+	}
+	if !remotePreview.StartMuted || remotePreview.AudioOutput != "null" {
+		t.Fatalf("preview audio opts: StartMuted=%v AudioOutput=%q", remotePreview.StartMuted, remotePreview.AudioOutput)
+	}
+	if remotePreview.PreventSleep == nil || *remotePreview.PreventSleep {
+		t.Fatalf("preview PreventSleep = %v, want explicit false", remotePreview.PreventSleep)
+	}
+	if remotePreview.PauseOnLockScreen == nil || *remotePreview.PauseOnLockScreen {
+		t.Fatalf("preview PauseOnLockScreen = %v, want explicit false", remotePreview.PauseOnLockScreen)
+	}
+	if remotePreview.NetworkReconnect == nil || *remotePreview.NetworkReconnect {
+		t.Fatalf("preview NetworkReconnect = %v, want explicit false", remotePreview.NetworkReconnect)
+	}
+	if remotePreview.ExtraOptions["hr-seek"] != "no" {
+		t.Fatalf("remote preview hr-seek = %q, want no", remotePreview.ExtraOptions["hr-seek"])
+	}
+
+	localPreview := mpvSeekPreviewOptions(true, nil)
+	if _, ok := localPreview.ExtraOptions["hr-seek"]; ok {
+		t.Fatalf("local preview should not disable hr-seek: %v", localPreview.ExtraOptions)
+	}
+}

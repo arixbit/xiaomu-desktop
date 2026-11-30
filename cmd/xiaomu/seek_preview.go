@@ -1275,6 +1275,40 @@ func mpvLivePosition(p *mpvplayer.Player, fallback time.Duration) time.Duration 
 	return time.Duration(sec * float64(time.Second))
 }
 
+func mpvSeekPreviewOptions(isLocal bool, onStateChange func()) mpvplayer.Options {
+	keepOpen := true
+	preventSleep := false
+	pauseOnLock := false
+	networkReconnect := false
+	extra := map[string]string{
+		"aid":                    "no",
+		"sid":                    "no",
+		"sub-auto":               "no",
+		"cache":                  "yes",
+		"cache-secs":             "3",
+		"demuxer-readahead-secs": "1",
+		"demuxer-max-bytes":      "16MiB",
+		"demuxer-max-back-bytes": "2MiB",
+		"vd-lavc-fast":           "yes",
+		"vd-lavc-skiploopfilter": "all",
+	}
+	if !isLocal {
+		// Land on nearest keyframe for remote streams instead of decoding
+		// an entire GOP frame-by-frame to an exact millisecond.
+		extra["hr-seek"] = "no"
+	}
+	return mpvplayer.Options{
+		KeepOpen:          &keepOpen,
+		StartMuted:        true,
+		AudioOutput:       "null",
+		NetworkReconnect:  &networkReconnect,
+		PreventSleep:      &preventSleep,
+		PauseOnLockScreen: &pauseOnLock,
+		ExtraOptions:      extra,
+		OnStateChange:     onStateChange,
+	}
+}
+
 func (b *mpvSeekPreviewBackend) Fetch(ctx context.Context, media seekPreviewMedia, target, duration time.Duration, width, height, rotate int) (func() ui.ImageSource, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -1313,33 +1347,9 @@ func (b *mpvSeekPreviewBackend) Fetch(ctx context.Context, media seekPreviewMedi
 	if needOpen {
 		b.resetPlayer()
 		stateCh = make(chan struct{}, 1)
-		keepOpen := true
-		extra := map[string]string{
-			"aid":                    "no",
-			"sid":                    "no",
-			"sub-auto":               "no",
-			"cache":                  "yes",
-			"cache-secs":             "3",
-			"demuxer-readahead-secs": "1",
-			"demuxer-max-bytes":      "16MiB",
-			"demuxer-max-back-bytes": "2MiB",
-			"vd-lavc-fast":           "yes",
-			"vd-lavc-skiploopfilter": "all",
-		}
-		if !media.isLocal {
-			// Land on nearest keyframe for remote streams instead of decoding
-			// an entire GOP frame-by-frame to an exact millisecond.
-			extra["hr-seek"] = "no"
-		}
-		newP, err := mpvplayer.New(mpvplayer.Options{
-			KeepOpen:     &keepOpen,
-			StartMuted:   true,
-			AudioOutput:  "null",
-			ExtraOptions: extra,
-			OnStateChange: func() {
-				signalNonBlocking(stateCh)
-			},
-		})
+		newP, err := mpvplayer.New(mpvSeekPreviewOptions(media.isLocal, func() {
+			signalNonBlocking(stateCh)
+		}))
 		if err != nil {
 			return nil, err
 		}
