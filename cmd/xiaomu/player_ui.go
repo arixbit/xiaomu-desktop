@@ -825,7 +825,7 @@ func (a *app) playerHeader(c *ui.Context, hasEpisodes, compact bool, floatingRec
 				pinBg := ui.Transparent
 				pinBorder := ui.Transparent
 				pinTip := "切换窗口置顶 (P)"
-				pinBtn := ui.ButtonBase(c.Key("player-pin")).Size(toolBtnSize, toolBtnSize).Radius(toolBtnSize/2).Center().
+				pinBtn := ui.ButtonBase(c.Key("player-pin")).Size(toolBtnSize, toolBtnSize).Radius(toolBtnSize / 2).Center().
 					Cursor(ui.CursorPointer).Label("窗口置顶")
 				if a.playerExtra.pinned {
 					pinIcon = iconPinFilled
@@ -846,7 +846,7 @@ func (a *app) playerHeader(c *ui.Context, hasEpisodes, compact bool, floatingRec
 					a.toggleAlwaysOnTop()
 				}
 			}
-			pipBtn := ui.ButtonBase(c.Key("player-pip")).Size(toolBtnSize, toolBtnSize).Radius(toolBtnSize/2).Center().
+			pipBtn := ui.ButtonBase(c.Key("player-pip")).Size(toolBtnSize, toolBtnSize).Radius(toolBtnSize / 2).Center().
 				Cursor(ui.CursorPointer).Label("迷你小窗")
 			playerHeaderTooltip(c, pipBtn, "置顶迷你小窗 (T)", ui.AnchorBottom, ui.AnchorTop)
 			pipBg := ui.Transparent
@@ -1201,7 +1201,7 @@ func (a *app) playerControls(c *ui.Context, p mediaPlayer, hasEpisodes, compact 
 				playIcon = iconPlay
 				playTip = "播放 (Space)"
 			}
-			playBtn := ui.ButtonBase(c.Key("player-play-toggle")).Size(playBtnSize, playBtnSize).Radius(playBtnSize/2).Center().
+			playBtn := ui.ButtonBase(c.Key("player-play-toggle")).Size(playBtnSize, playBtnSize).Radius(playBtnSize / 2).Center().
 				Cursor(ui.CursorPointer).Label(playLabel).Tooltip(playTip)
 			playBg := ui.RGBA(255, 255, 255, 0.16)
 			playBd := ui.RGBA(255, 255, 255, 0.14)
@@ -2332,7 +2332,7 @@ func (a *app) advanceEpisode(p mediaPlayer, now time.Time) {
 	a.episodeEnd = playbackEnd{}
 	a.recordEpisodeCompletion(p)
 	a.autoNextPending = true
-	a.playEpisode(a.title.detail.Sources[source].Name, episodes[episode+1])
+	a.playEpisodeWalking(a.title.detail.Sources[source].Name, episodes[episode+1], 0)
 }
 
 func (a *app) currentEpisode() (sourceIndex, episodeIndex int, ok bool) {
@@ -2383,6 +2383,8 @@ func (a *app) leavePlayer() {
 	a.closePlayerPopovers()
 	a.playerPointer = playerPointerState{}
 	a.playbackWait = playbackWait{}
+	a.playbackStarted = false
+	a.stopRouteWalk()
 	a.playFailure = nil
 	a.resetFailureUI()
 	a.status = ""
@@ -2559,7 +2561,7 @@ func (a *app) speedControls(c *ui.Context, p mediaPlayer) {
 			for _, choice := range playerSpeedChoices {
 				active := math.Abs(rate-choice) < 0.01
 				label := formatPlayerRate(choice)
-				item := ui.ButtonBase(c.Key("speed-opt-"+label)).Width(64).Height(32).Radius(9).Center().
+				item := ui.ButtonBase(c.Key("speed-opt-" + label)).Width(64).Height(32).Radius(9).Center().
 					Cursor(ui.CursorPointer).Label(label)
 				itemBg := ui.RGBA(255, 255, 255, 0.08)
 				itemFg := playerText

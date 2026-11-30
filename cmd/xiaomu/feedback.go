@@ -354,7 +354,7 @@ func (a *app) upNextTarget(p mediaPlayer) (nextName string, playNext func(), rem
 	return nextEp.Name, func() {
 		a.recordEpisodeCompletion(p)
 		a.autoNextPending = true
-		a.playEpisode(lineName, nextEp)
+		a.playEpisodeWalking(lineName, nextEp, 0)
 	}, rem, true
 }
 

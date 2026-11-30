@@ -1,0 +1,238 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/arixbit/xiaomu-desktop/internal/catalog"
+	"github.com/arixbit/xiaomu-desktop/internal/config"
+	"github.com/arixbit/xiaomu-desktop/internal/library"
+	"github.com/arixbit/xiaomu-desktop/internal/pan"
+	"github.com/arixbit/xiaomu-desktop/internal/resolve"
+	"github.com/egoist/mygo/ui"
+)
+
+func TestJustPlayWalksDeadLinesButExplicitClicksDoNot(t *testing.T) {
+	backup := catalog.Source{Name: "备用", Episodes: []catalog.Episode{
+		{Name: "01", ID: "https://example.com/one.mp4"},
+		{Name: "02", ID: "https://example.com/two.mp4"},
+	}}
+	newApp := func(t *testing.T) (*app, *[]string) {
+		t.Helper()
+		a := newPlayerTestApp(t)
+		a.player.Close()
+		a.player = nil
+		a.playingEpisode, a.playingSource = "", ""
+		a.nav = []routeKind{routeHome, routeDetail}
+		a.title.detail.Sources = append(a.title.detail.Sources, backup)
+		var requests []string
+		a.title.session = &recoverySession{play: func(_ context.Context, line string, e catalog.Episode) (catalog.Playback, error) {
+			requests = append(requests, line+"/"+e.Name)
+			if line == "线路" {
+				return catalog.Playback{}, errors.New("测试解析失败")
+			}
+			return catalog.Playback{URL: e.ID}, nil
+		}}
+		a.open = func(string) (*ui.VideoPlayer, error) { return ui.NewVideoPlayer(&timedVideo{}) }
+		return a, &requests
+	}
+
+	t.Run("main button walks to the matching episode", func(t *testing.T) {
+		a, requests := newApp(t)
+		a.playEpisodeWalking("线路", a.title.detail.Sources[0].Episodes[1], 20*time.Second)
+		if a.playFailure != nil || a.player == nil || a.playingSource != "备用" || a.playingEpisode != "02" {
+			t.Fatalf("walk did not open the backup line: failure=%v source=%s episode=%s", a.playFailure, a.playingSource, a.playingEpisode)
+		}
+		if a.playbackPosition() < 20*time.Second {
+			t.Fatalf("walk lost the resume position: %s", a.playbackPosition())
+		}
+		if strings.Join(*requests, ",") != "线路/第2集,备用/02" {
+			t.Fatalf("walk requests = %v", *requests)
+		}
+	})
+
+	t.Run("clicking one line stays on the failure card", func(t *testing.T) {
+		a, requests := newApp(t)
+		a.playEpisodeAt("线路", a.title.detail.Sources[0].Episodes[1], 20*time.Second)
+		tt := ui.NewTester(a.view, 1120, 760)
+		if a.playFailure == nil || a.player != nil || !tt.HasText("解析分集失败：测试解析失败") {
+			t.Fatalf("explicit line hid its failure: failure=%v player=%v texts=%v", a.playFailure, a.player != nil, tt.Texts())
+		}
+		if strings.Join(*requests, ",") != "线路/第2集" {
+			t.Fatalf("explicit click tried other lines: %v", *requests)
+		}
+	})
+
+	t.Run("login stops the walk", func(t *testing.T) {
+		a, requests := newApp(t)
+		a.title.session = &recoverySession{play: func(_ context.Context, line string, e catalog.Episode) (catalog.Playback, error) {
+			*requests = append(*requests, line+"/"+e.Name)
+			return catalog.Playback{}, &pan.AuthRequiredError{Provider: pan.ProviderQuark, Reason: "需要登录夸克"}
+		}}
+		a.playEpisodeWalking("线路", a.title.detail.Sources[0].Episodes[1], 0)
+		if len(*requests) != 1 || a.playFailure == nil || a.playFailure.authProvider != pan.ProviderQuark {
+			t.Fatalf("auth walk: requests=%v failure=%+v", *requests, a.playFailure)
+		}
+	})
+
+	t.Run("gives up after the alternate lines fail", func(t *testing.T) {
+		a, requests := newApp(t)
+		a.title.session = &recoverySession{play: func(_ context.Context, line string, e catalog.Episode) (catalog.Playback, error) {
+			*requests = append(*requests, line+"/"+e.Name)
+			return catalog.Playback{}, errors.New("都播不了")
+		}}
+		a.playEpisodeWalking("线路", a.title.detail.Sources[0].Episodes[1], 5*time.Second)
+		if a.player != nil || a.playFailure == nil || a.playFailure.at != 5*time.Second {
+			t.Fatalf("exhausted walk: player=%v failure=%+v", a.player != nil, a.playFailure)
+		}
+		if !strings.Contains(a.playFailure.err.Error(), "已自动换过 1 条线路") || !strings.Contains(a.playFailure.err.Error(), "都播不了") {
+			t.Fatalf("exhaustion message = %v", a.playFailure.err)
+		}
+		if len(*requests) != 2 {
+			t.Fatalf("exhausted requests = %v", *requests)
+		}
+	})
+}
+
+func TestWalkSwitchesToAnotherSource(t *testing.T) {
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Query().Get("ids") != "":
+			fmt.Fprintf(w, `{"list":[{"vod_name":"示例片","vod_play_from":"备用线","vod_play_url":%q}]}`, "第2集$"+srv.URL+"/two.mp4")
+		case r.URL.Path == "/two.mp4":
+			w.Header().Set("Content-Type", "video/mp4")
+			fmt.Fprint(w, "ok")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	doc := &config.Config{URL: "https://example.com/config.json", Sites: []config.Site{{
+		Key: "b", Name: "来源乙", Type: 1, Kind: config.KindJSON, API: srv.URL + "/api",
+	}}}
+	a := newPlayerTestApp(t)
+	a.player.Close()
+	a.player = nil
+	a.playingSource, a.playingEpisode = "", ""
+	a.nav = []routeKind{routeHome, routeDetail}
+	a.library.root = doc
+	a.title.failed = map[string]string{}
+	a.title.session = &recoverySession{play: func(context.Context, string, catalog.Episode) (catalog.Playback, error) {
+		return catalog.Playback{}, errors.New("主源失效")
+	}}
+	a.title.seeds = []library.Item{{
+		Entry: library.Entry{Site: doc.Sites[0], Config: doc},
+		Video: catalog.Video{ID: "9", Name: "示例片"},
+	}}
+	var played string
+	a.open = func(raw string) (*ui.VideoPlayer, error) {
+		resp, err := http.Get(raw)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			return nil, err
+		}
+		played = string(body)
+		return ui.NewVideoPlayer(&timedVideo{})
+	}
+	a.playEpisodeWalking("线路", a.title.detail.Sources[0].Episodes[1], 12*time.Second)
+	if a.playFailure != nil || a.player == nil || a.title.item.Entry.Site.Key != "b" || a.playingEpisode != "第2集" || played != "ok" {
+		t.Fatalf("source walk: failure=%v player=%v site=%s episode=%s played=%q status=%s",
+			a.playFailure, a.player != nil, a.title.item.Entry.Site.Key, a.playingEpisode, played, a.status)
+	}
+	if a.playbackPosition() != 12*time.Second {
+		t.Fatalf("source walk lost position: %s", a.playbackPosition())
+	}
+}
+
+func TestResolvePlayableLineSkipsDeadLine(t *testing.T) {
+	detail := catalog.Detail{Sources: []catalog.Source{
+		{Name: "主线", Episodes: []catalog.Episode{{Name: "第2集", ID: "bad"}}},
+		{Name: "备用", Episodes: []catalog.Episode{{Name: "02", ID: "https://example.com/ok.mp4"}}},
+		{Name: "原画", Episodes: []catalog.Episode{{Name: "电影.2160p", ID: "https://example.com/film.mp4"}}},
+	}}
+	session := &recoverySession{play: func(_ context.Context, line string, e catalog.Episode) (catalog.Playback, error) {
+		if line == "主线" {
+			return catalog.Playback{}, errors.New("主线失效")
+		}
+		return catalog.Playback{URL: e.ID}, nil
+	}}
+	play, line, episode, exhausted, err := resolvePlayableLine(t.Context(), session, resolve.Resolver{}, detail, 0, detail.Sources[0].Episodes[0])
+	if err != nil || line != 1 || episode.Name != "02" || play.URL != "https://example.com/ok.mp4" || len(exhausted) != 1 || exhausted[0] != "主线" {
+		t.Fatalf("playable line = %d %s %s exhausted=%v err=%v", line, episode.Name, play.URL, exhausted, err)
+	}
+
+	movie := catalog.Detail{Sources: []catalog.Source{
+		{Name: "4K", Episodes: []catalog.Episode{{Name: "电影.2160p", ID: "bad"}}},
+		{Name: "1080P", Episodes: []catalog.Episode{{Name: "正片", ID: "https://example.com/hd.mp4"}}},
+	}}
+	play, line, episode, _, err = resolvePlayableLine(t.Context(), session, resolve.Resolver{}, movie, 0, movie.Sources[0].Episodes[0])
+	if err != nil || line != 1 || episode.Name != "正片" || play.URL != "https://example.com/hd.mp4" {
+		t.Fatalf("single movie walk = %d %s %s err=%v", line, episode.Name, play.URL, err)
+	}
+}
+
+func TestResumeWalksPastUnplayableLine(t *testing.T) {
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Query().Get("ids") == "7":
+			fmt.Fprintf(w, `{"list":[{"vod_name":"示例","vod_play_from":"主线$$$备用","vod_play_url":%q}]}`,
+				"第2集$"+srv.URL+"/missing$$$第2集$"+srv.URL+"/two.mp4")
+		case r.URL.Path == "/missing":
+			http.NotFound(w, r)
+		case r.URL.Path == "/two.mp4":
+			w.Header().Set("Content-Type", "video/mp4")
+			fmt.Fprint(w, "episode two")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	doc := &config.Config{URL: "https://example.com/config.json", Sites: []config.Site{{
+		Key: "a", Name: "来源甲", Type: 1, Kind: config.KindJSON, API: srv.URL + "/api",
+	}}}
+	a := &app{library: libraryBrowser{root: doc, cached: map[string]*config.Config{doc.URL: doc}}}
+	defer a.close()
+	entry := library.Entry{Site: doc.Sites[0], Config: doc}
+	var played []string
+	a.open = func(raw string) (*ui.VideoPlayer, error) {
+		resp, err := http.Get(raw)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			return nil, err
+		}
+		played = append(played, string(body))
+		return ui.NewVideoPlayer(&stillVideo{})
+	}
+	a.resume(historyEntry{
+		Name: "示例", ConfigURL: doc.URL, EntryKey: entry.Key(), SiteKey: "a", Origin: "来源甲",
+		VideoID: "7", Line: "主线", Episode: "第2集", Position: 30, Duration: 600, Updated: time.Now(),
+	})
+	if a.player == nil || a.playingSource != "备用" || a.playingEpisode != "第2集" || len(played) != 1 || played[0] != "episode two" {
+		t.Fatalf("resume walk: player=%v source=%s episode=%s played=%v status=%s failure=%v",
+			a.player != nil, a.playingSource, a.playingEpisode, played, a.status, a.playFailure)
+	}
+	if a.resumeAt != 30*time.Second {
+		t.Fatalf("resume position = %s", a.resumeAt)
+	}
+	tt := ui.NewTester(a.view, 1120, 760)
+	if !tt.HasText("已换到能播的线路：备用") {
+		t.Fatalf("missing switch confirmation: %v", tt.Texts())
+	}
+}
