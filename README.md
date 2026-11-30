@@ -2,13 +2,13 @@
 
 [![Listed on Awesome MyGo](https://awesomemygo.dev/badge.svg)](https://awesomemygo.dev/apps/xiaomu-desktop)
 
-一款基于 MyGo 构建的原生多源播放器。导入自己的 TVBox 配置、IPTV 列表，或直接打开视频链接。 [MyGo 项目](https://github.com/egoist/mygo)
+原生桌面播放器：双击就能播本地视频（MKV、MP4 等全格式），也能导入自备的 TVBox 配置和 IPTV 列表跨站搜索、选集播放。支持弹幕、字幕、多音轨、网盘原画直链、续播与追剧提醒。
 
 macOS 13+ · Apple Silicon / Intel · Windows 10/11 · x64 / ARM64 · [下载最新版](https://github.com/arixbit/xiaomu-desktop/releases/latest)
 
-- **跨站搜索**　按 `⌘K` 输入片名，同名影片的多个来源集中显示。
-- **选集播放**　在详情页选线路和分集，播放中也能切换来源。
-- **继续观看**　回到首页，从上次的分集和进度接着看，也能查看追剧更新。
+- **本地视频**　不导入片源也能直接播放，自动匹配字幕和弹幕，同目录自动连播。
+- **跨站搜索**　按 `⌘K` 输入片名，同名影片的多个来源集中显示，播放中也能换源。
+- **继续观看**　回到首页从上次的分集和进度接着看，追剧有新集会提醒。
 
 **快速上手**　在首页点「打开本地视频」选择文件，无需配置。使用自备片源时，导入配置地址，再搜索片名并选集播放。
 
