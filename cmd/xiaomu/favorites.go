@@ -2,9 +2,7 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"time"
 
@@ -65,18 +63,7 @@ func (f *favoriteStore) replace(entries []favoriteEntry) error {
 }
 
 func readFavorites(path string) ([]favoriteEntry, error) {
-	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var entries []favoriteEntry
-	if err := json.Unmarshal(data, &entries); err != nil {
-		return nil, fmt.Errorf("读取追剧列表：%w", err)
-	}
-	return entries, nil
+	return readJSONFile[[]favoriteEntry](path, "读取追剧列表")
 }
 
 func (a *app) restoreFavorites() {

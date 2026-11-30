@@ -2,9 +2,7 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -98,18 +96,7 @@ func (s *liveStateStore) toggleFavorite(name string) bool {
 }
 
 func readLiveState(path string) (livePersistedState, error) {
-	var st livePersistedState
-	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return st, nil
-	}
-	if err != nil {
-		return st, err
-	}
-	if err := json.Unmarshal(data, &st); err != nil {
-		return livePersistedState{}, fmt.Errorf("读取直播收藏与历史：%w", err)
-	}
-	return st, nil
+	return readJSONFile[livePersistedState](path, "读取直播收藏与历史")
 }
 
 func (a *app) restoreLiveState() {

@@ -42,23 +42,9 @@ const (
 	tvExploreReferer  = "https://movie.douban.com/tv/"
 )
 
-var (
-	allKinds = []Kind{Hot, Movie, TV, Show, Animation, ShortDrama, Documentary, Top250}
-	hotKinds = []Kind{Hot, Movie, TV, Show, Animation, ShortDrama, Documentary}
-)
-
-// AllKinds returns every supported Douban list in display order.
-func AllKinds() []Kind {
-	out := make([]Kind, len(allKinds))
-	copy(out, allKinds)
-	return out
-}
-
 // HotKinds returns the current trending lists (excluding classic Top 250).
 func HotKinds() []Kind {
-	out := make([]Kind, len(hotKinds))
-	copy(out, hotKinds)
-	return out
+	return []Kind{Hot, Movie, TV, Show, Animation, ShortDrama, Documentary}
 }
 
 // Subject contains only the metadata used by the discovery grid.

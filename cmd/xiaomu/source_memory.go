@@ -1,9 +1,6 @@
 package main
 
 import (
-	"encoding/json"
-	"fmt"
-	"os"
 	"path/filepath"
 	"time"
 
@@ -104,18 +101,7 @@ func (s *sourceMemoryStore) record(name string, item library.Item, line string, 
 }
 
 func readSourceMemory(path string) (map[string]sourceMemoryEntry, error) {
-	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var entries map[string]sourceMemoryEntry
-	if err := json.Unmarshal(data, &entries); err != nil {
-		return nil, fmt.Errorf("读取播放来源记录：%w", err)
-	}
-	return entries, nil
+	return readJSONFile[map[string]sourceMemoryEntry](path, "读取播放来源记录")
 }
 
 func (a *app) restoreSourceMemory() {

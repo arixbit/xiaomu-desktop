@@ -351,14 +351,6 @@ func (a *app) readConfigMode(raw string, restoring, refreshing, fromDialog bool,
 	}
 }
 
-func (a *app) applyConfig(raw string, doc *config.Config, restoring bool) {
-	a.applyConfigFull(raw, doc, restoring, false, false, "")
-}
-
-func (a *app) applyConfigMode(raw string, doc *config.Config, restoring, refreshing bool) {
-	a.applyConfigFull(raw, doc, restoring, refreshing, false, "")
-}
-
 func (a *app) applyConfigFull(raw string, doc *config.Config, restoring, refreshing, fromDialog bool, draftAssets string) {
 	b := &a.browser
 	if len(doc.Sites) == 0 && len(doc.Lines) == 0 {
@@ -545,32 +537,6 @@ func unsupported(kind config.Kind) string {
 		return "该站点依赖安卓专属插件，桌面端暂不支持"
 	}
 	return fmt.Sprintf("当前版本暂不支持 %s 站点，请选择其他站点", kind)
-}
-
-// chip is a compact matte selectable control used for toggle pills.
-func chip(c *ui.Context, label string, selected bool) ui.Element {
-	p := paletteFor(c)
-	btn := ui.ButtonBase(c).Padding(6, 12).Radius(9).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(label)
-	bg := p.controlBg
-	border := p.border
-	fg := p.textMuted
-	if selected {
-		bg = p.accentSoft
-		border = p.accentBorder
-		fg = p.accentLightText
-	} else if btn.Hovered() {
-		bg = p.controlHover
-		border = p.borderControl
-		fg = p.text
-	}
-	animFg := animateButtonChrome(btn, "chip", bg, border, fg)
-	btn.Children(func() {
-		t := ui.Text(c, label).FontSize(12.5).TextColor(animFg).SingleLine().PassThrough()
-		if selected {
-			t.Bold()
-		}
-	})
-	return applyPressPose(btn)
 }
 
 // underlineTab renders a clean Apple TV style borderless text tab with a

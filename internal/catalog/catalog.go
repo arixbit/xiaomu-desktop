@@ -217,12 +217,21 @@ func readPage(raw string, page int, err error) (Page, error) {
 }
 
 func readPageBytes(raw []byte, page int) (Page, error) {
+	out, err := DecodePage(raw, page)
+	if err != nil {
+		return Page{}, fmt.Errorf("读取影片列表：%w", err)
+	}
+	return out, nil
+}
+
+// DecodePage decodes a JSON video list and its pagination metadata.
+func DecodePage(raw []byte, page int) (Page, error) {
 	var doc struct {
 		List      []Video `json:"list"`
 		PageCount ID      `json:"pagecount"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return Page{}, fmt.Errorf("读取影片列表：%w", err)
+		return Page{}, err
 	}
 	out := Page{Videos: make([]Video, 0, len(doc.List))}
 	for _, video := range doc.List {
@@ -255,6 +264,22 @@ func readDetail(raw string) (Detail, error) {
 }
 
 func readDetailBytes(raw []byte) (Detail, error) {
+	detail, found, err := DecodeDetail(raw)
+	if err != nil {
+		return Detail{}, fmt.Errorf("读取详情：%w", err)
+	}
+	if !found {
+		return Detail{}, fmt.Errorf("站点没有返回影片详情")
+	}
+	if len(detail.Sources) == 0 {
+		return Detail{}, fmt.Errorf("此影片没有可播放分集，请换一部影片或站点")
+	}
+	return detail, nil
+}
+
+// DecodeDetail decodes the first video in a JSON detail response.
+// The boolean reports whether the list contained a video.
+func DecodeDetail(raw []byte) (Detail, bool, error) {
 	var doc struct {
 		List []struct {
 			Name    string `json:"vod_name"`
@@ -267,36 +292,38 @@ func readDetailBytes(raw []byte) (Detail, error) {
 		} `json:"list"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return Detail{}, fmt.Errorf("读取详情：%w", err)
+		return Detail{}, false, err
 	}
 	if len(doc.List) == 0 {
-		return Detail{}, fmt.Errorf("站点没有返回影片详情")
+		return Detail{}, false, nil
 	}
 	v := doc.List[0]
 	out := Detail{Name: v.Name, Pic: v.Pic, Content: v.Content, Year: v.Year, Type: v.Type}
 	names := strings.Split(v.From, "$$$")
 	for i, group := range strings.Split(v.URLs, "$$$") {
-		source := Source{}
+		source := Source{Episodes: decodeEpisodes(group)}
 		if i < len(names) {
 			source.Name = names[i]
-		}
-		for _, item := range strings.Split(group, "#") {
-			name, id, ok := strings.Cut(strings.TrimSpace(item), "$")
-			if !ok {
-				id, name = name, fmt.Sprintf("第 %d 集", len(source.Episodes)+1)
-			}
-			if strings.TrimSpace(id) != "" {
-				source.Episodes = append(source.Episodes, Episode{Name: name, ID: id})
-			}
 		}
 		if len(source.Episodes) > 0 {
 			out.Sources = append(out.Sources, source)
 		}
 	}
-	if len(out.Sources) == 0 {
-		return Detail{}, fmt.Errorf("此影片没有可播放分集，请换一部影片或站点")
+	return out, true, nil
+}
+
+func decodeEpisodes(group string) []Episode {
+	var episodes []Episode
+	for _, item := range strings.Split(group, "#") {
+		name, id, ok := strings.Cut(strings.TrimSpace(item), "$")
+		if !ok {
+			id, name = name, fmt.Sprintf("第 %d 集", len(episodes)+1)
+		}
+		if strings.TrimSpace(id) != "" {
+			episodes = append(episodes, Episode{Name: name, ID: id})
+		}
 	}
-	return out, nil
+	return episodes
 }
 
 // Play reads an episode result; the application resolves pages before playback.

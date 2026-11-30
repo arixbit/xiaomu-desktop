@@ -9,25 +9,6 @@ import (
 	"github.com/arixbit/xiaomu-desktop/internal/catalog"
 )
 
-// CheckAuth verifies the configured credentials for provider.
-func CheckAuth(ctx context.Context, p Provider) (AuthStatus, error) {
-	switch p {
-	case ProviderQuark, ProviderUC:
-		return sharedQuarkClient(p).CheckAuth(ctx)
-	case ProviderAli:
-		return sharedAliClient().CheckAuth(ctx)
-	case ProviderBaidu:
-		return sharedBaiduClient().CheckAuth(ctx)
-	case Provider115:
-		if DefaultCredentials().Has(p) {
-			return AuthStatus{Provider: p, Valid: true, VIP: "已登录", Summary: p.Label() + "已登录"}, nil
-		}
-		return AuthStatus{Provider: p}, &AuthRequiredError{Provider: p}
-	default:
-		return AuthStatus{Provider: p}, fmt.Errorf("暂未内置 %s 解析驱动", p.Label())
-	}
-}
-
 // CleanupAllTemp removes temporary playback files across all configured providers.
 func CleanupAllTemp(ctx context.Context) (int, error) {
 	total := 0

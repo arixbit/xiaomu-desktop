@@ -45,7 +45,6 @@ var uriAttr = regexp.MustCompile(`URI="([^"]*)"`)
 type Proxy struct {
 	base string
 	srv  *http.Server
-	ln   net.Listener
 
 	mu          sync.RWMutex
 	headers     map[string]string
@@ -87,7 +86,6 @@ func Start(headers map[string]string) (*Proxy, error) {
 	}
 	p := &Proxy{
 		base:      "http://" + ln.Addr().String(),
-		ln:        ln,
 		headers:   clone(headers),
 		sessions:  map[string]*proxySession{},
 		playlists: map[string]cachedPlaylist{},
@@ -176,18 +174,21 @@ func isCacheablePlaylist(raw []byte) bool {
 	return bytes.Contains(raw, []byte("#EXT-X-ENDLIST")) || bytes.Contains(raw, []byte("#EXT-X-STREAM-INF:"))
 }
 
-func (p *Proxy) cachedPlaylist(key string) (string, bool) {
-	if key == "" {
-		return "", false
+func (p *Proxy) serveCachedPlaylist(w http.ResponseWriter, method, key string) bool {
+	if method != http.MethodGet || key == "" {
+		return false
 	}
 	now := time.Now()
 	p.mu.RLock()
 	entry, ok := p.playlists[key]
 	p.mu.RUnlock()
 	if !ok || now.After(entry.expires) {
-		return "", false
+		return false
 	}
-	return entry.body, true
+	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, entry.body)
+	return true
 }
 
 func (p *Proxy) storePlaylist(key, rewritten string, raw []byte) {
@@ -264,13 +265,8 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reqCtx = context.WithValue(reqCtx, sessionHeadersKey{}, sessHeaders)
 	}
 	cacheKey := "u:" + sid + "|" + target
-	if r.Method == http.MethodGet {
-		if cached, ok := p.cachedPlaylist(cacheKey); ok {
-			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
-			w.WriteHeader(http.StatusOK)
-			_, _ = io.WriteString(w, cached)
-			return
-		}
+	if p.serveCachedPlaylist(w, r.Method, cacheKey) {
+		return
 	}
 	reqLimit := time.Duration(0)
 	if isPreviewRequest(r) {
@@ -299,8 +295,15 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
+	wrap := p.Wrap
+	if sid != "" {
+		wrap = func(raw string) string { return p.wrapWithSID(sid, raw) }
+	}
+	p.writeMediaResponse(w, r, resp, u, cacheKey, sessHeaders, wrap, reqLimit)
+}
+
+func (p *Proxy) writeMediaResponse(w http.ResponseWriter, r *http.Request, resp *http.Response, base *url.URL, cacheKey string, sessHeaders map[string]string, wrap func(string) string, timeoutLimit time.Duration) {
 	defer httpx.DrainAndClose(resp.Body)
-	base := u
 	if resp.Request != nil && resp.Request.URL != nil {
 		base = resp.Request.URL
 	}
@@ -316,12 +319,8 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(w, resp.Body)
 		return
 	}
-	wrap := p.Wrap
-	if sid != "" {
-		wrap = func(raw string) string { return p.wrapWithSID(sid, raw) }
-	}
 	if playlist(resp.Header.Get("Content-Type"), base.Path) {
-		p.writePlaylistWith(w, resp, base.String(), cacheKey, reqCtx, sessHeaders, sid != "", wrap, reqLimit)
+		p.writePlaylistWith(w, resp, base.String(), cacheKey, r.Context(), sessHeaders, wrap, timeoutLimit)
 		return
 	}
 	// Sniff a short prefix so a playlist without a useful content type
@@ -334,7 +333,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if n > 0 && bytes.HasPrefix(bytes.TrimSpace(buf[:n]), []byte("#EXTM3U")) {
 		if resp.StatusCode == http.StatusPartialContent {
-			p.writePlaylistWith(w, resp, base.String(), cacheKey, reqCtx, sessHeaders, sid != "", wrap, reqLimit)
+			p.writePlaylistWith(w, resp, base.String(), cacheKey, r.Context(), sessHeaders, wrap, timeoutLimit)
 			return
 		}
 		rest, _, err := httpx.ReadLimit(resp.Body, resp.ContentLength, playlistLimit)
@@ -381,15 +380,16 @@ func copyFlushing(dst io.Writer, src io.Reader, rc *http.ResponseController) {
 	}
 }
 
-func (p *Proxy) writePlaylistWith(w http.ResponseWriter, resp *http.Response, playlistURL, cacheKey string, ctx context.Context, sessHeaders map[string]string, hasSession bool, wrap func(string) string, timeoutLimit time.Duration) {
+func (p *Proxy) writePlaylistWith(w http.ResponseWriter, resp *http.Response, playlistURL, cacheKey string, ctx context.Context, sessHeaders map[string]string, wrap func(string) string, timeoutLimit time.Duration) {
 	if resp.StatusCode == http.StatusPartialContent {
 		// Extensionless playlist endpoints can only be identified after the
 		// response. Retry without the player's range before rewriting.
+		if sessHeaders != nil {
+			ctx = context.WithValue(ctx, sessionHeadersKey{}, sessHeaders)
+		}
 		req := resp.Request.Clone(ctx)
 		req.Header.Del("Range")
-		if hasSession {
-			applyMap(req, sessHeaders)
-		}
+		applyMap(req, sessHeaders)
 		httpx.DrainAndClose(resp.Body)
 		full, err := p.doWithTimeout(req, timeoutLimit)
 		if err != nil {
@@ -412,15 +412,22 @@ func (p *Proxy) writePlaylistWith(w http.ResponseWriter, resp *http.Response, pl
 	p.writeRewrittenWith(w, playlistURL, cacheKey, body, wrap)
 }
 
+func (p *Proxy) writeRewrittenWith(w http.ResponseWriter, playlistURL, cacheKey string, body []byte, wrap func(string) string) {
+	if !bytes.HasPrefix(bytes.TrimSpace(body), []byte("#EXTM3U")) {
+		http.Error(w, "upstream returned a page instead of an HLS playlist", http.StatusBadGateway)
+		return
+	}
+	out := rewriteM3U8(string(body), playlistURL, wrap)
+	p.storePlaylist(cacheKey, out, body)
+	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, out)
+}
+
 func (p *Proxy) apply(req *http.Request) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	for k, v := range p.headers {
-		if v == "" || strings.EqualFold(k, "Host") {
-			continue
-		}
-		req.Header.Set(k, v)
-	}
+	applyMap(req, p.headers)
 }
 
 func playlist(ct, pth string) bool {

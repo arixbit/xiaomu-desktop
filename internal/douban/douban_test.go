@@ -99,7 +99,7 @@ func TestFetchAllCollectionsAndPersistIndependently(t *testing.T) {
 		}
 	})
 
-	for _, kind := range AllKinds() {
+	for kind := range wantPaths {
 		feed, err := c.Fetch(context.Background(), kind)
 		if err != nil {
 			t.Fatalf("%s: %v", kind, err)
@@ -140,8 +140,8 @@ func TestFetchAllCollectionsAndPersistIndependently(t *testing.T) {
 	if len(top.Subjects) != 1 || top.Subjects[0].Cover != "https://example.com/top.jpg" || top.Subjects[0].Rank != 1 || top.Subjects[0].Rating != "9.7" || !top.HasMore() {
 		t.Fatalf("top250=%+v", top)
 	}
-	if len(HotKinds()) != len(AllKinds())-1 {
-		t.Fatalf("HotKinds=%v AllKinds=%v", HotKinds(), AllKinds())
+	if kinds := HotKinds(); len(kinds) != len(wantPaths)-1 {
+		t.Fatalf("HotKinds=%v", kinds)
 	}
 }
 

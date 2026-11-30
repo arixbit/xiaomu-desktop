@@ -2,9 +2,7 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -99,18 +97,7 @@ func (s *latencyStore) snapshot() map[string]time.Duration {
 }
 
 func readLatency(path string) (map[string]latencyEntry, error) {
-	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var entries map[string]latencyEntry
-	if err := json.Unmarshal(data, &entries); err != nil {
-		return nil, fmt.Errorf("读取测速记录：%w", err)
-	}
-	return entries, nil
+	return readJSONFile[map[string]latencyEntry](path, "读取测速记录")
 }
 
 func (a *app) restoreLatency() {

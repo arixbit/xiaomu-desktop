@@ -1,10 +1,8 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"math"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -115,16 +113,9 @@ func (s *seriesSkipStore) set(name string, rule seriesSkipRule) error {
 }
 
 func readSeriesSkips(path string) (map[string]seriesSkipRule, error) {
-	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
+	entries, err := readJSONFile[map[string]seriesSkipRule](path, "读取本剧跳过设置")
 	if err != nil {
 		return nil, err
-	}
-	var entries map[string]seriesSkipRule
-	if err := json.Unmarshal(data, &entries); err != nil {
-		return nil, fmt.Errorf("读取本剧跳过设置：%w", err)
 	}
 	for name, rule := range entries {
 		entries[name] = rule.normalized()

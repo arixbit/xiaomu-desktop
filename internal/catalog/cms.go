@@ -312,18 +312,8 @@ func (v cmsXMLVideo) asDetail(base string) Detail {
 	video := v.asVideo(base)
 	out := Detail{Name: video.Name, Pic: video.Pic, Content: video.Content, Year: video.Year, Type: video.Type}
 	for _, dd := range v.Episodes {
-		source := Source{Name: strings.TrimSpace(dd.Flag)}
-		for _, item := range strings.Split(dd.Text, "#") {
-			name, id, ok := strings.Cut(strings.TrimSpace(item), "$")
-			if !ok {
-				id, name = name, fmt.Sprintf("第 %d 集", len(source.Episodes)+1)
-			}
-			if strings.TrimSpace(id) != "" {
-				source.Episodes = append(source.Episodes, Episode{Name: name, ID: id})
-			}
-		}
-		if len(source.Episodes) > 0 {
-			out.Sources = append(out.Sources, source)
+		if episodes := decodeEpisodes(dd.Text); len(episodes) > 0 {
+			out.Sources = append(out.Sources, Source{Name: strings.TrimSpace(dd.Flag), Episodes: episodes})
 		}
 	}
 	return out

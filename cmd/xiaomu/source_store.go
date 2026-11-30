@@ -207,18 +207,23 @@ func readCachedLiveSource(path, expectedURL string) (cachedLiveSource, bool) {
 }
 
 func readSavedSource(path string) (savedSource, error) {
+	return readJSONFile[savedSource](path, "读取已保存片源")
+}
+
+func readJSONFile[T any](path, label string) (T, error) {
+	var zero T
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		return savedSource{}, nil
+		return zero, nil
 	}
 	if err != nil {
-		return savedSource{}, err
+		return zero, err
 	}
-	var source savedSource
-	if err := json.Unmarshal(data, &source); err != nil {
-		return savedSource{}, fmt.Errorf("读取已保存片源：%w", err)
+	var value T
+	if err := json.Unmarshal(data, &value); err != nil {
+		return zero, fmt.Errorf("%s：%w", label, err)
 	}
-	return source, nil
+	return value, nil
 }
 
 func writeSavedSource(path string, source savedSource) error {
