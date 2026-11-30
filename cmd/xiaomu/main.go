@@ -66,21 +66,21 @@ type app struct {
 	// (in tests dispatch is nil), while cancelJob runs on the UI
 	// thread, so a slot's cancel function and generation are never
 	// touched without it.
-	jobsMu          sync.Mutex
-	jobs            [jobSlots]job
-	browser         browser
-	title           *titlePage
-	library         libraryBrowser
-	discovery       discoveryBrowser
-	live            liveBrowser
-	history         historyStore
-	localPoster     localPosterState
-	localFileChecks map[string]localFileCheck
-	favorites       favoriteStore
-	searchHistory   searchHistoryStore
-	searchFocused   bool
-	searchFocus     ui.Handle
-	latency         latencyStore
+	jobsMu            sync.Mutex
+	jobs              [jobSlots]job
+	browser           browser
+	title             *titlePage
+	library           libraryBrowser
+	discovery         discoveryBrowser
+	live              liveBrowser
+	history           historyStore
+	localPoster       localPosterState
+	localFileChecks   map[string]localFileCheck
+	favorites         favoriteStore
+	searchHistory     searchHistoryStore
+	searchFocused     bool
+	searchFocus       ui.Handle
+	latency           latencyStore
 	siteHealth        siteHealthStore
 	showFailedSites   bool
 	homeResumeIdx     int
@@ -88,25 +88,27 @@ type app struct {
 	sourcesTab        int
 	sourcesSiteFilter int
 	speedTest         sourceSpeedTest
-	sourceMemory    sourceMemoryStore
-	sourceAttempt   sourcePlaybackAttempt
-	seriesSkips     seriesSkipStore
-	skipPlayback    seriesSkipPlayback
-	focusSearchGrid bool
-	preferences     playerPreferences
-	danmaku         danmakuState
-	preferencesPath string
-	sourcePath      string
-	playbackWait    playbackWait
-	playFailure     *episodeFailure
-	failureUI       playerFailureUIState
-	linkOpen        bool
-	linkAdvanced    bool
-	linkErr         string
-	closed          bool
-	persist         bool
-	dispatch        func(func())
-	availableUpdate string
+	sourceMemory      sourceMemoryStore
+	sourceAttempt     sourcePlaybackAttempt
+	seriesSkips       seriesSkipStore
+	skipPlayback      seriesSkipPlayback
+	focusSearchGrid   bool
+	preferences       playerPreferences
+	danmaku           danmakuState
+	preferencesPath   string
+	sourcePath        string
+	playbackWait      playbackWait
+	playbackStarted   bool
+	routeWalk         routeWalk
+	playFailure       *episodeFailure
+	failureUI         playerFailureUIState
+	linkOpen          bool
+	linkAdvanced      bool
+	linkErr           string
+	closed            bool
+	persist           bool
+	dispatch          func(func())
+	availableUpdate   string
 
 	toast     toastFeedback
 	armed     armedConfirmState
@@ -137,9 +139,9 @@ type app struct {
 	// speedBytes/speedAt/speedText are the last throughput sample
 	// taken from the proxy: the bytes served then, when, and the
 	// text the player shows for the rate since.
-	speedBytes       int64
-	speedAt          time.Time
-	speedText        string
+	speedBytes          int64
+	speedAt             time.Time
+	speedText           string
 	panelSource         int
 	panelChoice         *playerSourceChoice
 	panelOpen           bool
@@ -149,19 +151,19 @@ type app struct {
 	panelRevealEpisode  bool
 	panelLastEpisodeKey string
 	fullScreen          bool
-	playerOverlay    playerOverlayState
-	playerPopovers   playerPopoverState
-	playerPointer    playerPointerState
-	playerFocus      ui.Handle
-	autoNext         bool
-	autoNextPending  bool
-	autoNextCanceled bool
-	muted            bool
-	savedVolume      float64
-	episodeEnd       playbackEnd
-	playerExtra      playerExtraState
-	marquee          hoverMarqueeState
-	seekPreview      seekPreviewState
+	playerOverlay       playerOverlayState
+	playerPopovers      playerPopoverState
+	playerPointer       playerPointerState
+	playerFocus         ui.Handle
+	autoNext            bool
+	autoNextPending     bool
+	autoNextCanceled    bool
+	muted               bool
+	savedVolume         float64
+	episodeEnd          playbackEnd
+	playerExtra         playerExtraState
+	marquee             hoverMarqueeState
+	seekPreview         seekPreviewState
 }
 
 func (a *app) view(c *ui.Context) {

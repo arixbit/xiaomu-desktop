@@ -9,10 +9,6 @@ import (
 
 // Bound each upstream wait, not the length of a movie or a live stream. The
 // timer stops while writing to AVPlayer, which may deliberately pause reads.
-func (p *Proxy) do(req *http.Request) (*http.Response, error) {
-	return p.doWithTimeout(req, 0)
-}
-
 func (p *Proxy) doWithTimeout(req *http.Request, limit time.Duration) (*http.Response, error) {
 	timeout := p.readTimeout
 	if timeout <= 0 {

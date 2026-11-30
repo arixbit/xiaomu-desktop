@@ -57,10 +57,24 @@ func (a *app) checkPlayback(c *ui.Context, p mediaPlayer) {
 		return
 	}
 	err := p.Err()
+	a.notePlaybackStarted(p)
 	if err == nil {
 		err = a.playbackWait.check(c.Now(), p.Ready(), p.Buffering(), p.Playing(), p.Position())
 	}
 	a.observeSourcePlayback(c.Now(), p, err)
+	if err != nil && a.routeWalk.on && !a.playbackStarted && p.Err() != nil {
+		if line, episode, ok := a.currentEpisode(); ok {
+			source := a.title.detail.Sources[line]
+			pos := a.playbackPosition()
+			if pos <= 0 {
+				pos = p.Position()
+			}
+			p.Pause()
+			a.hopOrFail(source.Name, source.Episodes[episode], pos, err, err, false)
+			a.playerOverlay = playerOverlayState{}
+			return
+		}
+	}
 	if err != nil {
 		if line, episode, ok := a.currentEpisode(); ok {
 			source := a.title.detail.Sources[line]

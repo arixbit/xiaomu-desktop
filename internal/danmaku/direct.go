@@ -1399,9 +1399,22 @@ func (p *directProvider) postForm(ctx context.Context, rawURL, formBody string, 
 	if err != nil {
 		return nil, fmt.Errorf("弹幕请求地址无效")
 	}
-	req.Header.Set("User-Agent", directUserAgent)
 	req.Header.Set("Accept", "application/json, */*;q=0.8")
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	return p.fetch(req, extraHeaders)
+}
+
+func (p *directProvider) get(ctx context.Context, rawURL string, extraHeaders map[string]string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("弹幕请求地址无效")
+	}
+	req.Header.Set("Accept", "application/json, application/xml;q=0.9, */*;q=0.8")
+	return p.fetch(req, extraHeaders)
+}
+
+func (p *directProvider) fetch(req *http.Request, extraHeaders map[string]string) ([]byte, error) {
+	req.Header.Set("User-Agent", directUserAgent)
 	for k, v := range extraHeaders {
 		req.Header.Set(k, v)
 	}
@@ -1532,41 +1545,6 @@ func sampleComments(comments []Comment, limit int) []Comment {
 }
 
 var errHTTPNotFound = errors.New("HTTP 404")
-
-func (p *directProvider) get(ctx context.Context, rawURL string, extraHeaders map[string]string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return nil, fmt.Errorf("弹幕请求地址无效")
-	}
-	req.Header.Set("User-Agent", directUserAgent)
-	req.Header.Set("Accept", "application/json, application/xml;q=0.9, */*;q=0.8")
-	for k, v := range extraHeaders {
-		req.Header.Set(k, v)
-	}
-	response, err := p.http.Do(req)
-	if err != nil {
-		var urlError *url.Error
-		if errors.As(err, &urlError) {
-			err = urlError.Err
-		}
-		return nil, fmt.Errorf("弹幕请求失败：%w", err)
-	}
-	defer httpx.DrainAndClose(response.Body)
-	if response.StatusCode == http.StatusNotFound {
-		return nil, errHTTPNotFound
-	}
-	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("弹幕服务返回 HTTP %d", response.StatusCode)
-	}
-	data, exceeded, err := httpx.ReadLimit(response.Body, response.ContentLength, maxResponseBytes)
-	if err != nil {
-		return nil, fmt.Errorf("读取弹幕响应失败：%w", err)
-	}
-	if exceeded {
-		return nil, fmt.Errorf("弹幕响应超过 16 MB")
-	}
-	return data, nil
-}
 
 var (
 	directQQPathVID       = regexp.MustCompile(`^/x/(?:cover/[^/]+/|page/)([a-zA-Z0-9]{6,32})\.html$`)

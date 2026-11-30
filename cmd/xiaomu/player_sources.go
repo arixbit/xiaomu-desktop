@@ -19,8 +19,19 @@ func (a *app) savedEpisodeResult(t *titlePage, play catalog.Playback, episode ca
 		a.title = t
 		t.failed = map[string]string{}
 		t.seeds = a.candidates() // keep already known sources available while the others respond
-		a.startEpisode(play, t.detail.Sources[t.line].Name, episode, at)
-		if a.player == nil && a.route() != routeDetail {
+		lineName := ""
+		if t.detail != nil && t.line >= 0 && t.line < len(t.detail.Sources) {
+			lineName = t.detail.Sources[t.line].Name
+		}
+		note := t.routeNote
+		exhausted := t.routeExhausted
+		t.routeNote, t.routeExhausted = "", nil
+		a.armRouteWalk(t.item, lineName, episode, at, exhausted)
+		a.startEpisode(play, lineName, episode, at)
+		if note != "" && a.player != nil && a.playFailure == nil && a.playingSource == lineName {
+			a.showPlayerOSD(note)
+		}
+		if a.player == nil && a.route() != routeDetail && !(a.routeWalk.on && a.running(jobPlay)) {
 			a.clearTitle()
 			return
 		}
@@ -78,6 +89,7 @@ func (a *app) singleMovieMatch(currentLine int, requested catalog.Episode, targe
 }
 
 func (a *app) switchSource(item library.Item) {
+	a.stopRouteWalk()
 	a.switchSourceInternal(item, false)
 }
 
@@ -126,6 +138,9 @@ func (a *app) switchSourceInternal(item library.Item, isRetry bool) {
 				a.failureUI.copySeq++
 				a.failureUI.copied = false
 				a.failureUI.copyFailed = false
+				if a.continueRouteWalk("这个来源没有提供可播放线路") {
+					return
+				}
 				choice.failed = true
 				choice.retried = isRetry
 				choice.message = "这个来源没有提供可播放线路"
@@ -137,6 +152,9 @@ func (a *app) switchSourceInternal(item library.Item, isRetry bool) {
 				return
 			}
 			curLine, _, requested, at, ok := a.recoveryEpisode()
+			if !ok && a.routeWalk.on && (a.routeWalk.episode.Name != "" || a.routeWalk.episode.ID != "") {
+				requested, at, curLine, ok = a.routeWalk.episode, a.routeWalk.at, t.line, true
+			}
 			if ok {
 				line, ep, found := rememberedEpisode(detail, detail.Sources[a.panelSource].Name, requested.Name)
 				if !found {
@@ -149,6 +167,9 @@ func (a *app) switchSourceInternal(item library.Item, isRetry bool) {
 					a.playPanelEpisodeInternal(line, ep, at, isRetry)
 					return
 				}
+			}
+			if a.continueRouteWalk("未匹配当前分集") {
+				return
 			}
 			a.failureUI.retrying = false
 			a.failureUI.retryJobGen = 0
@@ -165,6 +186,10 @@ func (a *app) switchSourceInternal(item library.Item, isRetry bool) {
 		a.failureUI.copySeq++
 		a.failureUI.copied = false
 		a.failureUI.copyFailed = false
+		_ = a.sourceMemory.record(t.name, item, "", 0, false, time.Now())
+		if a.continueRouteWalk(jobError("读取来源", err)) {
+			return
+		}
 		choice.failed = true
 		choice.retried = isRetry
 		choice.message = jobError("读取来源", err)
@@ -174,7 +199,6 @@ func (a *app) switchSourceInternal(item library.Item, isRetry bool) {
 		} else {
 			a.showPlayerOSD("切换来源失败，继续播放原视频")
 		}
-		_ = a.sourceMemory.record(t.name, item, "", 0, false, time.Now())
 	})
 }
 
@@ -215,6 +239,7 @@ func (a *app) selectPanelLine(detail *catalog.Detail, line int) {
 }
 
 func (a *app) playPanelEpisode(line int, episode catalog.Episode, at time.Duration) {
+	a.stopRouteWalk()
 	a.playPanelEpisodeInternal(line, episode, at, false)
 }
 
@@ -243,6 +268,9 @@ func (a *app) playPanelEpisodeInternal(line int, episode catalog.Episode, at tim
 		a.failureUI.copySeq++
 		a.failureUI.copied = false
 		a.failureUI.copyFailed = false
+		if a.continueRouteWalk(message) {
+			return
+		}
 		choice.failed = true
 		choice.retried = isRetry
 		choice.message, a.status = message, ""

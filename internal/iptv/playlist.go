@@ -49,18 +49,9 @@ type Source struct {
 	Channels []Channel
 }
 
-// Parse reads extended M3U or TVBox's name,URL text format. An HLS media or
-// master playlist is a single channel; its segments/variants are not channels.
-func Parse(base string, body []byte) ([]Channel, error) {
-	pl, err := ParsePlaylist(base, body)
-	if err != nil {
-		return nil, err
-	}
-	return pl.Channels, nil
-}
-
 // ParsePlaylist reads extended M3U or TVBox's name,URL text format and returns
 // both channels and any header-level EPG URL (x-tvg-url / url-tvg).
+// An HLS media or master playlist is treated as a single channel.
 func ParsePlaylist(base string, body []byte) (Playlist, error) {
 	text := strings.TrimSpace(strings.TrimPrefix(string(body), "\ufeff"))
 	if strings.HasPrefix(text, "<") {

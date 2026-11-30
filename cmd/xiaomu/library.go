@@ -371,10 +371,6 @@ func (a *app) reloadScan(s *libraryScan) {
 	a.startScanWithSkip(s, s.query, false, false)
 }
 
-func (a *app) applyLibraryEvent(s *libraryScan, event library.Event) {
-	a.applyLibraryEvents(s, []library.Event{event})
-}
-
 func (a *app) applyLibraryEvents(s *libraryScan, events []library.Event) {
 	// Reserve once for the batch rather than repeatedly copying every item
 	// as individual sites arrive. Duplicate/empty IDs still get filtered.

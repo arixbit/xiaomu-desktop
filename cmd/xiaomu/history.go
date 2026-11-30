@@ -609,12 +609,13 @@ func (a *app) resume(e historyEntry) {
 				session.Close()
 				return jobResult{}, false
 			}
-			play, err := resolvePlay(ctx, session, resolve.Resolver{Sniff: sniff, Parsers: doc.Parsers}, detail.Sources[line].Name, episode)
+			from := detail.Sources[line].Name
+			play, line, episode, exhausted, err := resolvePlayableLine(ctx, session, resolve.Resolver{Sniff: sniff, Parsers: doc.Parsers}, detail, line, episode)
 			if err != nil {
 				session.Close()
 				return jobResult{}, false
 			}
-			t := &titlePage{name: e.Name, pic: e.Pic, item: item, session: session, detail: &detail, line: line}
+			t := &titlePage{name: e.Name, pic: e.Pic, item: item, session: session, detail: &detail, line: line, routeNote: noteSwitchedLine(detail, from, line), routeExhausted: exhausted}
 			return a.savedEpisodeResult(t, play, episode, at), true
 		}
 		if !e.finished() {
@@ -652,12 +653,13 @@ func (a *app) resume(e historyEntry) {
 				return result, nil
 			}
 		}
-		play, err := resolvePlay(ctx, session, resolve.Resolver{Sniff: sniff, Parsers: doc.Parsers}, detail.Sources[line].Name, episode)
+		from := detail.Sources[line].Name
+		play, line, episode, exhausted, err := resolvePlayableLine(ctx, session, resolve.Resolver{Sniff: sniff, Parsers: doc.Parsers}, detail, line, episode)
 		if err != nil {
 			session.Close()
 			return jobResult{}, err
 		}
-		t := &titlePage{name: e.Name, pic: e.Pic, item: item, session: session, detail: &detail, line: line}
+		t := &titlePage{name: e.Name, pic: e.Pic, item: item, session: session, detail: &detail, line: line, routeNote: noteSwitchedLine(detail, from, line), routeExhausted: exhausted}
 		return a.savedEpisodeResult(t, play, episode, at), nil
 	}, nil)
 }

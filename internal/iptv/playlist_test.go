@@ -22,7 +22,8 @@ func TestM3UGroupsAlternativesAndHeaders(t *testing.T) {
 #EXTGRP:体育
 https://example.com/two.m3u8
 `
-	channels, err := Parse("https://example.com/list/channels.m3u", []byte(body))
+	pl, err := ParsePlaylist("https://example.com/list/channels.m3u", []byte(body))
+	channels := pl.Channels
 	if err != nil || len(channels) != 2 {
 		t.Fatalf("channels=%+v err=%v", channels, err)
 	}
@@ -43,7 +44,7 @@ https://example.com/two.m3u8
 }
 
 func TestTXTGroupsAndMultipleLines(t *testing.T) {
-	channels, err := Parse("https://example.com/channels.txt", []byte(`
+	pl, err := ParsePlaylist("https://example.com/channels.txt", []byte(`
 新闻,#genre#
 频道甲,https://example.com/a.m3u8#https://example.com/b.m3u8
 频道甲,https://example.com/b.m3u8
@@ -51,6 +52,7 @@ func TestTXTGroupsAndMultipleLines(t *testing.T) {
 频道乙,http://example.com:8080/live/2?token=fixture,with-comma
 组播频道,udp://239.0.0.1:1234
 `))
+	channels := pl.Channels
 	if err != nil || len(channels) != 3 || len(channels[0].Streams) != 2 {
 		t.Fatalf("channels=%+v err=%v", channels, err)
 	}
@@ -64,7 +66,8 @@ func TestHLSIsOneChannelNotSegments(t *testing.T) {
 		"#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\nsegment.ts\n",
 		"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\nvariant.m3u8\n",
 	} {
-		channels, err := Parse("https://example.com/live.m3u8", []byte(body))
+		pl, err := ParsePlaylist("https://example.com/live.m3u8", []byte(body))
+		channels := pl.Channels
 		if err != nil || len(channels) != 1 || channels[0].Streams[0].URL != "https://example.com/live.m3u8" {
 			t.Fatalf("channels=%+v err=%v", channels, err)
 		}
@@ -73,7 +76,7 @@ func TestHLSIsOneChannelNotSegments(t *testing.T) {
 
 func TestPlaylistRejectsInvalidBodies(t *testing.T) {
 	for _, body := range []string{"", "<html>unavailable</html>", "not a playlist", "#EXTM3U\n#EXTINF:-1,Missing URL", "#EXTM3U\n#EXTHTTP:{broken}\nhttps://example.com/a"} {
-		if _, err := Parse("https://example.com/list", []byte(body)); err == nil {
+		if _, err := ParsePlaylist("https://example.com/list", []byte(body)); err == nil {
 			t.Fatalf("accepted %q", body)
 		}
 	}
@@ -110,7 +113,8 @@ func TestLegacyLiveWrapper(t *testing.T) {
 
 func TestM3UWithExporterCommaAndNonHLSExtension(t *testing.T) {
 	body := "#EXTM3U\n#EXT-X-SESSION-DATA:DATA-ID=\"fixture\"\n#EXTINF:-1,tvg-id=\"demo\" group-title=\"其他\",演示频道\nhttps://example.com/live.m3u8\n#EXTINF:-1,第二台\nhttps://example.com/second.m3u8\n"
-	cs, err := Parse("https://example.com/channels.m3u", []byte(body))
+	pl, err := ParsePlaylist("https://example.com/channels.m3u", []byte(body))
+	cs := pl.Channels
 	if err != nil || len(cs) != 2 || cs[0].Name != "演示频道" || cs[0].Group != "其他" {
 		t.Fatalf("%+v %v", cs, err)
 	}

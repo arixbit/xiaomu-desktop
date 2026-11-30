@@ -1,10 +1,7 @@
 package main
 
 import (
-	"encoding/json"
-	"fmt"
 	"maps"
-	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -37,18 +34,7 @@ type siteHealthWriter struct {
 }
 
 func readSiteHealth(path string) (map[string]time.Time, error) {
-	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var entries map[string]time.Time
-	if err := json.Unmarshal(data, &entries); err != nil {
-		return nil, fmt.Errorf("读取站点状态记录：%w", err)
-	}
-	return entries, nil
+	return readJSONFile[map[string]time.Time](path, "读取站点状态记录")
 }
 
 func (a *app) restoreSiteHealth() {

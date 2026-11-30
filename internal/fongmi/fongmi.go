@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -128,22 +127,12 @@ func readPage(raw string, page int, err error) (catalog.Page, error) {
 	if err != nil {
 		return catalog.Page{}, err
 	}
-	var doc struct {
-		List      []catalog.Video `json:"list"`
-		PageCount catalog.ID      `json:"pagecount"`
-	}
-	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+	out, err := catalog.DecodePage([]byte(raw), page)
+	if err != nil {
 		return catalog.Page{}, fmt.Errorf("fongmi: video list: %w", err)
 	}
-	out := catalog.Page{}
-	for _, video := range doc.List {
-		if video.ID != "" && video.ID != "no_data" {
-			out.Videos = append(out.Videos, video)
-		}
-	}
-	out.HasNext = len(out.Videos) > 0
-	if count, err := strconv.Atoi(string(doc.PageCount)); err == nil && count > 0 {
-		out.HasNext = page < count
+	if len(out.Videos) == 0 {
+		out.Videos = nil
 	}
 	return out, nil
 }
@@ -154,48 +143,17 @@ func (s *Session) Detail(ctx context.Context, id string) (catalog.Detail, error)
 	if err != nil {
 		return catalog.Detail{}, err
 	}
-	var doc struct {
-		List []struct {
-			Name    string `json:"vod_name"`
-			Pic     string `json:"vod_pic"`
-			Content string `json:"vod_content"`
-			Year    string `json:"vod_year"`
-			Type    string `json:"vod_class"`
-			From    string `json:"vod_play_from"`
-			URLs    string `json:"vod_play_url"`
-		} `json:"list"`
-	}
-	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+	detail, found, err := catalog.DecodeDetail([]byte(raw))
+	if err != nil {
 		return catalog.Detail{}, fmt.Errorf("fongmi: detail: %w", err)
 	}
-	if len(doc.List) == 0 {
+	if !found {
 		return catalog.Detail{}, fmt.Errorf("fongmi: site returned no detail")
 	}
-	v := doc.List[0]
-	out := catalog.Detail{Name: v.Name, Pic: v.Pic, Content: v.Content, Year: v.Year, Type: v.Type}
-	names := strings.Split(v.From, "$$$")
-	for i, group := range strings.Split(v.URLs, "$$$") {
-		source := catalog.Source{}
-		if i < len(names) {
-			source.Name = names[i]
-		}
-		for _, item := range strings.Split(group, "#") {
-			name, id, ok := strings.Cut(strings.TrimSpace(item), "$")
-			if !ok {
-				id, name = name, fmt.Sprintf("第 %d 集", len(source.Episodes)+1)
-			}
-			if strings.TrimSpace(id) != "" {
-				source.Episodes = append(source.Episodes, catalog.Episode{Name: name, ID: id})
-			}
-		}
-		if len(source.Episodes) > 0 {
-			out.Sources = append(out.Sources, source)
-		}
-	}
-	if len(out.Sources) == 0 {
+	if len(detail.Sources) == 0 {
 		return catalog.Detail{}, fmt.Errorf("fongmi: video has no playable episodes")
 	}
-	return out, nil
+	return detail, nil
 }
 
 // Play resolves one episode to a direct HTTP media URL.

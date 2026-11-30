@@ -1,9 +1,6 @@
 package main
 
 import (
-	"encoding/json"
-	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -65,18 +62,7 @@ func (s *searchHistoryStore) record(query string) error {
 }
 
 func readSearchHistory(path string) ([]string, error) {
-	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var queries []string
-	if err := json.Unmarshal(data, &queries); err != nil {
-		return nil, fmt.Errorf("读取搜索记录：%w", err)
-	}
-	return queries, nil
+	return readJSONFile[[]string](path, "读取搜索记录")
 }
 
 func (a *app) restoreSearchHistory() {

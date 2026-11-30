@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -36,6 +37,8 @@ type titlePage struct {
 	failed           map[string]string // source → why it could not be read
 	auto             bool              // open the first source that reads
 	searchFallback   bool              // a saved source may have disappeared
+	routeNote        string            // UI-thread note once a saved play had to change lines
+	routeExhausted   []string          // lines already rejected while resolving that play
 	pending          library.Item      // the source being read
 	item             library.Item      // the source on show
 	session          source.Session
@@ -109,6 +112,8 @@ func (a *app) clearTitle() {
 	a.playFailure = nil
 	a.resetFailureUI()
 	a.playbackWait = playbackWait{}
+	a.playbackStarted = false
+	a.stopRouteWalk()
 	a.sourceAttempt = sourcePlaybackAttempt{}
 }
 
@@ -625,8 +630,18 @@ func (a *app) playEpisode(line string, episode catalog.Episode) {
 	a.playEpisodeAt(line, episode, 0)
 }
 
-// playEpisodeAt plays an episode of the title on show from a position.
+// playEpisodeAt plays one chosen line. A dead line stays on the failure card
+// so the viewer can retry or pick another line themselves.
 func (a *app) playEpisodeAt(line string, episode catalog.Episode, at time.Duration) {
+	a.stopRouteWalk()
+	a.loadEpisode(line, episode, at, false)
+}
+
+// playEpisodeWalking plays an episode the viewer asked for without naming a
+// line: continue, the detail page's main button, and auto-next. A line that
+// never opens is replaced by the next match.
+func (a *app) playEpisodeWalking(line string, episode catalog.Episode, at time.Duration) {
+	a.beginRouteWalk()
 	a.loadEpisode(line, episode, at, false)
 }
 
@@ -645,7 +660,10 @@ func (a *app) loadEpisode(line string, episode catalog.Episode, at time.Duration
 	label := "解析分集"
 	if refresh {
 		label = "重新获取播放地址"
+	} else if a.routeWalk.on && a.routeWalk.hops > 0 {
+		label = "换一条线路"
 	}
+	a.playbackStarted = false
 	if inPlaceRetry {
 		a.failureUI.retrying = true
 		a.failureUI.retryJobGen = 0
@@ -707,6 +725,7 @@ func (a *app) loadEpisode(line string, episode catalog.Episode, at time.Duration
 		a.failureUI.copied = false
 		a.failureUI.copyFailed = false
 		if provider, needAuth := pan.AuthRequiredProvider(err); needAuth {
+			a.stopRouteWalk()
 			a.playFailure = &episodeFailure{
 				line:         line,
 				episode:      episode,
@@ -730,16 +749,8 @@ func (a *app) loadEpisode(line string, episode catalog.Episode, at time.Duration
 			})
 			return
 		}
-		a.playFailure = &episodeFailure{
-			line:    line,
-			episode: episode,
-			at:      at,
-			err:     formatFailureErrorMessage(label, err),
-			retried: hadFailure,
-		}
-		a.status = ""
-		if a.player != nil {
-			a.player.Pause()
+		if a.hopOrFail(line, episode, at, err, formatFailureErrorMessage(label, err), hadFailure) {
+			return
 		}
 	})
 	if a.failureUI.retrying {
@@ -820,9 +831,13 @@ func (a *app) startEpisodeInternal(play catalog.Playback, line string, episode c
 		a.failureUI.copySeq++
 		a.failureUI.copied = false
 		a.failureUI.copyFailed = false
-		a.playFailure = &episodeFailure{line: line, episode: episode, at: at, err: fmt.Errorf("%s", a.status), retried: retried}
-		if a.player != nil {
-			a.player.Pause()
+		cause := a.status
+		if cause == "" {
+			cause = "无法打开播放地址"
+		}
+		openErr := errors.New(cause)
+		if a.hopOrFail(line, episode, at, openErr, openErr, retried) {
+			return
 		}
 		return
 	}
@@ -882,6 +897,8 @@ func (a *app) openEpisodeMedia(play catalog.Playback) bool {
 func (a *app) notePlayingEpisode(line string, episode catalog.Episode, at time.Duration) {
 	t := a.title
 	a.playingSource, a.playingEpisode, a.resumeAt = line, episode.Name, at
+	a.playbackStarted = false
+	a.rememberWalkEpisode(line, episode, at)
 	a.playingSourceIdx, a.playingEpisodeIdx = -1, -1
 	a.panelRevealEpisode = true
 	a.syncNowPlaying()
@@ -1118,7 +1135,7 @@ func (a *app) detailHero(c *ui.Context, t *titlePage, posterSrc ui.ImageSource) 
 						ui.Text(c, shown).FontSize(13.5).Bold().TextColor(p.accentText).SingleLine().ContentTransition(ctReplace).PassThrough()
 					})
 					if applyPressPose(cta).Clicked() {
-						a.playEpisodeAt(lineName, ep, at)
+						a.playEpisodeWalking(lineName, ep, at)
 					}
 				}
 				a.favoriteButton(c)

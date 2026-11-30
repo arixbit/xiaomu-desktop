@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -209,32 +210,54 @@ func TestRedirectedPlaylistUsesFinalDirectoryAndFullBody(t *testing.T) {
 }
 
 func TestExtensionlessPartialPlaylistIsFetchedWhole(t *testing.T) {
+	const defaultReferer = "https://default.example/"
+	const sessionReferer = "https://session.example/"
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		wantReferer := sessionReferer
+		if r.URL.Path == "/default/stream" {
+			wantReferer = defaultReferer
+		}
+		if r.Header.Get("Referer") != wantReferer {
+			http.Error(w, "wrong Referer", http.StatusForbidden)
+			return
+		}
 		body := "#EXTM3U\n#EXTINF:4,\nsegment.ts\n#EXT-X-ENDLIST\n"
 		w.Header().Set("Content-Type", "application/octet-stream")
 		if r.Header.Get("Range") != "" {
-			w.WriteHeader(206)
+			w.WriteHeader(http.StatusPartialContent)
 			io.WriteString(w, body[:10])
 			return
 		}
 		io.WriteString(w, body)
 	}))
 	defer up.Close()
-	p, err := Start(nil)
+	p, err := Start(map[string]string{"Referer": defaultReferer})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer p.Close()
-	req, _ := http.NewRequest("GET", p.Wrap(up.URL+"/stream"), nil)
-	req.Header.Set("Range", "bytes=0-9")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != 200 || !strings.Contains(string(body), "#EXT-X-ENDLIST") || !strings.Contains(string(body), p.Wrap(up.URL+"/segment.ts")) {
-		t.Fatalf("HTTP %d: %s", resp.StatusCode, body)
+
+	headers := map[string]string{"Referer": sessionReferer}
+	wrapID, wrapURL := p.RegisterWrapSession(up.URL+"/wrap/stream", headers)
+	sessionID, sessionURL := p.RegisterSession(SessionConfig{URL: up.URL + "/session/stream", Headers: headers})
+	for _, tc := range []struct{ name, localURL, wantSegment string }{
+		{"default", p.Wrap(up.URL + "/default/stream"), p.Wrap(up.URL + "/default/segment.ts")},
+		{"wrap session", wrapURL, p.wrapWithSID(wrapID, up.URL+"/wrap/segment.ts")},
+		{"session", sessionURL, p.Base() + "/s/" + sessionID + "/sub?url=" + url.QueryEscape(up.URL+"/session/segment.ts")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req, _ := http.NewRequest(http.MethodGet, tc.localURL, nil)
+			req.Header.Set("Range", "bytes=0-9")
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			body, _ := io.ReadAll(resp.Body)
+			if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "#EXT-X-ENDLIST") || !strings.Contains(string(body), tc.wantSegment) {
+				t.Fatalf("HTTP %d: %s", resp.StatusCode, body)
+			}
+		})
 	}
 }
 

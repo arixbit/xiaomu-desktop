@@ -211,10 +211,6 @@ func configurePanLoginPage(page *mygo.Page, parent *mygo.Window, uaSuffix string
 	})
 }
 
-func formatCookieHeader(cookies []mygo.Cookie) string {
-	return formatCookiesForHost(cookies, "")
-}
-
 // formatCookiesForHost serializes cookies applicable to host, giving exact-host
 // cookies precedence over parent-domain cookies (critical for pan.baidu.com's
 // STOKEN vs passport.baidu.com's STOKEN).

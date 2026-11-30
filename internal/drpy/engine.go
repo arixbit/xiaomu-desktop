@@ -261,44 +261,17 @@ func (e *Engine) LoadContext(ctx context.Context, moduleURL string) (err error) 
 }
 
 // Call runs a method of the default export and returns its JSON text.
-func (e *Engine) Call(ctx context.Context, name string, args ...any) (result string, err error) {
-	finish, err := e.begin(ctx)
-	if err != nil {
-		return "", err
-	}
-	defer finish(&err)
-	if !e.loaded {
-		return "", fmt.Errorf("drpy: engine not loaded")
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	e.ctx = ctx
-	atom, err := e.vm.NewAtom(name)
-	if err != nil {
-		return "", err
-	}
-	fn, err := e.eng.GetPropertyValue(atom)
-	if err != nil {
-		return "", err
-	}
-	defer fn.Free()
-	if fn.IsUndefined() {
-		return "", fmt.Errorf("drpy: no function %s", name)
-	}
-	res, err := fn.Call(e.eng, args...)
-	if err != nil {
-		return "", err
-	}
-	if _, err := e.vm.ExecutePendingJobs(); err != nil {
-		return "", err
-	}
-	return stringify(res), nil
+func (e *Engine) Call(ctx context.Context, name string, args ...any) (string, error) {
+	return e.call(ctx, name, false, args...)
 }
 
 // CallAwait runs a method that returns a Promise. FongMi class spiders may
 // implement their methods asynchronously; drpy2's synchronous calls still use Call.
-func (e *Engine) CallAwait(ctx context.Context, name string, args ...any) (result string, err error) {
+func (e *Engine) CallAwait(ctx context.Context, name string, args ...any) (string, error) {
+	return e.call(ctx, name, true, args...)
+}
+
+func (e *Engine) call(ctx context.Context, name string, await bool, args ...any) (result string, err error) {
 	finish, err := e.begin(ctx)
 	if err != nil {
 		return "", err
@@ -310,8 +283,10 @@ func (e *Engine) CallAwait(ctx context.Context, name string, args ...any) (resul
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if err := ctx.Err(); err != nil {
-		return "", err
+	if await {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 	}
 	e.ctx = ctx
 	atom, err := e.vm.NewAtom(name)
@@ -326,11 +301,18 @@ func (e *Engine) CallAwait(ctx context.Context, name string, args ...any) (resul
 	if fn.IsUndefined() {
 		return "", fmt.Errorf("drpy: no function %s", name)
 	}
+	if !await {
+		res, err := fn.Call(e.eng, args...)
+		if err != nil {
+			return "", err
+		}
+		if _, err := e.vm.ExecutePendingJobs(); err != nil {
+			return "", err
+		}
+		return stringify(res), nil
+	}
 	res, err := fn.CallValue(e.eng, args...)
 	if err != nil {
-		if ctx.Err() != nil {
-			return "", ctx.Err()
-		}
 		return "", err
 	}
 	defer res.Free()
@@ -358,9 +340,6 @@ func (e *Engine) CallAwait(ctx context.Context, name string, args ...any) (resul
 		}
 		n, err := e.vm.ExecutePendingJobs()
 		if err != nil {
-			if ctx.Err() != nil {
-				return "", ctx.Err()
-			}
 			return "", fmt.Errorf("drpy: %s: %w", name, err)
 		}
 		if n == 0 && !settled {

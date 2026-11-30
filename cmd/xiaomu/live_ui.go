@@ -302,10 +302,6 @@ func (a *app) setActiveLiveEPGCache(key, epgURL string) {
 	a.library.liveEPG[key] = epgURL
 }
 
-func (a *app) applyLiveChannels(index int, channels []iptv.Channel) {
-	a.applyLivePlaylist(index, channels, "")
-}
-
 func (a *app) applyLivePlaylist(index int, channels []iptv.Channel, epgURL string) {
 	a.live.channels, a.live.selectedSource = channels, index
 	a.live.group, a.live.query = "", ""

@@ -32,11 +32,11 @@ func TestLiveConfigExternalPlaylistRedirectAndHeaders(t *testing.T) {
 	if err != nil || len(doc.Lives) != 1 {
 		t.Fatalf("doc=%+v err=%v", doc, err)
 	}
-	channels, err := LiveChannels(context.Background(), doc.Lives[0], nil)
-	if err != nil || len(channels) != 1 {
-		t.Fatalf("channels=%+v err=%v", channels, err)
+	playlist, err := LivePlaylist(context.Background(), doc.Lives[0], nil)
+	if err != nil || len(playlist.Channels) != 1 {
+		t.Fatalf("channels=%+v err=%v", playlist.Channels, err)
 	}
-	stream := channels[0].Streams[0]
+	stream := playlist.Channels[0].Streams[0]
 	if stream.URL != srv.URL+"/lists/live.m3u8" || stream.Headers["User-Agent"] != "StreamUA" || stream.Headers["Referer"] != "https://example.com/" {
 		t.Fatalf("stream=%+v", stream)
 	}
@@ -65,12 +65,12 @@ func TestLiveNestedLoopAndCancellation(t *testing.T) {
 		fetches++
 		return Response{Status: 200, Body: []byte(`{"lives":"./loop.json"}`)}, nil
 	}
-	if _, err := LiveChannels(context.Background(), source, fetch); err == nil || !strings.Contains(err.Error(), "嵌套") || fetches > 5 {
+	if _, err := LivePlaylist(context.Background(), source, fetch); err == nil || !strings.Contains(err.Error(), "嵌套") || fetches > 5 {
 		t.Fatalf("fetches=%d err=%v", fetches, err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := LiveChannels(ctx, source, fetch); err != context.Canceled {
+	if _, err := LivePlaylist(ctx, source, fetch); err != context.Canceled {
 		t.Fatal(err)
 	}
 }

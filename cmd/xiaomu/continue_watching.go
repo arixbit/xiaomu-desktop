@@ -81,14 +81,6 @@ func continueWatchingSubline(e historyEntry, fav favoriteEntry, followed bool) s
 	return strings.Join(parts, " · ")
 }
 
-func (a *app) continueWatchingStrip(c *ui.Context) {
-	entries := continueWatchingEntries(a.history.entries)
-	if len(entries) == 0 {
-		return
-	}
-	a.homeContinueWatchingSection(c, entries)
-}
-
 func (a *app) homeContinueWatchingSection(c *ui.Context, entries []historyEntry) {
 	if len(entries) == 0 {
 		return

@@ -8,18 +8,9 @@ import (
 	"github.com/arixbit/xiaomu-desktop/internal/iptv"
 )
 
-// LiveChannels loads one live provider, including nested TVBox lists. Headers
-// apply both to loading its playlist and to media unless a channel overrides it.
-func LiveChannels(ctx context.Context, source iptv.Source, fetch Fetcher) ([]iptv.Channel, error) {
-	pl, err := LivePlaylist(ctx, source, fetch)
-	if err != nil {
-		return nil, err
-	}
-	return pl.Channels, nil
-}
-
 // LivePlaylist loads one live provider and also returns any EPG URL discovered
-// in the source or nested M3U/TVBox playlists.
+// in the source or nested M3U/TVBox playlists. Headers apply both to loading
+// the playlist and to media unless a channel overrides them.
 func LivePlaylist(ctx context.Context, source iptv.Source, fetch Fetcher) (iptv.Playlist, error) {
 	remaining := 32
 	var epg string
