@@ -75,19 +75,18 @@ func (a *app) rememberWalkEpisode(line string, episode catalog.Episode, at time.
 	a.routeWalk.at = at
 }
 
+func (w *routeWalk) canAdvance(cause error) bool {
+	if !w.on || w.hops >= routeWalkMax || cause == nil || errors.Is(cause, context.Canceled) {
+		return false
+	}
+	_, needAuth := pan.AuthRequiredProvider(cause)
+	return !needAuth
+}
+
 // advanceRouteWalk starts the next matching line or source.
 // It reports whether another attempt is now running.
 func (a *app) advanceRouteWalk(failedLine string, episode catalog.Episode, at time.Duration, cause error) bool {
-	if !a.routeWalk.on || a.title == nil || cause == nil {
-		return false
-	}
-	if errors.Is(cause, context.Canceled) {
-		return false
-	}
-	if _, needAuth := pan.AuthRequiredProvider(cause); needAuth {
-		return false
-	}
-	if a.routeWalk.hops >= routeWalkMax {
+	if a.title == nil || !a.routeWalk.canAdvance(cause) {
 		return false
 	}
 	if a.routeWalk.tried == nil {
@@ -97,7 +96,18 @@ func (a *app) advanceRouteWalk(failedLine string, episode catalog.Episode, at ti
 	a.routeWalk.line = failedLine
 	a.routeWalk.episode = episode
 	a.routeWalk.at = at
-	if name, ep, ok := a.nextWalkLine(episode); ok {
+	t := a.title
+	current := t.line
+	if t.detail != nil {
+		for i, src := range t.detail.Sources {
+			if src.Name == failedLine {
+				current = i
+				break
+			}
+		}
+	}
+	if line, ep, ok := a.nextWalkLine(t.item, t.detail, current, episode); ok {
+		name := t.detail.Sources[line].Name
 		a.routeWalk.hops++
 		a.routeWalk.line = name
 		a.routeWalk.episode = ep
@@ -121,11 +131,8 @@ func (a *app) advanceRouteWalk(failedLine string, episode catalog.Episode, at ti
 	return true
 }
 
-func (a *app) continueRouteWalk(cause string) bool {
-	if !a.routeWalk.on {
-		return false
-	}
-	return a.advanceRouteWalk(a.routeWalk.line, a.routeWalk.episode, a.routeWalk.at, errors.New(cause))
+func (a *app) continueRouteWalk(cause error) bool {
+	return a.advanceRouteWalk(a.routeWalk.line, a.routeWalk.episode, a.routeWalk.at, cause)
 }
 
 func (a *app) announceRouteHop(label string, source bool) {
@@ -145,44 +152,31 @@ func (a *app) announceRouteHop(label string, source bool) {
 	}
 }
 
-func (a *app) nextWalkLine(episode catalog.Episode) (string, catalog.Episode, bool) {
-	t := a.title
-	if t == nil || t.detail == nil || len(t.detail.Sources) == 0 {
-		return "", catalog.Episode{}, false
+func (a *app) nextWalkLine(item library.Item, detail *catalog.Detail, current int, episode catalog.Episode) (int, catalog.Episode, bool) {
+	if detail == nil {
+		return 0, catalog.Episode{}, false
 	}
-	current := -1
-	for i, src := range t.detail.Sources {
-		if src.Name == a.routeWalk.line {
-			current = i
-			break
-		}
-	}
-	if current < 0 {
-		current = t.line
-	}
-	for step := 1; step < len(t.detail.Sources); step++ {
+	lines := detail.Sources
+	for step := 1; step < len(lines); step++ {
 		i := step
-		if current >= 0 && current < len(t.detail.Sources) {
-			i = (current + step) % len(t.detail.Sources)
+		if current >= 0 && current < len(lines) {
+			i = (current + step) % len(lines)
 		}
-		if i < 0 || i >= len(t.detail.Sources) {
+		src := lines[i]
+		if _, seen := a.routeWalk.tried[routeTryKey(item, src.Name)]; seen {
 			continue
 		}
-		src := t.detail.Sources[i]
-		if _, seen := a.routeWalk.tried[routeTryKey(t.item, src.Name)]; seen {
-			continue
-		}
-		only := catalog.Detail{Sources: t.detail.Sources[i : i+1]}
+		only := catalog.Detail{Sources: lines[i : i+1]}
 		if _, ep, ok := matchEpisode(only, episode.Name, -1); ok {
-			return src.Name, ep, true
+			return i, ep, true
 		}
-		if current >= 0 && current < len(t.detail.Sources) {
-			if ep, ok := a.singleMovieMatch(current, episode, src); ok {
-				return src.Name, ep, true
+		if current >= 0 && current < len(lines) {
+			if ep, ok := unmatchedSingleMovie(lines[current], src, episode); ok {
+				return i, ep, true
 			}
 		}
 	}
-	return "", catalog.Episode{}, false
+	return 0, catalog.Episode{}, false
 }
 
 func (a *app) nextWalkSource() (library.Item, bool) {

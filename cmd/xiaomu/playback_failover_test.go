@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -102,11 +103,25 @@ func TestJustPlayWalksDeadLinesButExplicitClicksDoNot(t *testing.T) {
 }
 
 func TestWalkSwitchesToAnotherSource(t *testing.T) {
+	testWalkSwitchesSource(t, false)
+}
+
+func TestWalkTriesBackupOnSecondSource(t *testing.T) {
+	testWalkSwitchesSource(t, true)
+}
+
+func testWalkSwitchesSource(t *testing.T, withFailedLine bool) {
+	t.Helper()
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Query().Get("ids") != "":
-			fmt.Fprintf(w, `{"list":[{"vod_name":"示例片","vod_play_from":"备用线","vod_play_url":%q}]}`, "第2集$"+srv.URL+"/two.mp4")
+			lines, episodes := "备用线", "第2集$"+srv.URL+"/two.mp4"
+			if withFailedLine {
+				lines = "失效线$$$" + lines
+				episodes = "第2集$" + srv.URL + "/unavailable.mp4$$$" + episodes
+			}
+			fmt.Fprintf(w, `{"list":[{"vod_name":"示例片","vod_play_from":%q,"vod_play_url":%q}]}`, lines, episodes)
 		case r.URL.Path == "/two.mp4":
 			w.Header().Set("Content-Type", "video/mp4")
 			fmt.Fprint(w, "ok")
@@ -133,12 +148,17 @@ func TestWalkSwitchesToAnotherSource(t *testing.T) {
 		Video: catalog.Video{ID: "9", Name: "示例片"},
 	}}
 	var played string
+	var attempts []int
 	a.open = func(raw string) (*ui.VideoPlayer, error) {
 		resp, err := http.Get(raw)
 		if err != nil {
 			return nil, err
 		}
 		defer resp.Body.Close()
+		attempts = append(attempts, resp.StatusCode)
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		}
 		body, err := io.ReadAll(resp.Body)
 		if err != nil {
 			return nil, err
@@ -150,6 +170,16 @@ func TestWalkSwitchesToAnotherSource(t *testing.T) {
 	if a.playFailure != nil || a.player == nil || a.title.item.Entry.Site.Key != "b" || a.playingEpisode != "第2集" || played != "ok" {
 		t.Fatalf("source walk: failure=%v player=%v site=%s episode=%s played=%q status=%s",
 			a.playFailure, a.player != nil, a.title.item.Entry.Site.Key, a.playingEpisode, played, a.status)
+	}
+	if a.playingSource != "备用线" {
+		t.Fatalf("playing source = %q, want 备用线", a.playingSource)
+	}
+	wantAttempts := []int{http.StatusOK}
+	if withFailedLine {
+		wantAttempts = []int{http.StatusNotFound, http.StatusOK}
+	}
+	if !slices.Equal(attempts, wantAttempts) {
+		t.Fatalf("media attempts = %v, want %v", attempts, wantAttempts)
 	}
 	if a.playbackPosition() != 12*time.Second {
 		t.Fatalf("source walk lost position: %s", a.playbackPosition())
