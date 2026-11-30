@@ -1,4 +1,4 @@
-Xiaomu v0.10.2 — License notices
+Xiaomu v0.10.3 — License notices
 
 ========================================================================
 
@@ -1575,7 +1575,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ========================================================================
 
-github.com/arixbit/mygo-player (v0.5.2)
+github.com/arixbit/mygo-player (v0.6.0)
 https://github.com/arixbit/mygo-player
 
 MIT License
@@ -1627,6 +1627,8 @@ Included compatible libraries in prebuilt libmpv:
 - HarfBuzz (MIT)
 - FriBidi (LGPL-2.1-or-later)
 - Little CMS / lcms2 (MIT)
+- uchardet (MPL-1.1 / GPL-2.0+ / LGPL-2.1+ tri-licensed, used under LGPL-2.1-or-later)
+- zimg (WTFPL)
 - dav1d (BSD-2-Clause)
 - libunibreak (Zlib)
 - libiconv (LGPL-2.1-or-later, Windows build)
