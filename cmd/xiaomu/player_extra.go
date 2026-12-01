@@ -92,6 +92,7 @@ type playerExtraState struct {
 	miniSavedBounds    mygo.Rectangle
 	miniSavedPinned    bool
 	miniSavedMaximized bool
+	miniResizeRetry    *time.Timer
 
 	aspect   videoAspectMode
 	rotation int // 0, 90, 180, 270
@@ -219,6 +220,23 @@ func (a *app) enterMiniMode() {
 			target = windowBoundsInWorkArea(target, work)
 		}
 		win.SetBounds(target)
+		if runtime.GOOS == "darwin" {
+			// A pending macOS Fill animation can restore the large frame
+			// after SetBounds has already applied the mini frame.
+			var retry *time.Timer
+			retry = time.AfterFunc(250*time.Millisecond, func() {
+				win.Update(func() {
+					if a.playerExtra.miniResizeRetry != retry {
+						return
+					}
+					a.playerExtra.miniResizeRetry = nil
+					if !a.closed && win.IsMaximized() {
+						win.SetBounds(target)
+					}
+				})
+			})
+			a.playerExtra.miniResizeRetry = retry
+		}
 	}
 }
 
@@ -227,6 +245,10 @@ func (a *app) exitMiniMode() {
 		return
 	}
 	a.playerExtra.miniMode = false
+	if retry := a.playerExtra.miniResizeRetry; retry != nil {
+		retry.Stop()
+		a.playerExtra.miniResizeRetry = nil
+	}
 	a.playerExtra.pinned = a.playerExtra.miniSavedPinned
 	if win := a.window; win != nil {
 		win.SetMinimumSize(defaultMinWinW, defaultMinWinH)
