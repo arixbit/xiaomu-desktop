@@ -536,8 +536,15 @@ func (a *app) favoriteGridCard(c *ui.Context, e favoriteEntry, hasLib bool) ui.E
 				ui.Text(c, a.followingProgress(e)).FontSize(12).TextColor(p.textMuted).SingleLine()
 
 				if hasHist && hist.Duration > 0 {
-					progress := max(0, min(hist.Position/hist.Duration, 1))
-					ui.Progress(c, progress).Height(3).FillWidth().Label("追剧进度 " + e.Name)
+					progress, series := followingBarProgress(e, hist)
+					if series {
+						ui.Progress(c, progress).Height(3).FillWidth().Label("追剧进度 " + e.Name)
+					} else {
+						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+							ui.Progress(c, progress).Height(3).Grow(1).Label("本集进度 " + e.Name)
+							ui.Text(c, "本集进度").FontSize(11).TextColor(p.textMuted).SingleLine()
+						})
+					}
 				} else {
 					ui.Box(c).FillWidth().Height(3).Radius(1.5).Background(ui.RGBA(255, 255, 255, 0.07)).PassThrough()
 				}

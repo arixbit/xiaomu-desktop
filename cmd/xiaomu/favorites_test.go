@@ -227,6 +227,7 @@ func TestFavoritesViewTwoColumnCardsNarrowFallbackAndUndoRemoval(t *testing.T) {
 	defer a.close()
 	a.library = libraryBrowser{root: doc, cached: map[string]*config.Config{doc.URL: doc}}
 	a.history.note(historyEntry{Name: "剧一", ConfigURL: doc.URL, Episode: "第4集", Position: 600, Duration: 2400, Updated: now})
+	a.history.note(historyEntry{Name: "剧三", ConfigURL: doc.URL, Episode: "番外", Position: 600, Duration: 2400, Updated: now})
 	a.favorites.entries = []favoriteEntry{
 		{Name: "剧一", ConfigURL: doc.URL, EpisodeCount: 12, LatestEpisode: "第12集", Checked: now, Added: now},
 		{Name: "剧二", ConfigURL: doc.URL, EpisodeCount: 24, LatestEpisode: "第24集", Checked: now, Added: now.Add(-time.Minute)},
@@ -242,6 +243,9 @@ func TestFavoritesViewTwoColumnCardsNarrowFallbackAndUndoRemoval(t *testing.T) {
 	}
 	if _, ok := tt.Find("追剧进度 剧二"); ok {
 		t.Fatal("unwatched favorite must not fabricate a progress bar")
+	}
+	if _, ok := tt.Find("本集进度 剧三"); !ok || !tt.HasText("本集进度") {
+		t.Fatal("unnumbered episode progress should be labeled as current episode progress")
 	}
 	act1, ok1 := tt.Find("打开追剧 剧一")
 	act2, ok2 := tt.Find("打开追剧 剧二")

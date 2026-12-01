@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -15,6 +16,37 @@ import (
 	"github.com/arixbit/xiaomu-desktop/internal/library"
 	"github.com/egoist/mygo/ui"
 )
+
+func TestFollowingBarProgress(t *testing.T) {
+	for _, tc := range []struct {
+		name, episode, latest string
+		count, position       int
+		siteKey               string
+		want                  float64
+		series                bool
+	}{
+		{name: "first episode", episode: "第01集", latest: "第20集", count: 20, position: 21, want: 0.21 / 20, series: true},
+		{name: "episode 143", episode: "第143集", latest: "第169集", count: 169, position: 16, want: 142.16 / 169, series: true},
+		{name: "episode 145", episode: "第145集", latest: "第169集", count: 169, position: 19, want: 144.19 / 169, series: true},
+		{name: "finished episode", episode: "第2集", latest: "第3集", count: 3, position: 100, want: 2.0 / 3, series: true},
+		{name: "start of next episode", episode: "03", latest: "第3集", count: 3, position: 0, want: 2.0 / 3, series: true},
+		{name: "finished latest episode", episode: "第3集", latest: "第3集", count: 3, position: 101, want: 1, series: true},
+		{name: "near end counts as finished", episode: "第3集", latest: "第3集", count: 3, position: 98, want: 1, series: true},
+		{name: "special episode", episode: "番外", latest: "第3集", count: 3, position: 40, want: 0.4},
+		{name: "unknown latest episode number", episode: "第1集", latest: "正片结局", count: 3, position: 40, want: 0.4},
+		{name: "episode out of range", episode: "第4集", latest: "第3集", count: 3, position: 40, want: 0.4},
+		{name: "different site", episode: "第2集", latest: "第3集", count: 3, position: 40, siteKey: "another-site", want: 0.4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := favoriteEntry{EpisodeCount: tc.count, LatestEpisode: tc.latest, SiteKey: "site"}
+			h := historyEntry{Episode: tc.episode, Position: float64(tc.position), Duration: 100, SiteKey: tc.siteKey}
+			got, series := followingBarProgress(e, h)
+			if math.Abs(got-tc.want) > 1e-9 || series != tc.series {
+				t.Fatalf("progress (%v, %v), want (%v, %v)", got, series, tc.want, tc.series)
+			}
+		})
+	}
+}
 
 func followingFixture(t *testing.T) (*app, *atomic.Int32, *atomic.Bool) {
 	t.Helper()

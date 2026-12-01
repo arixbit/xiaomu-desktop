@@ -78,6 +78,27 @@ func (a *app) followingProgress(e favoriteEntry) string {
 	return progress + "／待检查更新"
 }
 
+// followingBarProgress converts a timed episode into a position among the released episodes.
+func followingBarProgress(e favoriteEntry, h historyEntry) (progress float64, series bool) {
+	progress = max(0, min(h.Position/h.Duration, 1))
+	episode, err := strconv.Atoi(episodeButtonLabel(h.Episode))
+	latest, latestErr := strconv.Atoi(episodeButtonLabel(e.LatestEpisode))
+	if err != nil || latestErr != nil || episode <= 0 || episode > latest || latest != e.EpisodeCount {
+		return progress, false
+	}
+	// Older records can lack source identifiers. A known mismatch makes the episode numbers ambiguous.
+	if e.ConfigURL != "" && h.ConfigURL != "" && e.ConfigURL != h.ConfigURL ||
+		e.EntryKey != "" && h.EntryKey != "" && e.EntryKey != h.EntryKey ||
+		e.SiteKey != "" && h.SiteKey != "" && e.SiteKey != h.SiteKey ||
+		e.VideoID != "" && h.VideoID != "" && e.VideoID != h.VideoID {
+		return progress, false
+	}
+	if progress > 0 && h.finished() {
+		progress = 1
+	}
+	return (float64(episode-1) + progress) / float64(latest), true
+}
+
 func (a *app) followingAction(e favoriteEntry) string {
 	if h, ok := a.followingHistory(e.Name); ok {
 		if !h.finished() {
