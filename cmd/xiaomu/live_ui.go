@@ -29,6 +29,7 @@ type liveBrowser struct {
 	url, input, query, group string
 	importOpen, restore      bool
 	importWasOpen            bool
+	importBackup             bool
 	importErr                string
 	importJobGen             uint64
 	sources                  []iptv.Source
@@ -347,6 +348,7 @@ func (a *app) refreshLive(raw string) {
 }
 
 func (a *app) openLiveDialog() {
+	a.live.importBackup = false
 	a.live.input = a.live.url
 	a.live.importErr = ""
 	a.live.importJobGen = 0
@@ -358,6 +360,15 @@ func (a *app) loadLiveImport(raw string, switchToLive bool) {
 }
 
 func (a *app) loadLiveImportFromDialog(raw string) {
+	if a.live.importBackup {
+		if err := a.saveSourceProfile(true, sourceProfile{URL: raw}); err != nil {
+			a.live.importErr = err.Error()
+			return
+		}
+		a.live.importOpen = false
+		a.setNotice("已保存备用直播源")
+		return
+	}
 	a.loadLiveImportMode(raw, true, true)
 }
 
@@ -408,19 +419,7 @@ func (a *app) loadLiveImportMode(raw string, switchToLive, fromDialog bool) {
 // applyLiveImport makes a channel list the live source. A list imported on its
 // own takes priority over the lives of the film library.
 func (a *app) applyLiveImport(raw string, sources []iptv.Source, switchToLive bool) {
-	prevURL := a.live.url
-	if prevURL != raw {
-		a.live.cachedChannels = nil
-		a.live.cachedEPG = nil
-		a.live.staleChannels = nil
-	} else if len(a.live.cachedChannels) > 0 {
-		a.live.staleChannels = make(map[string]bool, len(a.live.cachedChannels))
-		for k := range a.live.cachedChannels {
-			a.live.staleChannels[k] = true
-		}
-	}
-	a.setLiveSources(sources)
-	a.live.url, a.live.input, a.live.restore, a.live.importOpen, a.live.importErr = raw, raw, false, false, ""
+	a.setLiveImport(raw, sources)
 	if switchToLive {
 		a.switchTab(routeLive)
 	} else {
@@ -436,6 +435,22 @@ func (a *app) applyLiveImport(raw string, sources []iptv.Source, switchToLive bo
 			}
 		}
 	}
+}
+
+func (a *app) setLiveImport(raw string, sources []iptv.Source) {
+	prevURL := a.live.url
+	if prevURL != raw {
+		a.live.cachedChannels = nil
+		a.live.cachedEPG = nil
+		a.live.staleChannels = nil
+	} else if len(a.live.cachedChannels) > 0 {
+		a.live.staleChannels = make(map[string]bool, len(a.live.cachedChannels))
+		for k := range a.live.cachedChannels {
+			a.live.staleChannels[k] = true
+		}
+	}
+	a.setLiveSources(sources)
+	a.live.url, a.live.input, a.live.restore, a.live.importOpen, a.live.importErr = raw, raw, false, false, ""
 }
 
 // removeLive forgets the separately imported list; the lives of the film
@@ -899,7 +914,7 @@ func (a *app) liveView(c *ui.Context) {
 func (a *app) liveDialog(c *ui.Context) {
 	live := &a.live
 	if live.importOpen && !live.importWasOpen {
-		if live.input == "" && live.url != "" {
+		if !live.importBackup && live.input == "" && live.url != "" {
 			live.input = live.url
 		}
 		live.importWasOpen = true
@@ -915,7 +930,11 @@ func (a *app) liveDialog(c *ui.Context) {
 		hint := "粘贴直播频道表地址（支持 M3U、TXT 或含直播的影视配置）。"
 		if live.url != "" {
 			title = "更换直播源"
-			hint = "粘贴新地址将替换当前直播源，你的频道收藏都会保留。"
+			hint = "导入成功后启用新地址。原地址保留在片源管理，你的频道收藏都会保留。"
+		}
+		if live.importBackup {
+			title = "添加备用直播源"
+			hint = "保存频道表地址后，可在「片源管理」中手动启用。"
 		}
 		ui.Text(c, title).FontSize(dialogTitleFontSize).Bold()
 		ui.Scroll(c).FillWidth().MaxHeight(max(float32(120), winH-176)).Gap(12).ScrollbarStyle(appScrollbar).Children(func() {
@@ -934,7 +953,9 @@ func (a *app) liveDialog(c *ui.Context) {
 				live.importOpen = false
 			}
 			submitLabel := "导入"
-			if a.running(jobLive) {
+			if live.importBackup {
+				submitLabel = "保存备用"
+			} else if a.running(jobLive) {
 				submitLabel = "导入中…"
 			}
 			if primaryButton(c, submitLabel).Disabled(a.running(jobLive)).Clicked() {

@@ -97,6 +97,7 @@ type app struct {
 	danmaku           danmakuState
 	preferencesPath   string
 	sourcePath        string
+	sourceProfiles    savedSource
 	playbackWait      playbackWait
 	playbackStarted   bool
 	routeWalk         routeWalk

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 
 	"github.com/arixbit/xiaomu-desktop/internal/config"
@@ -12,12 +13,55 @@ import (
 	"github.com/egoist/mygo"
 )
 
-// savedSource is a user-imported address. It lives only in the app's user
-// data directory; the app ships with no source address.
+type sourceProfile struct {
+	URL    string `json:"url"`
+	Assets string `json:"assets,omitempty"`
+}
+
+// savedSource keeps the active addresses and the user's saved profiles in the
+// local data directory.
 type savedSource struct {
-	URL     string `json:"url"`
-	Assets  string `json:"assets,omitempty"`
-	LiveURL string `json:"live_url,omitempty"`
+	URL          string          `json:"url"`
+	Assets       string          `json:"assets,omitempty"`
+	LiveURL      string          `json:"live_url,omitempty"`
+	VODProfiles  []sourceProfile `json:"vod_profiles,omitempty"`
+	LiveProfiles []sourceProfile `json:"live_profiles,omitempty"`
+}
+
+func upsertSourceProfile(profiles []sourceProfile, profile sourceProfile) []sourceProfile {
+	if profile.URL == "" {
+		return profiles
+	}
+	for i, existing := range profiles {
+		if existing.URL == profile.URL {
+			if existing == profile {
+				return profiles
+			}
+			profiles = slices.Clone(profiles)
+			profiles[i] = profile
+			return profiles
+		}
+	}
+	return append(slices.Clone(profiles), profile)
+}
+
+func deleteSourceProfile(profiles []sourceProfile, raw string) []sourceProfile {
+	if raw == "" {
+		return profiles
+	}
+	return slices.DeleteFunc(slices.Clone(profiles), func(p sourceProfile) bool { return p.URL == raw })
+}
+
+func (s *savedSource) includeActiveProfiles() {
+	s.VODProfiles = upsertSourceProfile(s.VODProfiles, sourceProfile{URL: s.URL, Assets: s.Assets})
+	s.LiveProfiles = upsertSourceProfile(s.LiveProfiles, sourceProfile{URL: s.LiveURL})
+}
+
+func (s *savedSource) profiles(live bool) (list *[]sourceProfile, active sourceProfile) {
+	if live {
+		return &s.LiveProfiles, sourceProfile{URL: s.LiveURL}
+	}
+	return &s.VODProfiles, sourceProfile{URL: s.URL, Assets: s.Assets}
 }
 
 // cachedConfig preserves config.Config fields that carry json:"-" so a
@@ -283,45 +327,111 @@ func (a *app) saveLiveCache() error {
 	return writeJSONFile(liveCachePath(path), snap)
 }
 
+func (a *app) updateSourceProfiles(update func(*savedSource) error) error {
+	saved := a.sourceProfiles
+	var path string
+	if a.persist {
+		var err error
+		path, err = a.resolvedSourcePath()
+		if err != nil {
+			return err
+		}
+		saved, err = readSavedSource(path)
+		if err != nil {
+			return err
+		}
+	}
+	saved.includeActiveProfiles()
+	if err := update(&saved); err != nil {
+		return err
+	}
+	if a.persist {
+		if err := writeSavedSource(path, saved); err != nil {
+			return err
+		}
+	}
+	a.sourceProfiles = saved
+	return nil
+}
+
+func (a *app) saveSourceProfile(live bool, profile sourceProfile) error {
+	profile.URL = cleanUserURL(profile.URL)
+	if profile.URL == "" {
+		return fmt.Errorf("请先粘贴配置地址")
+	}
+	if live {
+		profile.Assets = ""
+	}
+	return a.updateSourceProfiles(func(saved *savedSource) error {
+		profiles, active := saved.profiles(live)
+		if profile.URL == active.URL && profile != active {
+			return fmt.Errorf("该配置正在使用")
+		}
+		*profiles = upsertSourceProfile(*profiles, profile)
+		return nil
+	})
+}
+
+func (a *app) removeSourceProfile(live bool, raw string) error {
+	return a.updateSourceProfiles(func(saved *savedSource) error {
+		profiles, active := saved.profiles(live)
+		if raw != "" && raw == active.URL {
+			return fmt.Errorf("该配置正在使用")
+		}
+		*profiles = deleteSourceProfile(*profiles, raw)
+		return nil
+	})
+}
+
+// persistSourceSelection records a verified selection before its runtime state
+// changes. An empty URL removes only the current profile.
+func (a *app) persistSourceSelection(live bool, profile sourceProfile) error {
+	return a.updateSourceProfiles(func(saved *savedSource) error {
+		profiles, active := saved.profiles(live)
+		if profile.URL == "" {
+			profile = sourceProfile{}
+			*profiles = deleteSourceProfile(*profiles, active.URL)
+		} else {
+			if live {
+				profile.Assets = ""
+			}
+			*profiles = upsertSourceProfile(*profiles, profile)
+		}
+		if live {
+			saved.LiveURL = profile.URL
+		} else {
+			saved.URL, saved.Assets = profile.URL, profile.Assets
+		}
+		return nil
+	})
+}
+
 func (a *app) saveImportedSource(raw string) error {
+	if err := a.persistSourceSelection(false, sourceProfile{URL: raw, Assets: a.browser.assets}); err != nil || !a.persist {
+		return err
+	}
+	if raw != "" {
+		return a.saveConfigCache()
+	}
 	path, err := a.resolvedSourcePath()
 	if err != nil {
 		return err
 	}
-	saved, err := readSavedSource(path)
-	if err != nil {
-		return err
-	}
-	saved.URL, saved.Assets = raw, a.browser.assets
-	if a.live.url == "" {
-		saved.LiveURL = ""
-	}
-	if err := writeSavedSource(path, saved); err != nil {
-		return err
-	}
-	if raw == "" {
-		return removeFileIfExists(configCachePath(path))
-	}
-	return a.saveConfigCache()
+	return removeFileIfExists(configCachePath(path))
 }
 
 func (a *app) saveLiveSource(raw string) error {
+	if err := a.persistSourceSelection(true, sourceProfile{URL: raw}); err != nil || !a.persist {
+		return err
+	}
+	if raw != "" {
+		return a.saveLiveCache()
+	}
 	path, err := a.resolvedSourcePath()
 	if err != nil {
 		return err
 	}
-	saved, err := readSavedSource(path)
-	if err != nil {
-		return err
-	}
-	saved.LiveURL = raw
-	if err := writeSavedSource(path, saved); err != nil {
-		return err
-	}
-	if raw == "" {
-		return removeFileIfExists(liveCachePath(path))
-	}
-	return a.saveLiveCache()
+	return removeFileIfExists(liveCachePath(path))
 }
 
 func (a *app) restoreSavedSource() {
@@ -335,6 +445,8 @@ func (a *app) restoreSavedSource() {
 		a.status = err.Error()
 		return
 	}
+	source.includeActiveProfiles()
+	a.sourceProfiles = source
 	if source.LiveURL != "" {
 		a.live.url, a.live.input = source.LiveURL, source.LiveURL
 		if cached, ok := readCachedLiveSource(liveCachePath(path), source.LiveURL); ok {
