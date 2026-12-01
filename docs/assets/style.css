@@ -351,6 +351,12 @@ footer {
 .foot-inner p { margin: 0; }
 .foot-small { font-size: 13px; }
 
+/* 防溢出：网格子项允许收缩到内容以下，长代码/文件名可断行（避免手机端卡片撑宽整页） */
+.grid > *, .shots > *, .install-grid > * { min-width: 0; }
+.card code, .platform-meta code, .steps p code, .notes code, .section-intro code {
+  overflow-wrap: anywhere;
+}
+
 /* 响应式 */
 @media (max-width: 760px) {
   .hero { padding-top: 52px; }
