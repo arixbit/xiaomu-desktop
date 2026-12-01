@@ -121,6 +121,9 @@ func (a *app) push(kind routeKind) {
 		a.nav = []routeKind{routeHome}
 	}
 	if a.route() != kind {
+		if a.route() == routeSources {
+			a.cancelJob(jobSourceProfile)
+		}
 		a.nav = append(a.nav, kind)
 		a.navDir = 1
 		a.clearArmed()
@@ -153,6 +156,9 @@ func (a *app) pop() {
 }
 
 func (a *app) switchTab(kind routeKind) {
+	if a.route() == routeSources && kind != routeSources {
+		a.cancelJob(jobSourceProfile)
+	}
 	a.cancelJob(jobTitle)
 	a.cancelJob(jobPlay)
 	for len(a.nav) > 1 {

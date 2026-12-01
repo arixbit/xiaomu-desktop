@@ -22,6 +22,7 @@ type browser struct {
 	importOpen               bool
 	importWasOpen            bool
 	importAdvanced           bool
+	importBackup             bool
 	importURL, importAssets  string
 	importErr                string
 	importJobGen             uint64
@@ -42,18 +43,19 @@ type browser struct {
 type jobSlot int
 
 const (
-	jobConfig   jobSlot = iota // importing or refreshing a configuration
-	jobLive                    // importing a live list or reading its channels
-	jobSite                    // browsing one site
-	jobTitle                   // reading a title from one of its sources
-	jobPlay                    // resolving an episode into media
-	jobDanmaku                 // searching or loading this episode's comments
-	jobSubtitle                // searching or downloading online external subtitles
-	jobEPG                     // loading IPTV EPG program guides
-	jobPan                     // verifying cloud-drive credentials or cleaning temp files
+	jobConfig            jobSlot = iota // importing or refreshing a configuration
+	jobLive                             // importing a live list or reading its channels
+	jobSite                             // browsing one site
+	jobTitle                            // reading a title from one of its sources
+	jobPlay                             // resolving an episode into media
+	jobDanmaku                          // searching or loading this episode's comments
+	jobSubtitle                         // searching or downloading online external subtitles
+	jobEPG                              // loading IPTV EPG program guides
+	jobPan                              // verifying cloud-drive credentials or cleaning temp files
 	jobLocalPoster                      // finding artwork for the local video just opened
 	jobLocalPosterRead                  // reading visible artwork from the local cache
 	jobLocalPosterSearch                // searching or saving a manual artwork match
+	jobSourceProfile                    // enabling a saved source in source management
 	jobSlots
 )
 
@@ -285,6 +287,7 @@ func (a *app) close() {
 
 func (a *app) openImportDialog() {
 	b := &a.browser
+	b.importBackup = false
 	b.importURL = b.configURL
 	b.importAssets = b.assets
 	b.importErr = ""
@@ -297,6 +300,15 @@ func (a *app) loadConfig(raw string) {
 }
 
 func (a *app) loadConfigFromDialog(raw, assets string) {
+	if a.browser.importBackup {
+		if err := a.saveSourceProfile(false, sourceProfile{URL: raw, Assets: strings.TrimSpace(assets)}); err != nil {
+			a.browser.importErr = err.Error()
+			return
+		}
+		a.browser.importOpen = false
+		a.setNotice("已保存备用影视配置")
+		return
+	}
 	a.readConfigMode(raw, false, false, true, assets)
 }
 
@@ -830,10 +842,10 @@ func welcomeAction(c *ui.Context, p appPalette, icon *ui.SVG, title, detail stri
 func (a *app) importDialog(c *ui.Context) {
 	b := &a.browser
 	if b.importOpen && !b.importWasOpen {
-		if b.importURL == "" && b.configURL != "" {
+		if !b.importBackup && b.importURL == "" && b.configURL != "" {
 			b.importURL = b.configURL
 		}
-		if b.importAssets == "" && b.assets != "" {
+		if !b.importBackup && b.importAssets == "" && b.assets != "" {
 			b.importAssets = b.assets
 		}
 		b.importWasOpen = true
@@ -849,7 +861,11 @@ func (a *app) importDialog(c *ui.Context) {
 		hint := "粘贴影视配置或直播频道表地址。小幕会自动识别类型，地址只保存在本机。"
 		if a.library.root != nil {
 			title = "更换片源"
-			hint = "粘贴新地址将替换当前片源，你的观看历史与追剧都会保留。"
+			hint = "导入成功后启用新配置。原配置保留在片源管理，你的观看历史与追剧都会保留。"
+		}
+		if b.importBackup {
+			title = "添加备用影视配置"
+			hint = "保存地址后，可在「片源管理」中手动启用。"
 		}
 		ui.Text(c, title).FontSize(dialogTitleFontSize).Bold()
 		ui.Scroll(c).FillWidth().MaxHeight(max(float32(120), winH-176)).Gap(12).ScrollbarStyle(appScrollbar).Children(func() {
@@ -873,7 +889,9 @@ func (a *app) importDialog(c *ui.Context) {
 				b.importOpen = false
 			}
 			submitLabel := "导入"
-			if a.running(jobConfig) {
+			if b.importBackup {
+				submitLabel = "保存备用"
+			} else if a.running(jobConfig) {
 				submitLabel = "导入中…"
 			}
 			if primaryButton(c, submitLabel).Disabled(a.running(jobConfig)).Clicked() {

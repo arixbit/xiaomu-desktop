@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -215,6 +216,89 @@ func TestSourcesS2SiteFilterTabsAndOpenSite(t *testing.T) {
 	}
 	if a.route() != routeSite || a.browser.session == nil {
 		t.Fatalf("clicking site chip did not open site view: route=%v session=%v status=%q", a.route(), a.browser.session != nil, a.status)
+	}
+}
+
+func TestSourcesBackupActionsStayInManagement(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/backup.json":
+			requests.Add(1)
+			fmt.Fprint(w, `{"sites":[{"key":"cms","name":"演示站点","type":1,"api":"./cms"}]}`)
+		case "/backup.m3u":
+			requests.Add(1)
+			fmt.Fprint(w, "#EXTM3U\n#EXTINF:-1,演示频道\nhttps://example.com/channel.m3u8\n")
+		default:
+			fmt.Fprint(w, `{"pagecount":1,"list":[]}`)
+		}
+	}))
+	defer srv.Close()
+
+	for _, test := range []struct {
+		name   string
+		input  string
+		path   string
+		isLive bool
+	}{
+		{name: "影视点播", input: "配置地址", path: "/backup.json"},
+		{name: "直播", input: "直播地址", path: "/backup.m3u", isLive: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			a := &app{nav: []routeKind{routeSources}}
+			defer a.close()
+			if test.isLive {
+				a.sourcesTab = 1
+				a.live.url = "https://example.com/current.m3u"
+			} else {
+				a.browser.configURL = "https://example.com/current.json"
+			}
+			current := func() string {
+				if test.isLive {
+					return a.live.url
+				}
+				return a.browser.configURL
+			}
+			original := current()
+			if err := a.persistSourceSelection(test.isLive, sourceProfile{URL: original}); err != nil {
+				t.Fatal(err)
+			}
+			tt := ui.NewTester(a.view, 1120, 760)
+			click := func(label string) {
+				t.Helper()
+				if err := tt.Click(label); err != nil {
+					t.Fatalf("click %q: %v; status=%s", label, err, a.status)
+				}
+			}
+			click("添加备用")
+			click(test.input)
+			address := srv.URL + test.path
+			tt.Type(address)
+			initialRequests := requests.Load()
+			tt.Key(0, ui.KeyEnter)
+			if got := requests.Load(); current() != original || got != initialRequests {
+				t.Fatalf("saving a backup changed the current source or loaded the draft: active=%q requests=%d", current(), got-initialRequests)
+			}
+			click("启用 " + address)
+			if a.route() != routeSources || current() != address {
+				t.Fatalf("activation did not update the current source in management: route=%v active=%q status=%s", a.route(), current(), a.status)
+			}
+			if _, ok := tt.Find("启用 " + original); !ok {
+				t.Fatal("previous source is missing from the backup list")
+			}
+			player := newPlayerTestApp(t)
+			player.sourceProfiles = a.sourceProfiles
+			playback := ui.NewTester(player.view, 1120, 760)
+			if playback.HasText("添加备用") || playback.HasText("备用源") {
+				t.Fatal("playback exposed backup source actions")
+			}
+
+			click("移除备用")
+			click("确认移除？")
+			if _, ok := tt.Find("启用 " + original); ok || current() != address {
+				t.Fatal("removing the backup did not preserve the active source")
+			}
+		})
 	}
 }
 

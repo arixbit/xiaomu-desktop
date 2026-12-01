@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -86,10 +87,12 @@ type playerStatsCache struct {
 }
 
 type playerExtraState struct {
-	pinned          bool
-	miniMode        bool
-	miniSavedBounds mygo.Rectangle
-	miniSavedPinned bool
+	pinned             bool
+	miniMode           bool
+	miniSavedBounds    mygo.Rectangle
+	miniSavedPinned    bool
+	miniSavedMaximized bool
+	miniResizeRetry    *time.Timer
 
 	aspect   videoAspectMode
 	rotation int // 0, 90, 180, 270
@@ -193,11 +196,17 @@ func (a *app) enterMiniMode() {
 	a.playerExtra.miniSavedPinned = a.playerExtra.pinned
 	a.playerExtra.miniMode = true
 	a.playerExtra.pinned = true
-	if a.window != nil {
-		bounds := a.window.Bounds()
+	if win := a.window; win != nil {
+		bounds := win.Bounds()
 		a.playerExtra.miniSavedBounds = bounds
-		a.window.SetMinimumSize(miniMinWinW, miniMinWinH)
-		a.window.SetAlwaysOnTop(true)
+		if runtime.GOOS == "windows" && win.IsMaximized() {
+			// Windows still lays out the maximized client area if only the frame is resized.
+			a.playerExtra.miniSavedMaximized = true
+			win.Unmaximize()
+			a.playerExtra.miniSavedBounds = win.Bounds()
+		}
+		win.SetMinimumSize(miniMinWinW, miniMinWinH)
+		win.SetAlwaysOnTop(true)
 		work := mygo.Screen.DisplayMatching(bounds).WorkArea
 		target := mygo.Rectangle{
 			X:      bounds.X,
@@ -210,7 +219,24 @@ func (a *app) enterMiniMode() {
 			target.Y = work.Y + work.Height - miniWindowHeight - 24
 			target = windowBoundsInWorkArea(target, work)
 		}
-		a.window.SetBounds(target)
+		win.SetBounds(target)
+		if runtime.GOOS == "darwin" {
+			// A pending macOS Fill animation can restore the large frame
+			// after SetBounds has already applied the mini frame.
+			var retry *time.Timer
+			retry = time.AfterFunc(250*time.Millisecond, func() {
+				win.Update(func() {
+					if a.playerExtra.miniResizeRetry != retry {
+						return
+					}
+					a.playerExtra.miniResizeRetry = nil
+					if !a.closed && win.IsMaximized() {
+						win.SetBounds(target)
+					}
+				})
+			})
+			a.playerExtra.miniResizeRetry = retry
+		}
 	}
 }
 
@@ -219,15 +245,23 @@ func (a *app) exitMiniMode() {
 		return
 	}
 	a.playerExtra.miniMode = false
+	if retry := a.playerExtra.miniResizeRetry; retry != nil {
+		retry.Stop()
+		a.playerExtra.miniResizeRetry = nil
+	}
 	a.playerExtra.pinned = a.playerExtra.miniSavedPinned
-	if a.window != nil {
-		a.window.SetMinimumSize(defaultMinWinW, defaultMinWinH)
-		a.window.SetAlwaysOnTop(a.playerExtra.pinned)
+	if win := a.window; win != nil {
+		win.SetMinimumSize(defaultMinWinW, defaultMinWinH)
+		win.SetAlwaysOnTop(a.playerExtra.pinned)
 		if b := a.playerExtra.miniSavedBounds; b.Width > 0 && b.Height > 0 {
-			a.window.SetBounds(b)
+			win.SetBounds(b)
+		}
+		if a.playerExtra.miniSavedMaximized {
+			win.Maximize()
 		}
 	}
 	a.playerExtra.miniSavedBounds = mygo.Rectangle{}
+	a.playerExtra.miniSavedMaximized = false
 }
 
 func (a *app) playerMiniDragStrip(c *ui.Context, height float32, showHandle bool) {

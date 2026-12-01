@@ -127,6 +127,7 @@ func (a *app) sourcesView(c *ui.Context) {
 	p := paletteFor(c)
 	stats := a.collectSourcesSiteStats()
 	liveChannels := a.totalLiveChannelCount()
+	switchingSource := a.running(jobSourceProfile)
 
 	vodTabText := "影视点播"
 	if stats.healthy > 0 {
@@ -169,7 +170,7 @@ func (a *app) sourcesView(c *ui.Context) {
 					if l.root != nil {
 						importBtnLabel = "更换片源"
 					}
-					if primaryButton(c, importBtnLabel).Clicked() {
+					if primaryButton(c, importBtnLabel).Disabled(switchingSource).Clicked() {
 						a.openImportDialog()
 					}
 				} else {
@@ -178,7 +179,7 @@ func (a *app) sourcesView(c *ui.Context) {
 						if a.running(jobLive) {
 							liveRefreshLabel = "刷新中…"
 						}
-						if glassButton(c, liveRefreshLabel).Disabled(a.running(jobLive)).Clicked() {
+						if glassButton(c, liveRefreshLabel).Disabled(switchingSource || a.running(jobLive)).Clicked() {
 							a.refreshLive(a.live.url)
 						}
 					}
@@ -186,7 +187,7 @@ func (a *app) sourcesView(c *ui.Context) {
 					if a.live.url != "" {
 						liveBtnLabel = "更换直播源"
 					}
-					if primaryButton(c, liveBtnLabel).Clicked() {
+					if primaryButton(c, liveBtnLabel).Disabled(switchingSource).Clicked() {
 						a.openLiveDialog()
 					}
 				}
@@ -229,12 +230,12 @@ func (a *app) sourcesVODTab(c *ui.Context, stats sourcesSiteStats) {
 			ui.Row(c).FillWidth().Wrap().Gap(10).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 				ui.Column(c).Grow(1).MinWidth(200).Gap(4).Children(func() {
 					ui.Text(c, "当前影视配置").FontSize(15.5).Bold()
-					address := "还没有添加"
-					if l.root != nil {
-						address = b.configURL
-						if address == "" {
-							address = l.root.URL
-						}
+					address := b.configURL
+					if address == "" && l.root != nil {
+						address = l.root.URL
+					}
+					if address == "" {
+						address = "还没有添加"
 					}
 					ui.Text(c, address).FontSize(12.5).TextColor(p.textMuted).Selectable()
 					if b.assets != "" {
@@ -247,10 +248,10 @@ func (a *app) sourcesVODTab(c *ui.Context, stats sourcesSiteStats) {
 						if a.running(jobConfig) {
 							refreshLabel = "刷新中…"
 						}
-						if glassButton(c, refreshLabel).Disabled(a.running(jobConfig)).Clicked() {
+						if glassButton(c, refreshLabel).Disabled(a.running(jobSourceProfile) || a.running(jobConfig)).Clicked() {
 							a.refreshConfig(b.configURL)
 						}
-						if a.armedDangerButton(c, "remove-config", "移除片源", "确认移除？") {
+						if !a.running(jobSourceProfile) && a.armedDangerButton(c, "remove-config", "移除片源", "确认移除？") {
 							a.removeConfig()
 						}
 					})
@@ -262,6 +263,7 @@ func (a *app) sourcesVODTab(c *ui.Context, stats sourcesSiteStats) {
 					ui.Text(c, "正在加载配置…").FontSize(12.5).TextColor(p.textMuted)
 				})
 			}
+			a.sourceBackupList(c, false)
 			ui.Box(c).FillWidth().Height(1).Background(p.divider).PassThrough()
 			a.panCredentialsSection(c)
 		})
@@ -362,7 +364,7 @@ func (a *app) sourcesLiveTab(c *ui.Context, liveChannels int) {
 							TextColor(p.successText).SingleLine().ContentTransition(ctNumeric)
 					}
 				})
-				if a.live.url != "" {
+				if a.live.url != "" && !a.running(jobSourceProfile) {
 					if a.armedDangerButton(c, "remove-live", "移除直播源", "确认移除？") {
 						a.removeLive()
 					}
@@ -378,6 +380,7 @@ func (a *app) sourcesLiveTab(c *ui.Context, liveChannels int) {
 			ui.Text(c, about).FontSize(12.5).TextColor(p.textMuted).Selectable()
 			ui.Text(c, "支持 M3U / M3U8、TXT 频道表；若未单独添加，自动继承影视配置中附带的直播来源。").
 				FontSize(12).TextColor(p.textFaint)
+			a.sourceBackupList(c, true)
 		})
 
 		// Card 2: Recognized live sources, or friendly empty guidance.
@@ -387,7 +390,7 @@ func (a *app) sourcesLiveTab(c *ui.Context, liveChannels int) {
 				ui.Text(c, "还没有可用的直播来源").FontSize(16).Bold()
 				ui.Text(c, "添加 M3U / M3U8 或 TXT 频道表地址，即可在「直播」页分组看电视。").
 					FontSize(13).TextColor(p.textMuted)
-				if primaryButton(c, "添加直播源").Label("空态添加直播源").Clicked() {
+				if primaryButton(c, "添加直播源").Label("空态添加直播源").Disabled(a.running(jobSourceProfile)).Clicked() {
 					a.openLiveDialog()
 				}
 			})
@@ -449,6 +452,48 @@ func (a *app) sourcesLiveTab(c *ui.Context, liveChannels int) {
 			})
 		})
 	})
+}
+
+func (a *app) sourceBackupList(c *ui.Context, live bool) {
+	p := paletteFor(c)
+	profiles, current := a.sourceProfiles.VODProfiles, a.browser.configURL
+	if live {
+		profiles, current = a.sourceProfiles.LiveProfiles, a.live.url
+	}
+	busy := a.running(jobSourceProfile) || a.running(jobConfig) || a.running(jobLive)
+	ui.Box(c).FillWidth().Height(1).Background(p.divider).PassThrough()
+	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, "备用源").FontSize(13.5).Bold().Grow(1)
+		if glassButton(c, "添加备用").Disabled(busy).Clicked() {
+			a.openSourceBackupDialog(live)
+		}
+	})
+	for _, profile := range profiles {
+		if profile.URL == current {
+			continue
+		}
+		key := fmt.Sprintf("source-backup-%t-%s", live, profile.URL)
+		row := ui.Row(c.Key(key)).FillWidth().Padding(8, 10).Gap(8).AlignItems(ui.Center)
+		applyInnerSurface(row, p, 9).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+				ui.Text(c, profile.URL).FontSize(12.5).TextColor(p.textMuted).SingleLine().Selectable()
+				if profile.Assets != "" {
+					ui.Text(c, "脚本依赖目录："+profile.Assets).FontSize(12).TextColor(p.textFaint).SingleLine()
+				}
+			})
+			if glassButton(c.Key("enable"), "启用").Label("启用 " + profile.URL).Disabled(busy).Clicked() {
+				a.clearArmed()
+				a.activateSourceProfile(live, profile)
+			}
+			if !busy && a.armedDangerButtonCompact(c, key, "移除备用", "确认移除？") {
+				if err := a.removeSourceProfile(live, profile.URL); err != nil {
+					a.setBackgroundError("移除备用源失败：" + err.Error())
+				} else {
+					a.setNotice("已移除备用源")
+				}
+			}
+		})
+	}
 }
 
 func (a *app) enterLiveSource(index int) {

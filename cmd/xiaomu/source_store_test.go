@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -29,7 +30,7 @@ func TestSavedSourceRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := readSavedSource(path)
-	if err != nil || got != want {
+	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("round trip: %+v, %v", got, err)
 	}
 	info, err := os.Stat(path)
