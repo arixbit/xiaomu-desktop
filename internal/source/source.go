@@ -101,11 +101,13 @@ func Open(ctx context.Context, site config.Site, assets string) (Session, []cata
 			}
 		}
 		kind := config.Classify(site.Type, site.API, site.Ext, source)
-		if kind == config.KindDRPY2 || drpyObjectExport(source) {
+		if kind == config.KindCatVod {
+			site.Kind = config.KindCatVod
+		} else if kind == config.KindDRPY2 || drpyObjectExport(source) {
 			site.Kind = config.KindDRPY2
 		}
 	}
-	if site.Kind == config.KindFongMi {
+	if site.Kind == config.KindFongMi || site.Kind == config.KindCatVod {
 		return fongmi.Open(ctx, site, assets)
 	}
 	return catalog.Open(ctx, site, assets)
