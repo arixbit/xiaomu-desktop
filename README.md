@@ -1,47 +1,45 @@
-# 小幕 Xiaomu
+<p align="center">
+  <img src="xiaomu-icon/png/xiaomu-icon-light-1024.png" width="120" alt="小幕图标">
+</p>
 
-[![Listed on Awesome MyGo](https://awesomemygo.dev/badge.svg)](https://awesomemygo.dev/apps/xiaomu-desktop)
+<h1 align="center">小幕 Xiaomu</h1>
 
-原生桌面播放器：双击就能播本地视频（MKV、MP4 等全格式），也能导入自备的 TVBox 配置和 IPTV 列表跨站搜索、选集播放。支持弹幕、字幕、多音轨、网盘原画直链、续播与追剧提醒。
+<p align="center">
+  一个入口，聚合你的所有片源。
+</p>
 
-macOS 13+ · Apple Silicon / Intel · Windows 10/11 · x64 / ARM64 · [下载最新版](https://github.com/arixbit/xiaomu-desktop/releases/latest)
+<p align="center">
+  小幕是一款原生桌面播放器，macOS 和 Windows 都能用。不导入任何片源也能直接播放本地视频；导入自备的 TVBox 配置和 IPTV 列表后，可以跨站搜索、选集播放，播放中随时换源。小幕不内置片源或默认配置，片源由使用者自己提供。
+</p>
 
-- **本地视频**　不导入片源也能直接播放，自动匹配字幕和弹幕，同目录自动连播。
-- **跨站搜索**　按 `⌘K` 输入片名，同名影片的多个来源集中显示，播放中也能换源。
-- **继续观看**　回到首页从上次的分集和进度接着看，追剧有新集会提醒。
+<p align="center">
+  <a href="https://github.com/arixbit/xiaomu-desktop/releases/latest"><img src="https://img.shields.io/github/v/release/arixbit/xiaomu-desktop" alt="最新版本"></a>
+  <img src="https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&amp;logoColor=white" alt="macOS 13+">
+  <img src="https://img.shields.io/badge/Windows-10%2F11-0078D6?logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCAyNCAyNCc%2BPHBhdGggZmlsbD0nd2hpdGUnIGQ9J00zIDUuNiAxMC42IDQuNXY3SDN6TTEyLjEgNC4zIDIxIDN2OC41aC04Ljl6TTMgMTNoNy42djdMMyAxOC45ek0xMi4xIDEzSDIxdjguNWwtOC45LTEuM3onLz48L3N2Zz4%3D" alt="Windows 10/11">
+  <img src="https://img.shields.io/badge/Linux-supported-FCC624?logo=linux&amp;logoColor=black" alt="Linux">
+  <a href="https://github.com/arixbit/xiaomu-desktop/actions/workflows/ci.yml"><img src="https://github.com/arixbit/xiaomu-desktop/actions/workflows/ci.yml/badge.svg" alt="CI 状态"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/arixbit/xiaomu-desktop" alt="开源协议"></a>
+  <a href="https://github.com/arixbit/xiaomu-desktop/stargazers"><img src="https://img.shields.io/github/stars/arixbit/xiaomu-desktop" alt="GitHub Star"></a>
+  <a href="https://github.com/arixbit/xiaomu-desktop/releases"><img src="https://img.shields.io/github/downloads/arixbit/xiaomu-desktop/total" alt="总下载量"></a>
+  <a href="https://awesomemygo.dev/apps/xiaomu-desktop"><img src="https://awesomemygo.dev/badge.svg" alt="Listed on Awesome MyGo" height="20"></a>
+</p>
+
+<p align="center">
+  <a href="docs/screenshots/1.webp?raw=true"><img src="docs/screenshots/1.webp" alt="首页，展示继续观看、追剧更新和热门榜单" width="100%"></a>
+</p>
+
+## 功能
+
+- **本地视频**　双击、拖入或 `⌘O` 打开，MKV、MP4、MOV 等全格式硬解，自动匹配字幕和弹幕，同目录自动连播。
+- **跨站搜索**　`⌘K` 输入片名，多来源同名影片合并显示，失效站点自动过滤。
+- **播放中换源**　不退出播放页切换线路，同集自动续上进度。
+- **弹幕**　`D` 键开关，60fps 渲染，本地视频也能自动匹配。
+- **字幕与音轨**　多音轨切换、外挂字幕、偏移与在线匹配。
+- **网盘与 AList**　粘贴分享链接或接入 AList，拉取原画直链。
+- **IPTV 直播**　M3U/TXT 频道表，节目单、收藏、回看。
+- **追剧提醒**　新集系统通知，片头片尾跳过按剧设置。
 
 **快速上手**　在首页点「打开本地视频」选择文件，无需配置。使用自备片源时，导入配置地址，再搜索片名并选集播放。
-
-## 界面预览
-
-<p>
-  <a href="docs/screenshots/1.webp?raw=true"><img src="docs/screenshots/1.webp" alt="首页，展示继续观看、追剧更新和热门榜单" width="48%"></a>
-  <a href="docs/screenshots/2.webp?raw=true"><img src="docs/screenshots/2.webp" alt="直播页，按分组浏览频道" width="48%"></a>
-</p>
-<p>
-  <a href="docs/screenshots/3.webp?raw=true"><img src="docs/screenshots/3.webp" alt="影片详情页，展示影片简介、片源和分集" width="48%"></a>
-  <a href="docs/screenshots/4.webp?raw=true"><img src="docs/screenshots/4.webp" alt="弹幕播放，展示滚动弹幕和进度条高能密度曲线" width="48%"></a>
-</p>
-
-点击截图查看原图。截图涵盖点播、直播和本地播放，播放内容来自用户自备的片源或本地文件。
-
-<details>
-<summary>更多界面截图（6 张）</summary>
-
-<p>
-  <a href="docs/screenshots/6.webp?raw=true"><img src="docs/screenshots/6.webp" alt="播放器基础界面，底部显示进度条和播放控件" width="48%"></a>
-  <a href="docs/screenshots/8.webp?raw=true"><img src="docs/screenshots/8.webp" alt="点播播放页，右侧显示选集和片头片尾跳过设置" width="48%"></a>
-</p>
-<p>
-  <a href="docs/screenshots/9.webp?raw=true"><img src="docs/screenshots/9.webp" alt="本地视频播放，右侧展开同目录文件列表" width="48%"></a>
-  <a href="docs/screenshots/10.webp?raw=true"><img src="docs/screenshots/10.webp" alt="本地视频播放，悬停进度条查看画面预览" width="48%"></a>
-</p>
-<p>
-  <a href="docs/screenshots/11.webp?raw=true"><img src="docs/screenshots/11.webp" alt="播放历史，按日期展示观看记录和续播进度" width="48%"></a>
-  <a href="docs/screenshots/12.webp?raw=true"><img src="docs/screenshots/12.webp" alt="追剧页，展示收藏剧集和更新状态" width="48%"></a>
-</p>
-
-</details>
 
 ## 下载与安装
 
@@ -56,53 +54,96 @@ v0.10.4 支持在「片源管理」保存和切换多套点播配置或直播源
 
 在 GitHub Releases 按架构下载 `xiaomu-setup-0.10.4-amd64.exe`（Windows x64）或 `xiaomu-setup-0.10.4-arm64.exe`（Windows ARM64），均内置对应架构的 `mpv-2.dll`。按提示安装到当前用户目录，无需管理员权限。安装包未做 Authenticode 签名，首次打开时 SmartScreen 可能提示未知发布者。
 
+### Linux
+
+提供 `x64` 与 `ARM64` 的 `.deb`（Debian / Ubuntu）、`.rpm`（Fedora 等）安装包，以及免安装的 `tar.gz`。也可以用一键脚本安装到当前用户目录，无需 root：
+
+```sh
+curl -fsSL https://github.com/arixbit/xiaomu-desktop/releases/latest/download/install.sh | sh
+```
+
 打开小幕即可播放本地视频。需要使用自备片源时，可在「片源管理」导入配置，或在「直播」页导入自己的频道列表。
 
-## 免责声明
+## 界面预览
 
-小幕只是播放器。它不提供、不收录、不分发任何影视内容。配置和规则由使用者自己提供，使用后果也由使用者自己承担。
+| 直播 | 弹幕播放 |
+|---|---|
+| [![直播页，按分组浏览频道](docs/screenshots/2.webp)](docs/screenshots/2.webp?raw=true) | [![弹幕播放，展示滚动弹幕和进度条高能密度曲线](docs/screenshots/4.webp)](docs/screenshots/4.webp?raw=true) |
 
-## 功能
+| 影片详情 | 本地视频 |
+|---|---|
+| [![影片详情页，展示影片简介、片源和分集](docs/screenshots/3.webp)](docs/screenshots/3.webp?raw=true) | [![本地视频播放，右侧展开同目录文件列表](docs/screenshots/9.webp)](docs/screenshots/9.webp?raw=true) |
 
-v0.10.0 Apple 级统一动效、进度条画面预览、优酷弹幕直连与 Windows ARM64：桌面端与官网收敛至 5 个共享动效原语（弹簧滑移 `Match` 指示条、持久主壳路由连续性、边缘翻转弹层、可打断交互、模糊背景缓存优化与全链路 `ReduceMotion` 适配）；播放进度条新增悬停 16:9 实时画面预览与 `?preview=1` 轻量代理路径；影院深色全页焕新并新增悬浮播放舞台、长标题悬停跑马灯与原生失败路由卡；弹幕新增优酷公开直连来源与综艺精准匹配；升级 `mygo-player v0.5.2` 恢复 Windows ARM64 原生支持。
+点击截图查看原图。截图涵盖点播、直播和本地播放，播放内容来自用户自备的片源或本地文件。
 
-v0.9.9 影院深色播放页重构、网络性能调优与切源可靠性修复：全应用锁定统一影院深色主题并重设计播放页 HUD、浮层、右侧选集/跳过/直播面板与真实分辨率角标；修复网盘 4K 文件名/单集电影跨源切换 1080P 分集匹配失效及切换失败静默残留旧画面的问题（补齐 OSD 确认、失败红框卡片、仍在播放提示、一键回到当前与重试）；引入 `internal/httpx` 统一调优外部 HTTP 连接池、Keep-Alive 排空与 `httptrace` 慢请求观测，新增多仓失效冷却/并发读取合并、`drpy` 远程模块缓存与 404 负缓存、脚本探测缓存复用及切集代理连接池复用；修复详情页「相近结果」空指针闪退并实现片库后台任务原子取消。
+<details>
+<summary>更多界面截图（5 张）</summary>
 
-v0.9.8 豆瓣全品类热播、跨站并发加速与 macOS 分架构轻量包：首页扩充为 9 个榜单标签（实时热门、热门电影/剧集/综艺/动漫/短剧/纪录片、Top 250、最近更新）并支持下滑触底自动加载下一页与窄窗自适应；跨站搜索采用前后台与脚本三池分流并发（前台 10 路高并发 + 8 秒超时，重型脚本单独限 4 路）、偏好与快站优先调度，详情页自动选源新增 1.5 秒慢源补位竞速并锁定已有海报与头信息避免切源闪烁；底层 `mygo-player` 升级至 `v0.5.1` 并统一播放页菜单按钮样式；macOS 拆分为 `arm64` / `amd64` 轻量单架构包并内置按芯片自适应更新源实现旧版无感过渡。
+| 播放器 | 选集与跳过 |
+|---|---|
+| [![播放器基础界面，底部显示进度条和播放控件](docs/screenshots/6.webp)](docs/screenshots/6.webp?raw=true) | [![点播播放页，右侧显示选集和片头片尾跳过设置](docs/screenshots/8.webp)](docs/screenshots/8.webp?raw=true) |
 
-v0.9.7 全应用体验抛光与防误操作加固：自动清洗粘贴链接、支持直链打开 `rtsp://`/`rtmp://` 直播流、长剧详情自动跳到续播分集页、侧边栏追剧红点与搜索一键清空、最小窗口弹窗自适应滚动；按需隐藏单集侧栏/全屏置顶/无激活字幕偏移，统一弹幕与字幕时间偏移方向及单片/多集文案，补齐音轨/字幕/画质切换 OSD 与跳过片头片尾打点体验；清空历史支持 5 秒撤销且免受后台消息打断，网盘清理升级为二次确认与根目录实时目录名核验，取消更换片源/直播源严格隔离草稿并中止在途请求，后台刷新不打断播放，并修复直播取消最后一条收藏时的列表状态崩溃。
+| 播放历史 | 追剧 |
+|---|---|
+| [![播放历史，按日期展示观看记录和续播进度](docs/screenshots/11.webp)](docs/screenshots/11.webp?raw=true) | [![追剧页，展示收藏剧集和更新状态](docs/screenshots/12.webp)](docs/screenshots/12.webp?raw=true) |
 
-v0.9.6 桌面深度播控、在线字幕与 IPTV 进阶体验：适配浅色/深色外观与统一动效，新增单条移除撤销、危险操作二次确认与自动连播/跳过片头提示条；播放器新增置顶（`P`）与置顶迷你小窗（`T`）、字幕延迟（`[` / `]`）/字号/位置/中文优先与[在线外挂字幕匹配](docs/subtitle.md)、画面比例/铺满裁切、旋转（`R`）、单集循环（`L`）、长按右方向键 2× 临时倍速、一键截图（`S`）、播放信息浮层（`I`）及定时关闭；IPTV 直播新增台标渲染、收藏置顶、上次观看恢复、XMLTV/DIYP 节目单与回看，并放开 `rtsp://`/`rtmp://` 与修复 HTTP-FLV 代理实时刷新；补齐 13 类视频容器文件关联与本地视频历史续播/同目录自动连播；弹幕启用 `ui.ShapeText` 排版缓存，海报迁移至 `ui/netimage` 跨重启磁盘缓存。
+<table>
+  <tr>
+    <th width="50%">进度预览</th>
+    <th width="50%"></th>
+  </tr>
+  <tr>
+    <td><a href="docs/screenshots/10.webp?raw=true"><img src="docs/screenshots/10.webp" alt="本地视频播放，悬停进度条查看画面预览"></a></td>
+    <td></td>
+  </tr>
+</table>
 
-v0.9.5 网盘登录授权修复：放行隔离登录窗及 OAuth 子弹窗的跨源网页跳转并补充 macOS Safari UA，解决百度网盘扫码确认后卡在确认页无法完成授权的问题；加入鉴权失败重试、`BDUSS → STOKEN` 自动补全跳转及百度接口数组错误体兼容。
+</details>
 
-v0.9.4 全格式播放、本地视频与网盘原生支持：通过 `mygo-player v0.2.1`（`libmpv` LGPL-2.1+，零 cgo）在 macOS 与 Windows x64 上原生直解 MKV/MP4/TS 等常见容器、切换多音轨与加载内外挂字幕；不导入片源也可直接打开或拖入本地视频并匹配弹幕；原生支持配置内的 AList 与网盘站点（夸克 / UC / 阿里云盘 / 百度网盘官方网页自动登录、原画直链播放、临时目录与回收站自动清理）以及无效站点自动过滤。
+## 常见问题
 
-v0.9.3 片源与直播本机缓存修复：导入影视配置（含多仓子线路）和直播源（含外链 IPTV 频道列表）后自动在本地原子保存快照，重启和进入直播页直接从本机恢复，不再依赖原配置链接长期有效；新增「刷新直播」按钮，手动刷新失败时保留现有缓存不丢失数据。
+**macOS 第一次打开被拦截？** 本版是本地签名，没有 Apple 公证。去「系统设置 → 隐私与安全性」点「仍要打开」，或在终端执行 `xattr -d com.apple.quarantine /Applications/Xiaomu.app`。
 
-v0.9.2 性能与内存优化：搜索与首页万条结果改用结构化去重键、O(N) 3-桶稳定分区与中文零分配 `titleKey`；详情/播放面板候选查找改为 O(1) 索引定位，缓存直播分组/筛选、搜索联想、弹幕高能曲线几何与追剧历史索引，分集按钮标签改为零分配无正则解析，播放历史改用 `ui.List` 虚拟化防止打穿海报缓存；弹幕共享 HTTP 连接池、修复 XBPQ 关闭误清全局连接、消除 CMS 响应整包拷贝并优化弹幕/HTML 解析。
+**Windows 提示未知发布者？** 安装包没做 Authenticode 签名，SmartScreen 里点「更多信息 → 仍要运行」即可。
 
-v0.9.1 优化与修复：弹幕改为内置国内直连（不开代理即用），补齐按钮/弹窗状态反馈、失败重试、年份/电影匹配及片源弹幕失效回退；海报改用 MyGo v0.10.0 缩略解码降低内存占用并支持更高分辨率原图；直播页与播放页频道列表改为虚拟化列表以流畅承载上千频道；按 `⌘K` / `Ctrl+K` 聚焦搜索框时自动全选已有关键词。
+**导入配置后搜不到东西？** 先确认配置地址能打开、里面有站点。失效站点会被自动过滤，换一条线路或换个配置再试。小幕不内置片源，配置需要自己准备。
 
-v0.9.0 更新：底层 MyGo 升级至 v0.10.0，带来原生界面、音视频播放及 GPU 内存管理改进；本版移除“内网盘（SMB/NAS）”功能及依赖，并兼容忽略旧历史中的内网盘记录。
+**弹幕不显示？** 按 `D` 键或点播放页的「弹幕」开关。本地视频会自动匹配，匹配不到可以手动搜片名。
 
-v0.8.7 更新：点播播放新增弹幕（按 `D` 键或点“弹幕”开关，支持公共服务自动匹配、手动回车搜索、60fps 四向描边、时间偏移、密度与屏蔽和高能密度曲线）；侧边栏新增“内网盘”页，支持连接局域网 SMB/NAS 播放 MP4 / MOV / M4V 并记录续播进度。
+**播放卡住或黑屏？** 在播放页打开「换源与选集」，换一条线路或换个来源，同集会自动续上进度。
 
-v0.8.6 更新：后台检测到新版时，侧边栏左下角持续显示“有新版本”和提示圆点，点击可查看更新说明并安装。
+**怎么更新？** 应用内会提示新版本，点提示就能更新；也可以去 Releases 手动下载最新版覆盖安装。
 
-v0.8.3 优化：取消搜索及时停止脚本计算；限制后台任务和海报的总资源占用；合并搜索结果更新，减少万条结果时的界面停顿；切换配置时停止旧测速。原生界面、正常海报画质及完整搜索功能保持。
+**我的数据存在哪？** 配置、历史、追剧都只存在本机，不上传任何服务器。
 
-v0.8.2 修复：播放期间保持显示器和电脑唤醒，暂停或结束后恢复正常睡眠；播放页顶部空白处和视频黑边可拖动窗口；单击画面暂停／继续，双击进入／退出全屏且不改变播放状态。
+## 参与开发
 
-v0.8.1 修复：部分 HLS 视频停在结尾前不足一秒时无法自动播放下一集，以及切集时读取旧播放器可能导致的崩溃。暂停、缓冲、关闭自动播放或最后一集时不会误切。
+欢迎 issue 和 PR。小幕基于 [MyGo](https://github.com/egoist/mygo) 开发——这是 Egoist 创建的 Go 桌面应用框架，小幕用它创建 macOS 与 Windows 原生窗口，用 `ui` 包和 Glass 插件构建界面，应用包与安装器也由 MyGo 的构建工具生成。熟悉 Go 或 MyGo 的话，上手会很快。
 
-v0.8.0 更新：
+动手之前建议先读：
 
-- **系统通知**：追剧发现新集时提醒，点击进入详情；首次需要通知时才请求授权。
-- **本地视频与链接**：支持从 Finder 用小幕打开 mp4、mov、m4v、m3u8，以及通过 xiaomu:// 链接播放或搜索。文件默认打开方式由 macOS 设置决定。
-- **系统正在播放**：控制中心显示片名、分集和播放状态，媒体键支持播放／暂停及切换分集或频道。
-- **播放衔接修复**：外部播放保留原剧进度并取消旧解析任务；冷启动搜索和通知等待配置恢复；同步系统分集、倍速、进度与结束状态。
-- **详情与测速**：显示已知豆瓣评分，片源页可测速，播放页显示代理下载速度。
+- [CONTRIBUTING.md](CONTRIBUTING.md)：开发环境、提交前检查、代码约定
+- [docs/development.md](docs/development.md)：构建、探针与测试说明
+- [docs/releases](docs/releases)：每个版本改了什么
+
+一句话概括实现：小幕是纯 Go 程序；TVBox 配置里的 drpy2 / FongMi 脚本由内置 QuickJS 宿主执行（无 cgo），XBPQ 规则由 Go 原生解释；播放走 `mygo-player`（libmpv）硬解，媒体请求经本机代理注入请求头；配置、历史与追剧只保存在本机。
+
+## 致谢
+
+- [MyGo](https://github.com/egoist/mygo) 与 Egoist：小幕的界面与构建基础。
+- [mygo-player](https://github.com/arixbit/mygo-player)：播放后端，提供全格式硬解（libmpv，零 cgo）。
+
+感谢每一位给小幕出过力的人：
+
+- [@smapie](https://github.com/smapie)：报告 Windows 最大化后迷你小窗错乱、追剧进度条百分比错误，并建议片源管理支持多套备用片源——三项均已在 v0.10.4 修复/实现。
+- [@juejijianghuaa](https://github.com/juejijianghuaa)：建议支持猫影视 CatVodOpen 配置，已采纳并完成开发，待发布验证。
+
+以后提交代码、提出好方案、报告 bug 的朋友，都会记在这里。
+
+## 详细功能说明
+
+<details>
+<summary>展开查看详细功能说明</summary>
 
 观看与追剧：
 
@@ -137,119 +178,17 @@ v0.8.0 更新：
 
 FongMi class 目前覆盖基础文本/JSON 请求与常见分类、详情、播放方法。依赖 Android 宿主、二进制响应或额外加密函数的脚本会显示缺失能力；这些站点仍需单独适配。
 
-## 技术与致谢
-
-MyGo 是 Egoist 创建的 Go 桌面应用框架。小幕用它创建 macOS 与 Windows 原生窗口，用 `ui` 包和 Glass 插件构建界面，并通过 `mygo-player`（`libmpv` LGPL-2.1+，零 cgo）提供全格式硬解播放（在不支持 `libmpv` 的环境回退 MyGo `ui.Video`）。小幕的应用包与安装器也由 MyGo 的构建工具生成。
-
-感谢 Egoist 和 MyGo 项目的贡献者。
-
-## 环境
-
-- Go 1.27.4 或更新。`go.mod` 的 `go 1.27.4` 即工具链要求；Go 1.27 的 `go mod tidy` 会去掉与这一行相同的 `toolchain` 指令。
-- 播放窗口：macOS 13 及以上（Apple Silicon / Intel）与 Windows 10/11（x64 / ARM64）。MyGo 固定在 `v0.10.1-0.20261127045957-d11fe48b8fc3`，`mygo-player` 固定在 `v0.6.0`。界面只用包 `ui`，没有网页前端。
-- 探针在 Linux、macOS 和 Windows 上都能编译运行。
-
-## 探针
-
-```sh
-go run ./cmd/xiaomu-probe -config '你的配置地址' -line '线路名' -n 3
-```
-
-`-line` 可省略，省略时用仓库的第一条。引擎目录缺少依赖或无法访问时，可用 `-assets` 指向 cheerio 等真实库的本地目录（路径形如 `js/lib/cheerio.min.js`，也支持直接放在该目录下）。不要把配置地址写进仓库。引擎自己的 `console.log` 会打在表格前面。
-
-搜索型站点可加 `-query '片名'`，探针会测试搜索列表，不再用首个分类判断。探针只验证站点能否解析出 HTTP 播放地址；是否真能播出，还要在窗口里由 MyGo 播放器确认。
-
-远程 `import` 被拦截或失效时，可以在 `-assets` 目录下放 `modules.json`，把完整模块 URL 映射到该目录内的本地 JS 文件。例如：
-
-```json
-{
-  "https://example.com/lib/helper.js": "js/lib/helper.js"
-}
-```
-
-映射只匹配完整 URL，优先读取本地文件；未映射的模块照常联网。文件内的相对导入仍按原始 URL 解析。映射文件和第三方脚本保留在仓库外，不随项目提交。HTTP 失败或返回 HTML 等非脚本内容时，报错会包含失败模块的 URL、状态码和 Content-Type。配置、脚本、海报和播放代理使用 MyGo 的 `netproxy.Transport()`：有代理环境变量时优先使用环境变量，否则读取系统代理设置（macOS 上包括 PAC）。
-
-## 播放窗口
-
-在 macOS 上：
-
-```sh
-go tool mygo dev
-```
-
-打包：
-
-```sh
-go tool mygo build -platform darwin/arm64,darwin/amd64
-```
-
-对外发布使用 `sh scripts/build-release.sh`，它要求签名密钥并生成在线更新所需文件。密钥保管、发布步骤和更新附件见 [发布维护说明](docs/releasing.md)。开发模式不会自动检查更新。
-
-正式版默认在后台检查更新。发现新版后，侧边栏左下角会显示“有新版本”和提示圆点，悬停可查看版本号，点击进入更新窗口。选择“稍后提醒”后提示保留，选择“跳过此版本”后隐藏该版本的提示。
-
-App 图标素材在 `xiaomu-icon/`。macOS 正式包使用其中的 `macos/AppIcon.icns`；开发运行使用 `resources/icon.png`，与图标集中已留边的 1024px 默认浅色版保持一致。深色及 Icon Composer 素材仅作设计源文件保留，当前不会随系统外观自动切换图标。
-
-窗口默认打开首页。左侧可切换「首页」「直播」「历史」「追剧」，片源配置在底部的「片源管理」。首次启动时，「开始播放」提供「打开本地视频」「打开视频链接」和「导入片源」三个入口。选择本地文件、直接把视频拖进窗口，或播放视频直链与网盘分享时，无需导入片源。
-
-1. 在首页点「导入片源」，在「配置地址」粘贴自己的配置 URL，再点击「导入」。以后可在「片源管理」里更换配置。首页默认显示豆瓣「实时热门」，可切换热门电影、热门剧集、热门综艺、热门动漫、热门短剧、热门纪录片与 Top 250。「最近更新」会汇集各条线路的推荐，没有推荐的站点会尝试读取分类的最近更新。
-2. 如果脚本需要本地依赖，在导入或更换片源的弹窗中展开「高级选项」，在「脚本依赖目录（可选）」中填写与探针 `-assets` 相同的目录。该目录的 `modules.json` 也会生效。地址与目录只保存在本机用户数据目录。
-3. 点击豆瓣影片海报即可全库搜索，也可在顶部搜索框输入片名后按回车，无需先选线路、站点或分类。同名影片合并显示，点击进入详情页，选择来源和分集播放。播放页会提取媒体地址，动态网页交由隔离的 WKWebView 嗅探；取流失败时在播放页显示原因，可换下一条线路、换来源或重试。
-4. 看过的点播与本地视频都会记在“播放历史”和首页“继续观看”，点一下从上次的分集与进度接着看。点播历史只记站点、分集和进度，不保存过期媒体地址；本地视频记录本机路径与进度，存在本机用户数据目录；对应片源或文件移除后，该条会明确标示状态。
-
-加载成功后，下次打开会恢复已导入的配置。失效站点不会阻塞其他结果并自动过滤（30 分钟冷却期后允许重新探测，再次失效会刷新冷却时间）；不兼容或声明不参与搜索的站点会跳过。搜索可停止并保留已返回结果，也可重新加载。「片源管理」可刷新或移除配置，展开线路可单站分类浏览。想测试视频直链或网盘分享，点侧边栏底部“打开链接”，填写地址和可选的 Referer、User-Agent，再点“播放”。
-
-CMS 全库搜索和影片详情直接请求对应接口，不依赖分类接口是否可用。搜索结果按来源、关键词和页码在内存中缓存 10 分钟；请求失败的站点冷却 30 秒，之后再次搜索会重试，已有的有效缓存仍可展示。缓存有容量上限，不写入磁盘；更换片库或点击“重新加载”会清除搜索缓存和冷却状态，立即重新请求。主动停止搜索不会将站点标记为失效。
-
-看 IPTV 时，点击左侧“直播”→“添加直播源”，导入自己的 M3U、TXT 或含 `lives` 的 TVBox 配置地址。选择来源、分组和频道即可播放；播放页可切频道及备用线路。单独导入的直播地址会保存，不替换已导入的点播配置。“添加片源”也能直接识别直播列表；TVBox 配置自带的直播在“直播”页选择。
-
-当前直播在 `mygo-player`（`libmpv`）后端下原生支持 HTTP/HTTPS（含 HLS 与 HTTP-FLV）、`rtsp://` 与 `rtmp://` 视频流，并保留频道请求头；无 `libmpv` 环境回退系统播放器并仅限 HTTP/HTTPS。UDP/RTP 组播需由用户的 udpxy 等服务转换为 HTTP。支持 XMLTV（含 `.xml.gz`）与 TVBox/DIYP 节目单以及 `append` / `shift` / `flussonic` 回看模板。实时直播失败或 15 秒未启动的频道会自动尝试备用线路，每条只试一次。
-
-## 测试
-
-```sh
-go test ./...
-go test -race ./...
-go vet ./...
-```
-
-测试只用本地夹具，不访问网络，也不包含真实片源地址。
-
-macOS 上可额外验证真实 `mygo-player`（`libmpv`）与系统播放解码。用已安装的 FFmpeg 可运行选择性真机测试（会启动 macOS 事件循环，静音播放）：
-
-```sh
-XIAOMU_NATIVE_MPV_TEST=1 go test ./cmd/xiaomu -run '^TestNativeMPV' -v -count=1 -timeout=60s
-
-mkdir -p /tmp/xiaomu-local-hls
-ffmpeg -f lavfi -i testsrc2=size=160x90:rate=10 -f lavfi -i sine=frequency=440:sample_rate=48000 -t 6 -c:v libx264 -pix_fmt yuv420p -g 10 -c:a aac -hls_time 1 -hls_list_size 0 -hls_flags independent_segments -hls_segment_filename /tmp/xiaomu-local-hls/segment-%03d.ts /tmp/xiaomu-local-hls/stream.m3u8
-XIAOMU_NATIVE_MEDIA_DIR=/tmp/xiaomu-local-hls go test ./cmd/xiaomu -run '^TestNativeIPTVHLS$' -v -count=1 -timeout=45s
-XIAOMU_NATIVE_MEDIA_DIR=/tmp/xiaomu-local-hls go test ./cmd/xiaomu -run '^TestNativeAutoNextAtHLSEnd$' -v -count=1 -timeout=30s
-XIAOMU_NATIVE_MEDIA_DIR=/tmp/xiaomu-local-hls go test ./cmd/xiaomu -run '^TestNativePlaybackPowerAssertions$' -v -count=1 -timeout=30s
-```
-
-`TestNativeMPV*` 自动生成本地多音轨/字幕 MKV、代理 HEVC MKV 与 chunked HTTP-FLV 直播夹具，验证真实 `libmpv` 解码、音轨/字幕切换与请求头转发；`TestNativeIPTVHLS` 等测试验证 HLS 分片代理、自动切集与系统防睡眠断言。普通 `go test ./...` 会跳过这些需要本机媒体环境的检查。外部直播地址的可达性、音频实际听感和其他编码仍需单独验证。
-
-自动切集测试使用同一份本地 HLS 夹具，将末段声明时长增加 0.1 秒，复现视频停止但未报告结束的情况，并验证下一集实际开始播放。
-
-防睡眠测试通过 `pmset -g assertions` 核对本进程在播放期间持有显示器和系统闲置睡眠断言，暂停、结束和关闭后释放；不修改系统睡眠计时，也不执行真实睡眠。
-
-## 在桌面端确认播放
-
-Linux 上可以编译与运行无头测试，实际播放请在 macOS 或 Windows（x64 / ARM64）上确认：
-
-1. 安装 Go 1.27.4+，克隆本分支。
-2. `go test ./...`，确认探针和界面测试通过。
-3. `go tool mygo dev` 打开窗口。
-4. 点侧边栏底部“打开链接”，粘贴一条你自己的 mp4 直链（可先不填请求头），点播放，确认有画面和声音。
-5. 再试一条需要 Referer 或 User-Agent 的 m3u8，填上后播放。代理会改写播放列表，分片也走同一组请求头。
-6. 若有 HEVC 片源，用同样步骤看系统是否能解。
-7. `go run ./cmd/xiaomu-probe -config '你的配置地址' -n 1`，看 drpy2 站点是否出现 PASS。
-8. 回到“首页”，用同一份配置验证自动推荐、全库搜索、详情页来源、分集及播放；在“片源”页展开线路验证单站分类浏览。
+</details>
 
 ## 许可证
 
 Copyright (c) 2026 arixbit。除另有声明的第三方材料外，小幕采用 [MIT 许可证](LICENSE)。
 
 第三方依赖与单独标明许可证的材料继续遵循各自许可证。本次变更不撤销此前已按 CC BY-NC-SA 4.0（及更早的 MIT）许可证授予的权利。
+
+## 免责声明
+
+小幕只是播放器。它不提供、不收录、不分发任何影视内容。配置和规则由使用者自己提供，使用后果也由使用者自己承担。
 
 ## Star History
 
