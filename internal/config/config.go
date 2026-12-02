@@ -312,11 +312,9 @@ func readDoc(ctx context.Context, pageURL string, fetch Fetcher) (*Config, error
 		return &Config{URL: base, Lives: lives}, nil
 	}
 	var head struct {
-		URLs  []Line          `json:"urls"`
-		Sites json.RawMessage `json:"sites"`
-		Video struct {
-			Sites json.RawMessage `json:"sites"`
-		} `json:"video"`
+		URLs   []Line          `json:"urls"`
+		Sites  json.RawMessage `json:"sites"`
+		Video  json.RawMessage `json:"video"`
 		Spider string          `json:"spider"`
 		Notice string          `json:"notice"`
 		Lives  json.RawMessage `json:"lives"`
@@ -324,20 +322,17 @@ func readDoc(ctx context.Context, pageURL string, fetch Fetcher) (*Config, error
 	if err := json.Unmarshal(clean, &head); err != nil {
 		return nil, fmt.Errorf("config: parse %s: HTTP %d%s: %w", pageURL, res.Status, contentTypeDetail(res.ContentType), err)
 	}
-	if isDepot(head.URLs, head.Sites) && isEmptyRaw(head.Video.Sites) && (len(head.Lives) == 0 || string(head.Lives) == "null") {
+	sites, err := decodeSites(head.Sites, head.Video)
+	if err != nil {
+		return nil, fmt.Errorf("config: parse sites: %w", err)
+	}
+	if len(head.URLs) > 0 && isEmptyRaw(head.Sites) && len(sites) == 0 && isEmptyRaw(head.Lives) {
 		for i := range head.URLs {
 			head.URLs[i].URL = urljoin.Join(base, strings.TrimSpace(head.URLs[i].URL))
 		}
 		return &Config{URL: base, Lines: head.URLs, FromDepot: true}, nil
 	}
-	return buildConfig(base, clean, head.Spider, head.Notice)
-}
-
-func isDepot(urls []Line, sites json.RawMessage) bool {
-	if len(urls) == 0 {
-		return false
-	}
-	return isEmptyRaw(sites)
+	return buildConfig(base, clean, head.Spider, head.Notice, sites)
 }
 
 // isEmptyRaw reports whether a raw JSON field is absent or null.
@@ -377,24 +372,46 @@ type rawSite struct {
 	Searchable json.RawMessage `json:"searchable"`
 }
 
-func buildConfig(base string, clean []byte, spider, notice string) (*Config, error) {
+func decodeSites(top, video json.RawMessage) ([]rawSite, error) {
+	var sites []rawSite
+	if len(top) > 0 {
+		if err := json.Unmarshal(top, &sites); err != nil {
+			return nil, err
+		}
+	}
+	if len(sites) > 0 {
+		return sites, nil
+	}
+	// CatVodOpen uses video.sites as a fallback. Older TVBox configs can
+	// carry other metadata in video, so only read a nested sites array.
+	video = bytesTrim(video)
+	if len(video) == 0 || video[0] != '{' {
+		return nil, nil
+	}
+	var nested struct {
+		Sites json.RawMessage `json:"sites"`
+	}
+	if err := json.Unmarshal(video, &nested); err != nil {
+		return nil, err
+	}
+	raw := bytesTrim(nested.Sites)
+	if len(raw) == 0 || raw[0] != '[' {
+		return nil, nil
+	}
+	if err := json.Unmarshal(raw, &sites); err != nil {
+		return nil, fmt.Errorf("video.sites: %w", err)
+	}
+	return sites, nil
+}
+
+func buildConfig(base string, clean []byte, spider, notice string, sites []rawSite) (*Config, error) {
 	var raw struct {
 		Parsers []Parser        `json:"parses"`
 		Flags   []string        `json:"flags"`
 		Lives   json.RawMessage `json:"lives"`
-		Sites   []rawSite       `json:"sites"`
-		Video   struct {
-			Sites []rawSite `json:"sites"`
-		} `json:"video"`
 	}
 	if err := json.Unmarshal(clean, &raw); err != nil {
 		return nil, fmt.Errorf("config: parse sites: %w", err)
-	}
-	// CatVodOpen configs nest sites under video.sites; fall back to it when
-	// the top level has none (absent, null or an empty array).
-	sites := raw.Sites
-	if len(sites) == 0 {
-		sites = raw.Video.Sites
 	}
 	cfg := &Config{
 		URL:     base,
@@ -628,9 +645,6 @@ func hasPlaintextSiteURLExt(ext string) bool {
 func classifyJS(api, ext, source string) Kind {
 	if extOf(api) != ".js" && extOf(ext) != ".js" {
 		return KindUnknown
-	}
-	if strings.Contains(source, "__jsEvalReturn") {
-		return KindCatVod
 	}
 	if strings.Contains(source, "extends Spider") {
 		return KindFongMi

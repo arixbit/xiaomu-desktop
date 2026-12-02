@@ -182,9 +182,6 @@ func TestClassifySource(t *testing.T) {
 	if got := Classify(3, "https://cdn.example/drpy2.min.js", ext, "function init(){}"); got != KindDRPY2 {
 		t.Fatalf("engine name %s", got)
 	}
-	if got := Classify(3, api, "https://cdn.example/cfg.json", "export function __jsEvalReturn() { return {}; }"); got != KindCatVod {
-		t.Fatalf("catvod %s", got)
-	}
 }
 
 func TestReadHTMLResponseExplainsConfigurationError(t *testing.T) {
@@ -502,36 +499,78 @@ func TestReadCoalescesConcurrentRequestsAndPreservesSurvivorOnCancel(t *testing.
 
 func TestVideoSitesFallback(t *testing.T) {
 	const page = "https://cdn.example/catvod/cfg.json"
-	video := `{"key":"v","name":"猫站","type":3,"api":"./spider.js","ext":"./cfg.json"}`
+	const video = `{"key":"v","name":"猫站","type":3,"api":"./spider.js","ext":"./cfg.json"}`
+	const top = `"sites":[{"key":"t","name":"顶","type":1,"api":"./provide/vod"}]`
 	cases := []struct {
-		name string
-		body string
-		want int
+		name    string
+		body    string
+		wantKey string
+		wantAPI string
 	}{
-		{"absent top sites", `{"video":{"sites":[` + video + `]}}`, 1},
-		{"null top sites", `{"sites":null,"video":{"sites":[` + video + `]}}`, 1},
-		{"empty top sites", `{"sites":[],"video":{"sites":[` + video + `]}}`, 1},
-		{"top sites win", `{"sites":[{"key":"t","name":"顶","type":1,"api":"./provide/vod"}],"video":{"sites":[` + video + `]}}`, 1},
-		{"no sites anywhere", `{"video":{"sites":[]}}`, 0},
+		{"absent top sites", `{"video":{"sites":[` + video + `]}}`, "v", "spider.js"},
+		{"null top sites", `{"sites":null,"video":{"sites":[` + video + `]}}`, "v", "spider.js"},
+		{"empty top sites", `{"sites":[],"video":{"sites":[` + video + `]}}`, "v", "spider.js"},
+		{"top sites win", `{` + top + `,"video":{"sites":[` + video + `]}}`, "t", "provide/vod"},
+		{"legacy video metadata", `{` + top + `,"video":"metadata"}`, "t", "provide/vod"},
+		{"unused video sites", `{` + top + `,"video":{"sites":[{"type":"metadata"}]}}`, "t", "provide/vod"},
+		{"no sites anywhere", `{"video":{"sites":[]}}`, "", ""},
 	}
 	for _, tc := range cases {
-		fetch := func(_ context.Context, u string) (Response, error) {
-			return Response{Status: 200, Body: []byte(tc.body), URL: page}, nil
-		}
-		cfg, err := Load(context.Background(), page, "", fetch)
-		if err != nil {
-			t.Fatalf("%s: %v", tc.name, err)
-		}
-		if len(cfg.Sites) != tc.want {
-			t.Fatalf("%s: sites %+v", tc.name, cfg.Sites)
-		}
-		if tc.want == 1 && tc.name != "top sites win" {
-			if cfg.Sites[0].Key != "v" || cfg.Sites[0].API != "https://cdn.example/catvod/spider.js" {
-				t.Fatalf("%s: site %+v", tc.name, cfg.Sites[0])
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := Load(context.Background(), page, "", func(_ context.Context, u string) (Response, error) {
+				return Response{Status: 200, Body: []byte(tc.body), URL: u}, nil
+			})
+			if err != nil {
+				t.Fatal(err)
 			}
-		}
-		if tc.name == "top sites win" && cfg.Sites[0].Key != "t" {
-			t.Fatalf("%s: site %+v", tc.name, cfg.Sites[0])
-		}
+			if tc.wantKey == "" {
+				if len(cfg.Sites) != 0 {
+					t.Fatalf("sites %+v", cfg.Sites)
+				}
+				return
+			}
+			if len(cfg.Sites) != 1 || cfg.Sites[0].Key != tc.wantKey || cfg.Sites[0].API != "https://cdn.example/catvod/"+tc.wantAPI {
+				t.Fatalf("sites %+v", cfg.Sites)
+			}
+		})
+	}
+}
+
+func TestVideoSitesAndDepot(t *testing.T) {
+	const root = "https://example.com/box/depot.json"
+	const line = "https://example.com/box/line.json"
+	cases := []struct {
+		name     string
+		video    string
+		wantSite string
+		wantLine string
+	}{
+		{"legacy video metadata", `"metadata"`, "line", "线路"},
+		{"legacy video sites metadata", `{"sites":"metadata"}`, "line", "线路"},
+		{"null video sites preserve depot", `{"sites":null}`, "line", "线路"},
+		{"empty video sites preserve depot", `{"sites":[ ]}`, "line", "线路"},
+		{"nonempty video sites win", `{"sites":[{"key":"nested","type":1,"api":"./vod"}]}`, "nested", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fetch := func(_ context.Context, u string) (Response, error) {
+				switch u {
+				case root:
+					return Response{Status: 200, URL: u, Body: []byte(`{"urls":[{"name":"线路","url":"./line.json"}],"video":` + tc.video + `}`)}, nil
+				case line:
+					return Response{Status: 200, URL: u, Body: []byte(`{"sites":[{"key":"line","type":1,"api":"./vod"}]}`)}, nil
+				default:
+					t.Fatalf("unexpected URL %q", u)
+					return Response{}, nil
+				}
+			}
+			cfg, err := Load(context.Background(), root, "", fetch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(cfg.Sites) != 1 || cfg.Sites[0].Key != tc.wantSite || cfg.Line != tc.wantLine || cfg.FromDepot != (tc.wantLine != "") {
+				t.Fatalf("sites %+v, line %q, from depot %t", cfg.Sites, cfg.Line, cfg.FromDepot)
+			}
+		})
 	}
 }

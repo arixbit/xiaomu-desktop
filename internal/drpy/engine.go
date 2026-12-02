@@ -711,6 +711,13 @@ func (c *remoteModuleCache) getOrFetch(ctx context.Context, name string, fetch f
 	return content, err
 }
 
+// ModuleOverride returns the same local replacement used when the engine loads name.
+func ModuleOverride(assets, name string) (string, bool, error) {
+	modules, err := readModuleOverrides(assets)
+	source, ok := modules[name]
+	return source, ok, err
+}
+
 // FetchCachedModule downloads and validates a remote JavaScript module through
 // the shared in-memory module cache (including in-flight coalescing and 404/410
 // negative caching) so callers probing a script before opening a runtime reuse

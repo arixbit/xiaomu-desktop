@@ -3,6 +3,7 @@ package source
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"path"
@@ -63,8 +64,7 @@ func OpenContent(ctx context.Context, site config.Site, assets string) (Session,
 	return session, err
 }
 
-// Open detects mislabeled type-3 scripts before choosing an adapter. Only
-// FongMi candidates are fetched for inspection; other sites retain their kind.
+// Open inspects type-3 script candidates before choosing an adapter.
 func Open(ctx context.Context, site config.Site, assets string) (Session, []catalog.Category, error) {
 	switch site.Kind {
 	case config.KindXBPQ:
@@ -76,34 +76,24 @@ func Open(ctx context.Context, site config.Site, assets string) (Session, []cata
 	case config.KindPanWeb:
 		return pan.OpenWebSite(ctx, site)
 	}
-	if site.Kind == config.KindFongMi && scriptURL(site.API) {
-		var source string
-		if strings.HasPrefix(site.API, "http://") || strings.HasPrefix(site.API, "https://") {
-			var err error
-			source, err = drpy.FetchCachedModule(ctx, site.API)
-			if err != nil {
-				return nil, nil, fmt.Errorf("识别站点脚本 %s 失败：%w", site.API, err)
-			}
-		} else {
-			res, err := config.HTTPFetcher(nil)(ctx, site.API)
-			if err != nil {
-				return nil, nil, fmt.Errorf("识别站点脚本 %s 失败：%w", site.API, err)
-			}
-			if res.Status < 200 || res.Status >= 300 {
-				return nil, nil, fmt.Errorf("识别站点脚本 %s 失败：HTTP %d (Content-Type %q)", site.API, res.Status, res.ContentType)
-			}
-			source = string(res.Body)
-			if strings.HasPrefix(strings.TrimLeft(source, "\ufeff \t\r\n"), "<") || strings.Contains(strings.ToLower(res.ContentType), "html") {
-				return nil, nil, fmt.Errorf("站点脚本 %s 返回 HTML，不是 JavaScript：HTTP %d (Content-Type %q)", site.API, res.Status, res.ContentType)
-			}
-			if strings.Contains(strings.ToLower(res.ContentType), "json") {
-				return nil, nil, fmt.Errorf("站点脚本 %s 返回 JSON，不是 JavaScript：HTTP %d (Content-Type %q)", site.API, res.Status, res.ContentType)
+	if scriptURL(site.API) && (site.Kind == config.KindFongMi ||
+		(site.Kind == config.KindDRPY2 && site.Type == 3 && !strings.HasPrefix(site.API, "assets://"))) {
+		source, err := readScript(ctx, site.API, assets)
+		if err != nil {
+			return nil, nil, fmt.Errorf("识别站点脚本 %s 失败：%w", site.API, err)
+		}
+		if strings.Contains(source, "__jsEvalReturn") {
+			candidate := site
+			candidate.Kind = config.KindCatVod
+			session, categories, err := fongmi.Open(ctx, candidate, assets)
+			// An entry or shim link failure leaves the legacy adapter a
+			// chance to load the script before any top-level code has run.
+			if !errors.Is(err, fongmi.ErrCatVodLink) {
+				return session, categories, err
 			}
 		}
-		kind := config.Classify(site.Type, site.API, site.Ext, source)
-		if kind == config.KindCatVod {
-			site.Kind = config.KindCatVod
-		} else if kind == config.KindDRPY2 || drpyObjectExport(source) {
+		if site.Kind == config.KindFongMi &&
+			(config.Classify(site.Type, site.API, site.Ext, source) == config.KindDRPY2 || drpyObjectExport(source)) {
 			site.Kind = config.KindDRPY2
 		}
 	}
@@ -111,6 +101,31 @@ func Open(ctx context.Context, site config.Site, assets string) (Session, []cata
 		return fongmi.Open(ctx, site, assets)
 	}
 	return catalog.Open(ctx, site, assets)
+}
+
+func readScript(ctx context.Context, api, assets string) (string, error) {
+	if source, ok, err := drpy.ModuleOverride(assets, api); ok || err != nil {
+		return source, err
+	}
+	if strings.HasPrefix(api, "http://") || strings.HasPrefix(api, "https://") {
+		return drpy.FetchCachedModule(ctx, api)
+	}
+	res, err := config.HTTPFetcher(nil)(ctx, api)
+	if err != nil {
+		return "", err
+	}
+	if res.Status < 200 || res.Status >= 300 {
+		return "", fmt.Errorf("HTTP %d (Content-Type %q)", res.Status, res.ContentType)
+	}
+	source := string(res.Body)
+	contentType := strings.ToLower(res.ContentType)
+	if strings.HasPrefix(strings.TrimLeft(source, "\ufeff \t\r\n"), "<") || strings.Contains(contentType, "html") {
+		return "", fmt.Errorf("返回 HTML，不是 JavaScript（HTTP %d，Content-Type %q）", res.Status, res.ContentType)
+	}
+	if strings.Contains(contentType, "json") {
+		return "", fmt.Errorf("返回 JSON，不是 JavaScript（HTTP %d，Content-Type %q）", res.Status, res.ContentType)
+	}
+	return source, nil
 }
 
 func scriptURL(raw string) bool {

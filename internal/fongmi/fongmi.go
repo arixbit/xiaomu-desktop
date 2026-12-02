@@ -5,6 +5,7 @@ package fongmi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -13,9 +14,11 @@ import (
 	"github.com/arixbit/xiaomu-desktop/internal/catalog"
 	"github.com/arixbit/xiaomu-desktop/internal/config"
 	"github.com/arixbit/xiaomu-desktop/internal/drpy"
+
+	"modernc.org/quickjs"
 )
 
-// Session owns one class spider. Its methods serialize access to QuickJS.
+// Session owns one script spider. Its methods serialize access to QuickJS.
 type Session struct {
 	mu     sync.Mutex
 	engine *drpy.Engine
@@ -23,7 +26,10 @@ type Session struct {
 	label  string // "fongmi" or "catvod", for error messages
 }
 
-// Open loads a FongMi module, initializes its Spider subclass and reads categories.
+// ErrCatVodLink indicates that QuickJS could not link the entry or CatVod shim.
+var ErrCatVodLink = errors.New("CatVod module link failed")
+
+// Open loads a FongMi or CatVod script, initializes it and reads categories.
 func Open(ctx context.Context, site config.Site, assets string) (*Session, []catalog.Category, error) {
 	if site.Kind != config.KindFongMi && site.Kind != config.KindCatVod {
 		return nil, nil, fmt.Errorf("fongmi: unsupported site kind %s", site.Kind)
@@ -53,6 +59,9 @@ func Open(ctx context.Context, site config.Site, assets string) (*Session, []cat
 	s := &Session{engine: eng, label: label}
 	if err := eng.LoadContext(ctx, wrapperURL); err != nil {
 		s.Close()
+		if site.Kind == config.KindCatVod && catvodLinkError(err, site.API) {
+			err = fmt.Errorf("%w: %w", ErrCatVodLink, err)
+		}
 		return nil, nil, fmt.Errorf("%s: load %s: %w", label, site.API, err)
 	}
 	var ext any = site.Ext
@@ -62,7 +71,11 @@ func Open(ctx context.Context, site config.Site, assets string) (*Session, []cat
 			return nil, nil, fmt.Errorf("%s: invalid ext JSON: %w", label, err)
 		}
 	}
-	if _, err := eng.CallAwait(ctx, "init", ext); err != nil {
+	initArg := ext
+	if site.Kind == config.KindCatVod {
+		initArg = map[string]any{"stype": 3, "skey": site.Key, "ext": ext}
+	}
+	if _, err := eng.CallAwait(ctx, "init", initArg); err != nil {
 		s.Close()
 		return nil, nil, fmt.Errorf("%s: initialize %s: %w", label, site.API, err)
 	}
@@ -80,6 +93,21 @@ func Open(ctx context.Context, site config.Site, assets string) (*Session, []cat
 	}
 	s.home, _ = s.readPage(raw, 1, nil) // A class spider may include home videos here.
 	return s, home.Categories, nil
+}
+
+// QuickJS reports these link errors before evaluating the module. The CatVod
+// shim can shadow a dependency that a legacy drpy2 site supplies itself.
+func catvodLinkError(err error, entry string) bool {
+	var jsErr *quickjs.Error
+	if !errors.As(err, &jsErr) || jsErr.Name != "SyntaxError" || jsErr.Stack != "" {
+		return false
+	}
+	if jsErr.Message == fmt.Sprintf("Could not find export '__jsEvalReturn' in module '%s'", entry) {
+		return true
+	}
+	return strings.HasPrefix(jsErr.Message, "Could not find export '") &&
+		(strings.HasSuffix(jsErr.Message, " in module 'catvod'") ||
+			strings.HasSuffix(jsErr.Message, " in module 'assets://js/lib/catvod.js'"))
 }
 
 // Home reads recommendations independently of category browsing.
@@ -216,7 +244,7 @@ async function output(value) {
   return JSON.stringify(result);
 }
 export default {
-  async init(ext) { if (spider.init) await spider.init(ext); return ''; },
+  async init(config) { if (spider.init) await spider.init(config); return ''; },
   async home(filter) { return output(spider.home(filter)); },
   async homeVod() { return spider.homeVod ? output(spider.homeVod()) : JSON.stringify({list: []}); },
   async category(id, page, filter, extend) { return output(spider.category(id, String(page), filter, extend)); },

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -160,5 +161,130 @@ func TestOpenCatVodScript(t *testing.T) {
 	page, err := s.Category(context.Background(), "9", 1)
 	if err != nil || len(page.Videos) != 1 || page.Videos[0].ID != "3" {
 		t.Fatalf("page: %+v, %v", page, err)
+	}
+}
+
+func TestOpenDetectsCatVodExport(t *testing.T) {
+	const catvod = `function makeSpider() {
+  return {home() {return {class: [{type_id: "catvod", type_name: "CatVod"}]};}};
+}
+export {makeSpider as __jsEvalReturn};`
+	const fongmi = `import {Spider} from 'catvod';
+/* export function __jsEvalReturn() {} */
+export default class Demo extends Spider {
+  homeContent() {return {class: [{type_id: "fongmi", type_name: "FongMi"}]};}
+}`
+	const drpy = `// export function __jsEvalReturn() {}
+req(__xiaomuTestURL);
+export default {
+  init() {},
+  home() {return JSON.stringify({class: [{type_id: "drpy2", type_name: "drpy2"}]});}
+};`
+	for _, tc := range []struct {
+		name   string
+		file   string
+		ext    string
+		script string
+		want   string
+	}{
+		{name: "FongMi with marker in comment", file: "entry.js", script: fongmi, want: "fongmi"},
+		{name: "drpy2 with marker in comment", file: "drpy2.js", script: drpy, want: "drpy2"},
+		{name: "old drpy2 fallback with marker in comment", file: "entry.js", script: drpy, want: "drpy2"},
+		{name: "CatVod with drpy filename", file: "catvod-drpy.js", script: catvod, want: "catvod"},
+		{name: "CatVod with JS ext", file: "entry.js", ext: "./options.js", script: catvod, want: "catvod"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var evaluations atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/config.json":
+					w.Header().Set("Content-Type", "application/json")
+					fmt.Fprintf(w, `{"video":{"sites":[{"key":"demo","name":"Demo","type":3,"api":%q,"ext":%q}]}}`, "./"+tc.file, tc.ext)
+				case "/" + tc.file:
+					w.Header().Set("Content-Type", "text/javascript")
+					fmt.Fprintf(w, "const __xiaomuTestURL = %q;\n%s", "http://"+r.Host+"/evaluate", tc.script)
+				case "/evaluate":
+					evaluations.Add(1)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(srv.Close)
+			ctx := context.Background()
+			cfg, err := config.Load(ctx, srv.URL+"/config.json", "", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(cfg.Sites) != 1 {
+				t.Fatalf("sites = %+v, want one site", cfg.Sites)
+			}
+			session, categories, err := Open(ctx, cfg.Sites[0], "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer session.Close()
+			if len(categories) != 1 || string(categories[0].ID) != tc.want {
+				t.Fatalf("categories = %+v, want a single category %q", categories, tc.want)
+			}
+			if tc.want == "drpy2" && evaluations.Load() != 1 {
+				t.Fatalf("module evaluated %d times, want 1", evaluations.Load())
+			}
+		})
+	}
+}
+
+func TestOpenUsesModuleOverride(t *testing.T) {
+	const drpy = `// __jsEvalReturn is provided by a different adapter.
+import {label} from 'catvod';
+export default {
+  init() {},
+  home() {return JSON.stringify({class: [{type_id: label, type_name: label}]});}
+};`
+	const catvod = `export function __jsEvalReturn() {
+  return {home() {return {class: [{type_id: "catvod", type_name: "CatVod"}]};}};
+}`
+	for _, tc := range []struct {
+		name   string
+		script string
+	}{
+		{name: "drpy2", script: drpy},
+		{name: "catvod", script: catvod},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				http.NotFound(w, r)
+			}))
+			t.Cleanup(srv.Close)
+			api := srv.URL + "/drpy2.js"
+			assets := t.TempDir()
+			manifest, err := json.Marshal(map[string]string{api: "local.js", "catvod": "label.js"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(assets, "modules.json"), manifest, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(assets, "local.js"), []byte(tc.script), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(assets, "label.js"), []byte(`export const label = "drpy2";`), 0600); err != nil {
+				t.Fatal(err)
+			}
+
+			site := config.Site{Type: 3, API: api, Kind: config.Classify(3, api, "", "")}
+			session, categories, err := Open(context.Background(), site, assets)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer session.Close()
+			if len(categories) != 1 || string(categories[0].ID) != tc.name {
+				t.Fatalf("categories = %+v, want a single category %q", categories, tc.name)
+			}
+			if got := requests.Load(); got != 0 {
+				t.Fatalf("remote module fetched %d times, want 0", got)
+			}
+		})
 	}
 }

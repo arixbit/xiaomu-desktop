@@ -62,7 +62,12 @@ func TestCatVodEvalReturnFlow(t *testing.T) {
 export function __jsEvalReturn() {
   let base = '';
   return {
-    async init(cfg) { base = cfg.base; },
+    async init(cfg) {
+      if (cfg.stype !== 3 || cfg.skey !== "catvod-example" || typeof cfg.ext?.base !== "string") {
+        throw new TypeError("expected CatVod init config");
+      }
+      base = cfg.ext.base;
+    },
     async home() { return JSON.stringify({class: [{type_id: "1", type_name: "电影"}]}); },
     async category(tid, pg) { return JSON.stringify(await net.json(base + "/videos")); },
     async detail(id) {
@@ -86,7 +91,12 @@ export function __jsEvalReturn() {
 		}
 	}))
 	defer srv.Close()
-	s, categories, err := Open(context.Background(), config.Site{Kind: config.KindCatVod, API: srv.URL + "/spider.js", Ext: fmt.Sprintf("{\"base\":%q}", srv.URL)}, "")
+	s, categories, err := Open(context.Background(), config.Site{
+		Kind: config.KindCatVod,
+		Key:  "catvod-example",
+		API:  srv.URL + "/spider.js",
+		Ext:  fmt.Sprintf("{\"base\":%q}", srv.URL),
+	}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
