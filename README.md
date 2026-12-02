@@ -70,31 +70,30 @@ curl -fsSL https://github.com/arixbit/xiaomu-desktop/releases/latest/download/in
 
 ## 界面预览
 
-<p>
-  <a href="docs/screenshots/2.webp?raw=true"><img src="docs/screenshots/2.webp" alt="直播页，按分组浏览频道" width="48%"></a>
-  <a href="docs/screenshots/4.webp?raw=true"><img src="docs/screenshots/4.webp" alt="弹幕播放，展示滚动弹幕和进度条高能密度曲线" width="48%"></a>
-</p>
-<p>
-  <a href="docs/screenshots/3.webp?raw=true"><img src="docs/screenshots/3.webp" alt="影片详情页，展示影片简介、片源和分集" width="48%"></a>
-  <a href="docs/screenshots/9.webp?raw=true"><img src="docs/screenshots/9.webp" alt="本地视频播放，右侧展开同目录文件列表" width="48%"></a>
-</p>
+| 直播 | 弹幕播放 |
+|---|---|
+| [![直播页，按分组浏览频道](docs/screenshots/2.webp)](docs/screenshots/2.webp?raw=true) | [![弹幕播放，展示滚动弹幕和进度条高能密度曲线](docs/screenshots/4.webp)](docs/screenshots/4.webp?raw=true) |
+
+| 影片详情 | 本地视频 |
+|---|---|
+| [![影片详情页，展示影片简介、片源和分集](docs/screenshots/3.webp)](docs/screenshots/3.webp?raw=true) | [![本地视频播放，右侧展开同目录文件列表](docs/screenshots/9.webp)](docs/screenshots/9.webp?raw=true) |
 
 点击截图查看原图。截图涵盖点播、直播和本地播放，播放内容来自用户自备的片源或本地文件。
 
 <details>
 <summary>更多界面截图（5 张）</summary>
 
-<p>
-  <a href="docs/screenshots/6.webp?raw=true"><img src="docs/screenshots/6.webp" alt="播放器基础界面，底部显示进度条和播放控件" width="48%"></a>
-  <a href="docs/screenshots/8.webp?raw=true"><img src="docs/screenshots/8.webp" alt="点播播放页，右侧显示选集和片头片尾跳过设置" width="48%"></a>
-</p>
-<p>
-  <a href="docs/screenshots/11.webp?raw=true"><img src="docs/screenshots/11.webp" alt="播放历史，按日期展示观看记录和续播进度" width="48%"></a>
-  <a href="docs/screenshots/12.webp?raw=true"><img src="docs/screenshots/12.webp" alt="追剧页，展示收藏剧集和更新状态" width="48%"></a>
-</p>
-<p>
-  <a href="docs/screenshots/10.webp?raw=true"><img src="docs/screenshots/10.webp" alt="本地视频播放，悬停进度条查看画面预览" width="48%"></a>
-</p>
+| 播放器 | 选集与跳过 |
+|---|---|
+| [![播放器基础界面，底部显示进度条和播放控件](docs/screenshots/6.webp)](docs/screenshots/6.webp?raw=true) | [![点播播放页，右侧显示选集和片头片尾跳过设置](docs/screenshots/8.webp)](docs/screenshots/8.webp?raw=true) |
+
+| 播放历史 | 追剧 |
+|---|---|
+| [![播放历史，按日期展示观看记录和续播进度](docs/screenshots/11.webp)](docs/screenshots/11.webp?raw=true) | [![追剧页，展示收藏剧集和更新状态](docs/screenshots/12.webp)](docs/screenshots/12.webp?raw=true) |
+
+| 进度预览 |  |
+|---|---|
+| [![本地视频播放，悬停进度条查看画面预览](docs/screenshots/10.webp)](docs/screenshots/10.webp?raw=true) |  |
 
 </details>
 
