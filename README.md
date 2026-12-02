@@ -17,11 +17,11 @@
   <a href="https://awesomemygo.dev/apps/xiaomu-desktop"><img src="https://awesomemygo.dev/badge.svg" alt="Listed on Awesome MyGo"></a>
 </p>
 
-<p align="center">
-  <a href="https://github.com/arixbit/xiaomu-desktop/releases/latest"><strong>下载最新版</strong></a>
-</p>
-
 小幕是一款原生桌面播放器，macOS 和 Windows 都能用。不导入任何片源也能直接播放本地视频；导入自备的 TVBox 配置和 IPTV 列表后，可以跨站搜索、选集播放，播放中随时换源。小幕不内置片源或默认配置，片源由使用者自己提供。
+
+<p align="center">
+  <a href="docs/screenshots/1.webp?raw=true"><img src="docs/screenshots/1.webp" alt="首页，展示继续观看、追剧更新和热门榜单" width="100%"></a>
+</p>
 
 ## 功能
 
@@ -39,10 +39,7 @@
 ## 界面预览
 
 <p>
-  <a href="docs/screenshots/1.webp?raw=true"><img src="docs/screenshots/1.webp" alt="首页，展示继续观看、追剧更新和热门榜单" width="48%"></a>
   <a href="docs/screenshots/2.webp?raw=true"><img src="docs/screenshots/2.webp" alt="直播页，按分组浏览频道" width="48%"></a>
-</p>
-<p>
   <a href="docs/screenshots/3.webp?raw=true"><img src="docs/screenshots/3.webp" alt="影片详情页，展示影片简介、片源和分集" width="48%"></a>
   <a href="docs/screenshots/4.webp?raw=true"><img src="docs/screenshots/4.webp" alt="弹幕播放，展示滚动弹幕和进度条高能密度曲线" width="48%"></a>
 </p>
