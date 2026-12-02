@@ -39,6 +39,21 @@
 
 **快速上手**　在首页点「打开本地视频」选择文件，无需配置。使用自备片源时，导入配置地址，再搜索片名并选集播放。
 
+## 下载与安装
+
+v0.10.4 支持在「片源管理」保存和切换多套点播配置或直播源，并修复 macOS 和 Windows 的迷你小窗布局与追剧进度条。macOS 按芯片提供 `arm64` / `amd64` 单架构 DMG 与 ZIP。Windows 提供 `x64` 与 `ARM64` 安装包，均内置对应架构的 `mpv-2.dll`。`v0.3.0–v0.9.7` 老版 macOS 仍可通过桥接清单自动两跳升级。下载页附有 `SHA256SUMS` 校验文件。[最新版下载](https://github.com/arixbit/xiaomu-desktop/releases/latest) · [v0.10.4 版本说明](docs/releases/v0.10.4.md)
+
+### macOS
+
+1. Apple Silicon（M 系列）下载 `xiaomu-0.10.4-arm64.dmg` 或 `xiaomu-0.10.4-macos-arm64.zip`，Intel 下载 `xiaomu-0.10.4-amd64.dmg` 或 `xiaomu-0.10.4-macos-amd64.zip`。打开 DMG 或解压 ZIP 后，将 `Xiaomu.app` 移到“应用程序”。
+2. 本版使用本地签名，尚无 Developer ID 签名及 Apple 公证。首次打开如被系统拦截，请在确认下载来源后，到“系统设置 → 隐私与安全性”选择“仍要打开”。也可以在终端执行 `xattr -d com.apple.quarantine /Applications/Xiaomu.app` 去掉隔离标记，之后双击即可打开；这会跳过 Gatekeeper 的首次检查，只在你信任下载来源时使用。
+
+### Windows
+
+在 GitHub Releases 按架构下载 `xiaomu-setup-0.10.4-amd64.exe`（Windows x64）或 `xiaomu-setup-0.10.4-arm64.exe`（Windows ARM64），均内置对应架构的 `mpv-2.dll`。按提示安装到当前用户目录，无需管理员权限。安装包未做 Authenticode 签名，首次打开时 SmartScreen 可能提示未知发布者。
+
+打开小幕即可播放本地视频。需要使用自备片源时，可在「片源管理」导入配置，或在「直播」页导入自己的频道列表。
+
 ## 界面预览
 
 <p>
@@ -66,21 +81,6 @@
 </p>
 
 </details>
-
-## 下载与安装
-
-v0.10.4 支持在「片源管理」保存和切换多套点播配置或直播源，并修复 macOS 和 Windows 的迷你小窗布局与追剧进度条。macOS 按芯片提供 `arm64` / `amd64` 单架构 DMG 与 ZIP。Windows 提供 `x64` 与 `ARM64` 安装包，均内置对应架构的 `mpv-2.dll`。`v0.3.0–v0.9.7` 老版 macOS 仍可通过桥接清单自动两跳升级。下载页附有 `SHA256SUMS` 校验文件。[最新版下载](https://github.com/arixbit/xiaomu-desktop/releases/latest) · [v0.10.4 版本说明](docs/releases/v0.10.4.md)
-
-### macOS
-
-1. Apple Silicon（M 系列）下载 `xiaomu-0.10.4-arm64.dmg` 或 `xiaomu-0.10.4-macos-arm64.zip`，Intel 下载 `xiaomu-0.10.4-amd64.dmg` 或 `xiaomu-0.10.4-macos-amd64.zip`。打开 DMG 或解压 ZIP 后，将 `Xiaomu.app` 移到“应用程序”。
-2. 本版使用本地签名，尚无 Developer ID 签名及 Apple 公证。首次打开如被系统拦截，请在确认下载来源后，到“系统设置 → 隐私与安全性”选择“仍要打开”。也可以在终端执行 `xattr -d com.apple.quarantine /Applications/Xiaomu.app` 去掉隔离标记，之后双击即可打开；这会跳过 Gatekeeper 的首次检查，只在你信任下载来源时使用。
-
-### Windows
-
-在 GitHub Releases 按架构下载 `xiaomu-setup-0.10.4-amd64.exe`（Windows x64）或 `xiaomu-setup-0.10.4-arm64.exe`（Windows ARM64），均内置对应架构的 `mpv-2.dll`。按提示安装到当前用户目录，无需管理员权限。安装包未做 Authenticode 签名，首次打开时 SmartScreen 可能提示未知发布者。
-
-打开小幕即可播放本地视频。需要使用自备片源时，可在「片源管理」导入配置，或在「直播」页导入自己的频道列表。
 
 ## 免责声明
 
