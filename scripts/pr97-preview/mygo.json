@@ -1,0 +1,19 @@
+{
+  "name": "Xiaomu PR97 Preview",
+  "slug": "xiaomu-pr97-preview",
+  "identifier": "dev.arixbit.xiaomu.pr97preview",
+  "version": "0.10.4",
+  "main": "../../cmd/xiaomu",
+  "icon": "../../resources/icon.png",
+  "resources": [
+    "../../resources/icon.png",
+    "../../resources/THIRD_PARTY_NOTICES.txt"
+  ],
+  "macos": {
+    "icon": "../../xiaomu-icon/macos/AppIcon.icns",
+    "minimumSystemVersion": "13.0"
+  },
+  "windows": {
+    "displayName": "Xiaomu PR97 Preview"
+  }
+}

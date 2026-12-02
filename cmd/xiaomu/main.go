@@ -534,7 +534,8 @@ func main() {
 	// of the installed app. The error is ignored: in `go run` there is
 	// no bundle to declare it, and the app still works without being
 	// the handler.
-	if !mygo.IsDev() {
+	// Preview packages have a separate name and leave the installed handler in place.
+	if !mygo.IsDev() && mygo.App.Name() == "Xiaomu" {
 		_ = mygo.App.RegisterURLScheme("xiaomu")
 	}
 	mygo.App.WhenReady(func() {
