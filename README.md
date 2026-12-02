@@ -100,6 +100,22 @@ curl -fsSL https://github.com/arixbit/xiaomu-desktop/releases/latest/download/in
 
 </details>
 
+## 常见问题
+
+**macOS 第一次打开被拦截？** 本版是本地签名，没有 Apple 公证。去「系统设置 → 隐私与安全性」点「仍要打开」，或在终端执行 `xattr -d com.apple.quarantine /Applications/Xiaomu.app`。
+
+**Windows 提示未知发布者？** 安装包没做 Authenticode 签名，SmartScreen 里点「更多信息 → 仍要运行」即可。
+
+**导入配置后搜不到东西？** 先确认配置地址能打开、里面有站点。失效站点会被自动过滤，换一条线路或换个配置再试。小幕不内置片源，配置需要自己准备。
+
+**弹幕不显示？** 按 `D` 键或点播放页的「弹幕」开关。本地视频会自动匹配，匹配不到可以手动搜片名。
+
+**播放卡住或黑屏？** 在播放页打开「换源与选集」，换一条线路或换个来源，同集会自动续上进度。
+
+**怎么更新？** 应用内会提示新版本，点提示就能更新；也可以去 Releases 手动下载最新版覆盖安装。
+
+**我的数据存在哪？** 配置、历史、追剧都只存在本机，不上传任何服务器。
+
 ## 参与开发
 
 欢迎 issue 和 PR。小幕基于 [MyGo](https://github.com/egoist/mygo) 开发——这是 Egoist 创建的 Go 桌面应用框架，小幕用它创建 macOS 与 Windows 原生窗口，用 `ui` 包和 Glass 插件构建界面，应用包与安装器也由 MyGo 的构建工具生成。熟悉 Go 或 MyGo 的话，上手会很快。
@@ -123,22 +139,6 @@ curl -fsSL https://github.com/arixbit/xiaomu-desktop/releases/latest/download/in
 - [@juejijianghuaa](https://github.com/juejijianghuaa)：建议支持猫影视 CatVodOpen 配置，已采纳并完成开发，待发布验证。
 
 以后提交代码、提出好方案、报告 bug 的朋友，都会记在这里。
-
-## 常见问题
-
-**macOS 第一次打开被拦截？** 本版是本地签名，没有 Apple 公证。去「系统设置 → 隐私与安全性」点「仍要打开」，或在终端执行 `xattr -d com.apple.quarantine /Applications/Xiaomu.app`。
-
-**Windows 提示未知发布者？** 安装包没做 Authenticode 签名，SmartScreen 里点「更多信息 → 仍要运行」即可。
-
-**导入配置后搜不到东西？** 先确认配置地址能打开、里面有站点。失效站点会被自动过滤，换一条线路或换个配置再试。小幕不内置片源，配置需要自己准备。
-
-**弹幕不显示？** 按 `D` 键或点播放页的「弹幕」开关。本地视频会自动匹配，匹配不到可以手动搜片名。
-
-**播放卡住或黑屏？** 在播放页打开「换源与选集」，换一条线路或换个来源，同集会自动续上进度。
-
-**怎么更新？** 应用内会提示新版本，点提示就能更新；也可以去 Releases 手动下载最新版覆盖安装。
-
-**我的数据存在哪？** 配置、历史、追剧都只存在本机，不上传任何服务器。
 
 ## 详细功能说明
 
