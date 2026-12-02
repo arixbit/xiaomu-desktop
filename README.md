@@ -91,9 +91,16 @@ curl -fsSL https://github.com/arixbit/xiaomu-desktop/releases/latest/download/in
 |---|---|
 | [![播放历史，按日期展示观看记录和续播进度](docs/screenshots/11.webp)](docs/screenshots/11.webp?raw=true) | [![追剧页，展示收藏剧集和更新状态](docs/screenshots/12.webp)](docs/screenshots/12.webp?raw=true) |
 
-| 进度预览 |  |
-|---|---|
-| [![本地视频播放，悬停进度条查看画面预览](docs/screenshots/10.webp)](docs/screenshots/10.webp?raw=true) |  |
+<table>
+  <tr>
+    <th width="50%">进度预览</th>
+    <th width="50%"></th>
+  </tr>
+  <tr>
+    <td><a href="docs/screenshots/10.webp?raw=true"><img src="docs/screenshots/10.webp" alt="本地视频播放，悬停进度条查看画面预览"></a></td>
+    <td></td>
+  </tr>
+</table>
 
 </details>
 
