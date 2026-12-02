@@ -117,7 +117,12 @@ curl -fsSL https://github.com/arixbit/xiaomu-desktop/releases/latest/download/in
 - [MyGo](https://github.com/egoist/mygo) 与 Egoist：小幕的界面与构建基础。
 - [mygo-player](https://github.com/arixbit/mygo-player)：播放后端，提供全格式硬解（libmpv，零 cgo）。
 
-也感谢每一位给小幕出过力的人——提交代码、提出好方案、报告 bug，都会记在这里。
+感谢每一位给小幕出过力的人：
+
+- [@smapie](https://github.com/smapie)：报告 Windows 最大化后迷你小窗错乱、追剧进度条百分比错误，并建议片源管理支持多套备用片源——三项均已在 v0.10.4 修复/实现。
+- [@juejijianghuaa](https://github.com/juejijianghuaa)：建议支持猫影视 CatVodOpen 配置，已采纳并完成开发，待发布验证。
+
+以后提交代码、提出好方案、报告 bug 的朋友，都会记在这里。
 
 ## 常见问题
 
