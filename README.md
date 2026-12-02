@@ -15,7 +15,9 @@
 <p align="center">
   <a href="https://github.com/arixbit/xiaomu-desktop/releases/latest"><img src="https://img.shields.io/github/v/release/arixbit/xiaomu-desktop" alt="最新版本"></a>
   <a href="https://github.com/arixbit/xiaomu-desktop/actions/workflows/ci.yml"><img src="https://github.com/arixbit/xiaomu-desktop/actions/workflows/ci.yml/badge.svg" alt="CI 状态"></a>
-  <img src="https://img.shields.io/badge/platform-macOS%2013%2B%20%7C%20Windows%2010%2F11-blue" alt="支持平台">
+  <img src="https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&amp;logoColor=white" alt="macOS 13+">
+  <img src="https://img.shields.io/badge/Windows-10%2F11-0078D6?logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCAyNCAyNCc%2BPHBhdGggZmlsbD0nd2hpdGUnIGQ9J00zIDUuNiAxMC42IDQuNXY3SDN6TTEyLjEgNC4zIDIxIDN2OC41aC04Ljl6TTMgMTNoNy42djdMMyAxOC45ek0xMi4xIDEzSDIxdjguNWwtOC45LTEuM3onLz48L3N2Zz4%3D" alt="Windows 10/11">
+  <img src="https://img.shields.io/badge/Linux-supported-FCC624?logo=linux&amp;logoColor=black" alt="Linux">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/arixbit/xiaomu-desktop" alt="开源协议"></a>
   <a href="https://awesomemygo.dev/apps/xiaomu-desktop"><img src="https://awesomemygo.dev/badge.svg" alt="Listed on Awesome MyGo"></a>
 </p>
