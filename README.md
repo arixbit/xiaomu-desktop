@@ -100,6 +100,16 @@ curl -fsSL https://github.com/arixbit/xiaomu-desktop/releases/latest/download/in
 
 </details>
 
+## 参与开发
+
+欢迎 issue 和 PR。动手之前建议先读：
+
+- [CONTRIBUTING.md](CONTRIBUTING.md)：开发环境、提交前检查、代码约定
+- [docs/development.md](docs/development.md)：构建、探针与测试说明
+- [docs/releases](docs/releases)：每个版本改了什么
+
+一句话概括实现：小幕是纯 Go 程序，用 MyGo 构建原生窗口与界面；TVBox 配置里的 drpy2 / FongMi 脚本由内置 QuickJS 宿主执行（无 cgo），XBPQ 规则由 Go 原生解释；播放走 `mygo-player`（libmpv）硬解，媒体请求经本机代理注入请求头；配置、历史与追剧只保存在本机。
+
 ## 技术与致谢
 
 MyGo 是 Egoist 创建的 Go 桌面应用框架。小幕用它创建 macOS 与 Windows 原生窗口，用 `ui` 包和 Glass 插件构建界面，并通过 `mygo-player`（`libmpv` LGPL-2.1+，零 cgo）提供全格式硬解播放（在不支持 `libmpv` 的环境回退 MyGo `ui.Video`）。小幕的应用包与安装器也由 MyGo 的构建工具生成。
@@ -161,16 +171,6 @@ MyGo 是 Egoist 创建的 Go 桌面应用框架。小幕用它创建 macOS 与 W
 FongMi class 目前覆盖基础文本/JSON 请求与常见分类、详情、播放方法。依赖 Android 宿主、二进制响应或额外加密函数的脚本会显示缺失能力；这些站点仍需单独适配。
 
 </details>
-
-## 参与开发
-
-欢迎 issue 和 PR。动手之前建议先读：
-
-- [CONTRIBUTING.md](CONTRIBUTING.md)：开发环境、提交前检查、代码约定
-- [docs/development.md](docs/development.md)：构建、探针与测试说明
-- [docs/releases](docs/releases)：每个版本改了什么
-
-一句话概括实现：小幕是纯 Go 程序，用 MyGo 构建原生窗口与界面；TVBox 配置里的 drpy2 / FongMi 脚本由内置 QuickJS 宿主执行（无 cgo），XBPQ 规则由 Go 原生解释；播放走 `mygo-player`（libmpv）硬解，媒体请求经本机代理注入请求头；配置、历史与追剧只保存在本机。
 
 ## 许可证
 
