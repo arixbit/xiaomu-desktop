@@ -56,7 +56,11 @@ v0.10.4 支持在「片源管理」保存和切换多套点播配置或直播源
 
 ### Linux
 
-暂无官方安装包，可从源码构建：克隆仓库后执行 `go tool mygo build -platform linux/amd64`（ARM 设备用 `linux/arm64`）。
+提供 `x64` 与 `ARM64` 的 `.deb`（Debian / Ubuntu）、`.rpm`（Fedora 等）安装包，以及免安装的 `tar.gz`。也可以用一键脚本安装到当前用户目录，无需 root：
+
+```sh
+curl -fsSL https://github.com/arixbit/xiaomu-desktop/releases/latest/download/install.sh | sh
+```
 
 打开小幕即可播放本地视频。需要使用自备片源时，可在「片源管理」导入配置，或在「直播」页导入自己的频道列表。
 
