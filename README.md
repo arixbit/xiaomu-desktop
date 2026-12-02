@@ -89,11 +89,11 @@ curl -fsSL https://github.com/arixbit/xiaomu-desktop/releases/latest/download/in
   <a href="docs/screenshots/8.webp?raw=true"><img src="docs/screenshots/8.webp" alt="点播播放页，右侧显示选集和片头片尾跳过设置" width="48%"></a>
 </p>
 <p>
-  <a href="docs/screenshots/10.webp?raw=true"><img src="docs/screenshots/10.webp" alt="本地视频播放，悬停进度条查看画面预览" width="48%"></a>
   <a href="docs/screenshots/11.webp?raw=true"><img src="docs/screenshots/11.webp" alt="播放历史，按日期展示观看记录和续播进度" width="48%"></a>
+  <a href="docs/screenshots/12.webp?raw=true"><img src="docs/screenshots/12.webp" alt="追剧页，展示收藏剧集和更新状态" width="48%"></a>
 </p>
 <p>
-  <a href="docs/screenshots/12.webp?raw=true"><img src="docs/screenshots/12.webp" alt="追剧页，展示收藏剧集和更新状态" width="48%"></a>
+  <a href="docs/screenshots/10.webp?raw=true"><img src="docs/screenshots/10.webp" alt="本地视频播放，悬停进度条查看画面预览" width="48%"></a>
 </p>
 
 </details>
