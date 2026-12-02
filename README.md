@@ -1,14 +1,38 @@
-# 小幕 Xiaomu
+<p align="center">
+  <img src="xiaomu-icon/png/xiaomu-icon-dark-1024.png" width="120" alt="小幕图标">
+</p>
 
-[![Listed on Awesome MyGo](https://awesomemygo.dev/badge.svg)](https://awesomemygo.dev/apps/xiaomu-desktop)
+<h1 align="center">小幕 Xiaomu</h1>
 
-原生桌面播放器：双击就能播本地视频（MKV、MP4 等全格式），也能导入自备的 TVBox 配置和 IPTV 列表跨站搜索、选集播放。支持弹幕、字幕、多音轨、网盘原画直链、续播与追剧提醒。
+<p align="center">
+  一个入口，聚合你的所有片源。<br>
+  本地视频双击就播 · 弹幕 · 追剧 · 直播
+</p>
 
-macOS 13+ · Apple Silicon / Intel · Windows 10/11 · x64 / ARM64 · [下载最新版](https://github.com/arixbit/xiaomu-desktop/releases/latest)
+<p align="center">
+  <a href="https://github.com/arixbit/xiaomu-desktop/releases/latest"><img src="https://img.shields.io/github/v/release/arixbit/xiaomu-desktop" alt="最新版本"></a>
+  <a href="https://github.com/arixbit/xiaomu-desktop/actions/workflows/ci.yml"><img src="https://github.com/arixbit/xiaomu-desktop/actions/workflows/ci.yml/badge.svg" alt="CI 状态"></a>
+  <img src="https://img.shields.io/badge/platform-macOS%2013%2B%20%7C%20Windows%2010%2F11-blue" alt="支持平台">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/arixbit/xiaomu-desktop" alt="开源协议"></a>
+  <a href="https://awesomemygo.dev/apps/xiaomu-desktop"><img src="https://awesomemygo.dev/badge.svg" alt="Listed on Awesome MyGo"></a>
+</p>
 
-- **本地视频**　不导入片源也能直接播放，自动匹配字幕和弹幕，同目录自动连播。
-- **跨站搜索**　按 `⌘K` 输入片名，同名影片的多个来源集中显示，播放中也能换源。
-- **继续观看**　回到首页从上次的分集和进度接着看，追剧有新集会提醒。
+<p align="center">
+  <a href="https://github.com/arixbit/xiaomu-desktop/releases/latest"><strong>下载最新版</strong></a>
+</p>
+
+小幕是一款原生桌面播放器，macOS 和 Windows 都能用。不导入任何片源也能直接播放本地视频；导入自备的 TVBox 配置和 IPTV 列表后，可以跨站搜索、选集播放，播放中随时换源。小幕不内置片源或默认配置，片源由使用者自己提供。
+
+## 功能
+
+- **本地视频**　双击、拖入或 `⌘O` 打开，MKV、MP4、MOV 等全格式硬解，自动匹配字幕和弹幕，同目录自动连播。
+- **跨站搜索**　`⌘K` 输入片名，多来源同名影片合并显示，失效站点自动过滤。
+- **播放中换源**　不退出播放页切换线路，同集自动续上进度。
+- **弹幕**　`D` 键开关，60fps 渲染，本地视频也能自动匹配。
+- **字幕与音轨**　多音轨切换、外挂字幕、偏移与在线匹配。
+- **网盘与 AList**　粘贴分享链接或接入 AList，拉取原画直链。
+- **IPTV 直播**　M3U/TXT 频道表，节目单、收藏、回看。
+- **追剧提醒**　新集系统通知，片头片尾跳过按剧设置。
 
 **快速上手**　在首页点「打开本地视频」选择文件，无需配置。使用自备片源时，导入配置地址，再搜索片名并选集播放。
 
