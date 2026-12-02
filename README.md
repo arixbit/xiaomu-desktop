@@ -54,6 +54,10 @@ v0.10.4 支持在「片源管理」保存和切换多套点播配置或直播源
 
 在 GitHub Releases 按架构下载 `xiaomu-setup-0.10.4-amd64.exe`（Windows x64）或 `xiaomu-setup-0.10.4-arm64.exe`（Windows ARM64），均内置对应架构的 `mpv-2.dll`。按提示安装到当前用户目录，无需管理员权限。安装包未做 Authenticode 签名，首次打开时 SmartScreen 可能提示未知发布者。
 
+### Linux
+
+暂无官方安装包，可从源码构建：克隆仓库后执行 `go tool mygo build -platform linux/amd64`（ARM 设备用 `linux/arm64`）。
+
 打开小幕即可播放本地视频。需要使用自备片源时，可在「片源管理」导入配置，或在「直播」页导入自己的频道列表。
 
 ## 免责声明
