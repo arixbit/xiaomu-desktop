@@ -19,6 +19,8 @@
   <img src="https://img.shields.io/badge/Linux-supported-FCC624?logo=linux&amp;logoColor=black" alt="Linux">
   <a href="https://github.com/arixbit/xiaomu-desktop/actions/workflows/ci.yml"><img src="https://github.com/arixbit/xiaomu-desktop/actions/workflows/ci.yml/badge.svg" alt="CI 状态"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/arixbit/xiaomu-desktop" alt="开源协议"></a>
+  <a href="https://github.com/arixbit/xiaomu-desktop/stargazers"><img src="https://img.shields.io/github/stars/arixbit/xiaomu-desktop" alt="GitHub Star"></a>
+  <a href="https://github.com/arixbit/xiaomu-desktop/releases"><img src="https://img.shields.io/github/downloads/arixbit/xiaomu-desktop/total" alt="总下载量"></a>
   <a href="https://awesomemygo.dev/apps/xiaomu-desktop"><img src="https://awesomemygo.dev/badge.svg" alt="Listed on Awesome MyGo" height="20"></a>
 </p>
 
