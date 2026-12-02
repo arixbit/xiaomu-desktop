@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="xiaomu-icon/png/xiaomu-icon-dark-1024.png" width="120" alt="小幕图标">
+  <img src="xiaomu-icon/png/xiaomu-icon-light-1024.png" width="120" alt="小幕图标">
 </p>
 
 <h1 align="center">小幕 Xiaomu</h1>
