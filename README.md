@@ -5,8 +5,11 @@
 <h1 align="center">小幕 Xiaomu</h1>
 
 <p align="center">
-  一个入口，聚合你的所有片源。<br>
-  本地视频双击就播 · 弹幕 · 追剧 · 直播
+  一个入口，聚合你的所有片源。
+</p>
+
+<p align="center">
+  小幕是一款原生桌面播放器，macOS 和 Windows 都能用。不导入任何片源也能直接播放本地视频；导入自备的 TVBox 配置和 IPTV 列表后，可以跨站搜索、选集播放，播放中随时换源。小幕不内置片源或默认配置，片源由使用者自己提供。
 </p>
 
 <p align="center">
@@ -16,8 +19,6 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/arixbit/xiaomu-desktop" alt="开源协议"></a>
   <a href="https://awesomemygo.dev/apps/xiaomu-desktop"><img src="https://awesomemygo.dev/badge.svg" alt="Listed on Awesome MyGo"></a>
 </p>
-
-小幕是一款原生桌面播放器，macOS 和 Windows 都能用。不导入任何片源也能直接播放本地视频；导入自备的 TVBox 配置和 IPTV 列表后，可以跨站搜索、选集播放，播放中随时换源。小幕不内置片源或默认配置，片源由使用者自己提供。
 
 <p align="center">
   <a href="docs/screenshots/1.webp?raw=true"><img src="docs/screenshots/1.webp" alt="首页，展示继续观看、追剧更新和热门榜单" width="100%"></a>
