@@ -110,6 +110,22 @@ MyGo 是 Egoist 创建的 Go 桌面应用框架。小幕用它创建 macOS 与 W
 
 感谢 Egoist 和 MyGo 项目的贡献者。
 
+## 常见问题
+
+**macOS 第一次打开被拦截？** 本版是本地签名，没有 Apple 公证。去「系统设置 → 隐私与安全性」点「仍要打开」，或在终端执行 `xattr -d com.apple.quarantine /Applications/Xiaomu.app`。
+
+**Windows 提示未知发布者？** 安装包没做 Authenticode 签名，SmartScreen 里点「更多信息 → 仍要运行」即可。
+
+**导入配置后搜不到东西？** 先确认配置地址能打开、里面有站点。失效站点会被自动过滤，换一条线路或换个配置再试。小幕不内置片源，配置需要自己准备。
+
+**弹幕不显示？** 按 `D` 键或点播放页的「弹幕」开关。本地视频会自动匹配，匹配不到可以手动搜片名。
+
+**播放卡住或黑屏？** 在播放页打开「换源与选集」，换一条线路或换个来源，同集会自动续上进度。
+
+**怎么更新？** 应用内会提示新版本，点提示就能更新；也可以去 Releases 手动下载最新版覆盖安装。
+
+**我的数据存在哪？** 配置、历史、追剧都只存在本机，不上传任何服务器。
+
 ## 详细功能说明
 
 <details>
@@ -150,9 +166,15 @@ FongMi class 目前覆盖基础文本/JSON 请求与常见分类、详情、播�
 
 </details>
 
-## 开发
+## 参与开发
 
-构建、探针与测试说明见 [开发文档](docs/development.md)。
+欢迎 issue 和 PR。动手之前建议先读：
+
+- [CONTRIBUTING.md](CONTRIBUTING.md)：开发环境、提交前检查、代码约定
+- [docs/development.md](docs/development.md)：构建、探针与测试说明
+- [docs/releases](docs/releases)：每个版本改了什么
+
+一句话概括实现：小幕是纯 Go 程序，用 MyGo 构建原生窗口与界面；TVBox 配置里的 drpy2 / FongMi 脚本由内置 QuickJS 宿主执行（无 cgo），XBPQ 规则由 Go 原生解释；播放走 `mygo-player`（libmpv）硬解，媒体请求经本机代理注入请求头；配置、历史与追剧只保存在本机。
 
 ## 许可证
 
