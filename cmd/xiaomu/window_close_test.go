@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -111,4 +112,29 @@ func TestPauseForWindowHide(t *testing.T) {
 func TestPauseForWindowHideNoPlayer(t *testing.T) {
 	a := &app{}
 	a.pauseForWindowHide() // must not panic with nothing playing
+}
+
+// Headless tests assign a zero mygo.Window: no native window and no
+// running event loop. MyGo's Restore/Show wait on that loop, so
+// showMainWindow must skip a window that WhenReady never created —
+// calling them blocked the macOS CI test run until its timeout.
+// deferUntilReady must still run its work for such a window.
+func TestShowMainWindowZeroWindowDoesNotBlock(t *testing.T) {
+	a := &app{window: &mygo.Window{}}
+	t.Cleanup(a.close)
+	ran := make(chan bool, 1)
+	go func() {
+		a.showMainWindow()
+		called := false
+		a.deferUntilReady(func() { called = true })
+		ran <- called
+	}()
+	select {
+	case called := <-ran:
+		if !called {
+			t.Fatal("deferred work did not run for a zero window")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("showMainWindow/deferUntilReady blocked on a zero window")
+	}
 }

@@ -24,15 +24,20 @@ import (
 // real process and uses mygo-player (macOS & Windows amd64/arm64) with system
 // video.OpenURL fallback; tests replace open or openMPV.
 type app struct {
-	window  *mygo.Window
-	rawURL  string
-	referer string
-	ua      string
-	status  string
-	player  mediaPlayer
-	proxy   *proxy.Proxy
-	open    func(string) (*ui.VideoPlayer, error)
-	openMPV func(string, mpvplayer.OpenOptions) (mediaPlayer, error)
+	window *mygo.Window
+	// windowReady is set when WhenReady assigns the real window.
+	// Tests assign a zero mygo.Window instead; MyGo window methods
+	// wait on the event loop, which never runs headless, so code
+	// that touches the native window must check this first.
+	windowReady bool
+	rawURL      string
+	referer     string
+	ua          string
+	status      string
+	player      mediaPlayer
+	proxy       *proxy.Proxy
+	open        func(string) (*ui.VideoPlayer, error)
+	openMPV     func(string, mpvplayer.OpenOptions) (mediaPlayer, error)
 
 	proxySession  string
 	panUI         panUIState
@@ -515,9 +520,12 @@ func shouldShowOnActivate(goos string, hasVisibleWindows bool) bool {
 
 // showMainWindow brings the main window forward: Restore un-minimizes
 // it and Show shows and focuses it. A hidden window (macOS
-// close-to-hide) comes back with its page and state intact.
+// close-to-hide) comes back with its page and state intact. Without
+// a real window (headless tests assign a zero Window) it is a no-op:
+// Restore and Show wait on the MyGo event loop, which never runs
+// there, so calling them would block forever.
 func (a *app) showMainWindow() {
-	if w := a.window; w != nil {
+	if w := a.window; w != nil && a.windowReady {
 		w.Restore()
 		w.Show()
 	}
@@ -616,6 +624,7 @@ func main() {
 			Content:         ui.View(a.view),
 		})
 		a.window = win
+		a.windowReady = true
 		a.dispatch = win.Update
 		a.watchUpdates()
 		if runtime.GOOS == "windows" {
