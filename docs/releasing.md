@@ -26,21 +26,28 @@ sh scripts/build-release.sh -o build/releases/v0.3.0
 
 Windows 发布用 `sh scripts/build-release-windows.sh -o build/releases/vX.Y.Z`，同样需要上述更新签名密钥。脚本固定构建 `windows/amd64` 与 `windows/arm64`（均由 `mygo-player v0.6.0` 自动随包内置对应架构的 `mpv-2.dll`），并在所选输出目录检查安装包、签名更新包及更新清单，缺少任一产物都会失败。验证后按下节上传附件。
 
+Linux 发布用 `sh scripts/build-release-linux.sh -o build/releases/vX.Y.Z`，同样需要上述更新签名密钥。脚本固定构建 `linux/amd64` 与 `linux/arm64`，并在所选输出目录检查 `.deb`、`.rpm`、`tar.gz`、`install.sh`、签名更新包、更新清单与 ELF 架构，缺少或架构不符都会失败。
+
 Windows 上 MyGo 会自动下载 NSIS，macOS/Linux 上需要 `makensis`。安装包未做代码签名，用户首次安装会遇到 SmartScreen 提示。`scripts/installer.nsh` 按固定文件名清理小幕的安装文件，安装目录为空时才移除。新增 Windows 打包资源时同步维护卸载列表。
 
 ## 发布附件
 
-从干净的发布提交构建 macOS（`darwin/arm64` 与 `darwin/amd64`）与 Windows（`windows/amd64` 与 `windows/arm64`）包，通过 PR 合并，并将 Release 标签指向用于构建的提交。验证 App 版本、正式图标、各自单架构与签名后，准备以下文件：
+从干净的发布提交构建 macOS（`darwin/arm64` 与 `darwin/amd64`）、Windows（`windows/amd64` 与 `windows/arm64`）与 Linux（`linux/amd64` 与 `linux/arm64`）包，通过 PR 合并，并将 Release 标签指向用于构建的提交。验证 App 版本、正式图标、各自单架构与签名后，准备以下文件：
 
 - `xiaomu-<版本>-arm64.dmg` / `xiaomu-<版本>-amd64.dmg`：macOS Apple Silicon / Intel 手动安装镜像。
 - `xiaomu-<版本>-macos-arm64.zip` / `xiaomu-<版本>-macos-amd64.zip`：macOS 可选手动安装压缩包。
 - `xiaomu-<版本>-darwin-arm64.tar.gz` / `xiaomu-<版本>-darwin-amd64.tar.gz`：macOS 更新器下载的对应架构签名更新包。
 - `update-darwin-arm64.json` / `update-darwin-amd64.json`：与各架构更新包配套的版本、说明、大小和签名。
 - `update-darwin-universal.json`：由构建脚本自动从 `scripts/update-darwin-universal-bridge.json` 复用的 2 KB 固定桥接清单（指向 `v0.9.8` Release 内的 Universal 归档，无需再上传新的 Universal `.tar.gz`），保障 `v0.3.0–v0.9.7` 旧版 macOS 永久两跳自动更新不碰 404。
-- `SHA256SUMS`：所有上传附件（除校验文件自身）的 SHA-256。
 - `xiaomu-setup-<版本>-amd64.exe` / `xiaomu-setup-<版本>-arm64.exe`：Windows x64 / ARM64 安装包（NSIS，内置对应架构 `mpv-2.dll`）。
 - `xiaomu-<版本>-windows-amd64.tar.gz` / `xiaomu-<版本>-windows-arm64.tar.gz`：Windows x64 / ARM64 更新器下载的签名更新包。
 - `update-windows-amd64.json` / `update-windows-arm64.json`：与 Windows 各架构更新包配套的版本、说明、大小和签名。
+- `xiaomu_<版本>_amd64.deb` / `xiaomu_<版本>_arm64.deb`：Debian / Ubuntu x64 与 ARM64 安装包。
+- `xiaomu-<版本>-1.x86_64.rpm` / `xiaomu-<版本>-1.aarch64.rpm`：Fedora 等发行版 x64 与 ARM64 安装包。
+- `xiaomu-<版本>-linux-amd64.tar.gz` / `xiaomu-<版本>-linux-arm64.tar.gz`：Linux x64 / ARM64 免安装归档兼签名更新包。
+- `update-linux-amd64.json` / `update-linux-arm64.json`：与 Linux 各架构更新包配套的版本、说明、大小和签名。
+- `install.sh`：Linux 一键安装脚本。
+- `SHA256SUMS`：所有上传附件（除校验文件自身）的 SHA-256。
 
 先建立 Release 草稿，上传全部附件并校验；确认完整后再发布为最新正式版本。每个后续版本都必须同时上传更新清单与其引用的更新包。当前不生成差量包。不得修改已发布更新包的内容后继续沿用旧签名。
 
