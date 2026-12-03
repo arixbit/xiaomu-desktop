@@ -78,7 +78,7 @@ func TestBrowserFlow(t *testing.T) {
 		return nil, nil
 	}
 	tt := ui.NewTester(a.view, 960, 640)
-	if !tt.HasText("开始播放") || !tt.HasText("本地视频和视频链接无需先导入片源。") {
+	if !tt.HasText("开始播放") || !tt.HasText("本地视频、视频链接和媒体服务器都无需导入片源。") {
 		t.Fatalf("first launch should explain the available playback paths: %v", tt.Texts())
 	}
 	if _, ok := tt.Find("配置地址"); ok {

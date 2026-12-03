@@ -522,8 +522,8 @@ func (a *app) historyAvailable(e historyEntry) bool {
 		return ok
 	}
 	if e.isMedia() {
-		srv, ok := a.mediaServerByHistoryKey(e.SiteKey)
-		return ok && e.MediaUser == srv.UserID
+		_, ok := a.mediaServerForHistory(e)
+		return ok
 	}
 	return a.configAvailable(e.ConfigURL)
 }

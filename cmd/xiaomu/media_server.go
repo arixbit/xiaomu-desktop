@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -59,11 +60,15 @@ func (s savedMediaServer) session() mediaserver.Session {
 	}
 }
 
-func (s savedMediaServer) origin() string {
-	name := strings.TrimSpace(s.Name)
-	if name == "" {
-		name = "媒体服务器"
+func (s savedMediaServer) displayName() string {
+	if name := strings.TrimSpace(s.Name); name != "" {
+		return name
 	}
+	return "媒体服务器"
+}
+
+func (s savedMediaServer) origin() string {
+	name := s.displayName()
 	switch mediaserver.Product(s.Product) {
 	case mediaserver.ProductJellyfin:
 		return name + " · Jellyfin"
@@ -89,6 +94,14 @@ type mediaCrumb struct {
 	ID    string
 	Title string
 	Sort  string
+}
+
+type mediaPlaybackState struct {
+	serverID string
+	item     mediaserver.Item
+	episodes []mediaserver.Item
+	listErr  string
+	list     *ui.ListState
 }
 
 type mediaServerUI struct {
@@ -236,6 +249,20 @@ func (a *app) mediaServerByHistoryKey(key string) (savedMediaServer, bool) {
 	return a.mediaServer(key)
 }
 
+// Two saved logins can share the server's stable key. Match the account too.
+func (a *app) mediaServerForHistory(e historyEntry) (savedMediaServer, bool) {
+	srv, ok := a.mediaServerByHistoryKey(e.SiteKey)
+	if !ok || srv.UserID == e.MediaUser {
+		return srv, ok
+	}
+	for _, srv := range a.media.servers {
+		if srv.historyKey() == e.SiteKey && srv.UserID == e.MediaUser {
+			return srv, true
+		}
+	}
+	return savedMediaServer{}, false
+}
+
 // mediaEntryCurrent reports whether a history entry belongs to a currently
 // saved server account. Non-media entries are always current. Media
 // entries from another account (or a removed server) stay stored but are
@@ -244,8 +271,8 @@ func (a *app) mediaEntryCurrent(e historyEntry) bool {
 	if !e.isMedia() {
 		return true
 	}
-	srv, ok := a.mediaServerByHistoryKey(e.SiteKey)
-	return ok && e.MediaUser == srv.UserID
+	_, ok := a.mediaServerForHistory(e)
+	return ok
 }
 
 func (a *app) upsertMediaServer(s savedMediaServer) {
@@ -362,6 +389,9 @@ func (a *app) submitMediaServer() {
 			DeviceID:    sess.DeviceID,
 		}
 		return jobResult{apply: func() {
+			if a.media.addOpen && a.route() == routeHome {
+				a.switchTab(routeSources)
+			}
 			a.upsertMediaServer(saved)
 			a.media.addOpen = false
 			a.media.addPass = ""
@@ -382,40 +412,41 @@ func (a *app) openMediaServer(id string) {
 	if !ok {
 		return
 	}
-	title := srv.Name
-	if title == "" {
-		title = "媒体库"
-	}
 	a.media.activeID = id
-	a.media.stack = []mediaCrumb{{Title: title, Sort: mediaserver.SortName}}
+	a.media.stack = []mediaCrumb{{Title: srv.displayName(), Sort: mediaserver.SortName}}
 	a.media.start = 0
-	a.media.items = nil
-	a.media.total = 0
-	a.media.err = ""
-	a.media.selected = -1
 	if a.route() != routeMedia {
 		a.push(routeMedia)
 	}
 	a.loadMediaBrowse()
 }
 
-func (a *app) mediaAscend() bool {
-	if len(a.media.stack) <= 1 {
+func (a *app) closeMediaBrowse() {
+	a.cancelJob(jobSite)
+	a.media.activeID = ""
+	a.media.stack = nil
+	a.media.items = nil
+	a.media.err = ""
+}
+
+func (a *app) mediaBackTo(index int) bool {
+	if index < 0 || index >= len(a.media.stack)-1 {
 		return false
 	}
-	a.media.stack = a.media.stack[:len(a.media.stack)-1]
+	a.media.stack = a.media.stack[:index+1]
 	a.media.start = 0
-	a.media.err = ""
 	a.clearArmed()
 	a.loadMediaBrowse()
 	return true
 }
 
 func (a *app) loadMediaBrowse() {
+	m := &a.media
+	m.items, m.total, m.err, m.selected = nil, 0, "", -1
+	m.grid.ScrollTo(0, ui.Start)
 	srv, ok := a.mediaServer(a.media.activeID)
 	if !ok || len(a.media.stack) == 0 {
 		a.media.err = "这台服务器已移除"
-		a.media.items = nil
 		return
 	}
 	crumb := a.media.stack[len(a.media.stack)-1]
@@ -444,14 +475,11 @@ func (a *app) loadMediaBrowse() {
 			}
 			a.media.items = items
 			a.media.total = total
-			a.media.err = ""
-			a.media.selected = -1
 		}}, nil
 	}, func(err error) {
 		if a.media.activeID != active {
 			return
 		}
-		a.media.items = nil
 		a.media.err = jobError("读取媒体库", err)
 	})
 }
@@ -490,8 +518,28 @@ func (a *app) playMediaServerItem(srv savedMediaServer, itemID, name, episode, p
 			return jobResult{}, err
 		}
 		return jobResult{apply: func() {
-			if !a.playURL(play.URL, play.Headers) {
+			replacing := a.player != nil && a.playingMedia
+			previous := a.mediaPlayback
+			sameSeries := replacing && previous.serverID == srv.ID && a.playingMediaServer == srv.historyKey() &&
+				a.playingMediaUser == srv.UserID && play.Item.Type == "Episode" && play.Item.SeriesID != "" && previous.item.SeriesID == play.Item.SeriesID
+			panelOpen, panelTouched := a.panelOpen, a.panelTouched
+			if replacing {
+				if a.player.Ready() && a.player.Err() == nil && a.resumeAt == 0 {
+					a.history.noted = time.Time{}
+					a.recordHistory(a.player, time.Now())
+				}
+				a.flushHistory()
+			}
+			if !a.openPlaybackURL(play.URL, play.Headers, replacing) {
 				return
+			}
+			a.history.noted = time.Time{}
+			a.mediaPlayback = mediaPlaybackState{serverID: srv.ID, item: play.Item}
+			if sameSeries {
+				a.mediaPlayback.episodes, a.mediaPlayback.list = previous.episodes, previous.list
+				a.panelOpen, a.panelTouched = panelOpen, panelTouched
+			} else {
+				a.danmaku.title, a.danmaku.query, a.danmaku.preferredAnime = "", "", ""
 			}
 			a.playingMedia = true
 			a.playingMediaServer = srv.historyKey()
@@ -500,6 +548,9 @@ func (a *app) playMediaServerItem(srv savedMediaServer, itemID, name, episode, p
 			a.playingMediaName = name
 			a.playingMediaEpisode = episode
 			a.playingMediaPic = pic
+			if a.playingMediaPic == "" {
+				a.playingMediaPic = stampMediaPosterURL(play.Item.ImageURL, srv.ID)
+			}
 			a.playingMediaOrigin = origin
 			a.playingName = name
 			if episode != "" && episode != "正片" {
@@ -508,6 +559,10 @@ func (a *app) playMediaServerItem(srv savedMediaServer, itemID, name, episode, p
 			a.resumeAt = at
 			a.revealContinueWatchingKey(mediaHistoryKey(srv.historyKey(), srv.UserID, itemID))
 			a.syncNowPlaying()
+			a.startDanmaku()
+			if a.hasMediaSeries() && a.mediaPlayback.episodes == nil {
+				a.loadMediaEpisodes()
+			}
 		}}, nil
 	}, func(err error) {
 		a.status = jobError("播放", err)
@@ -515,13 +570,13 @@ func (a *app) playMediaServerItem(srv savedMediaServer, itemID, name, episode, p
 }
 
 func (a *app) resumeMedia(e historyEntry) {
-	srv, ok := a.mediaServerByHistoryKey(e.SiteKey)
+	srv, ok := a.mediaServerForHistory(e)
 	if !ok {
-		a.status = "这台媒体服务器已移除，重新添加后可继续播放"
-		return
-	}
-	if e.MediaUser != srv.UserID {
-		a.status = "这条记录是另一个账号的，换回原账号后可继续播放"
+		if _, exists := a.mediaServerByHistoryKey(e.SiteKey); exists {
+			a.status = "这条记录是另一个账号的，换回原账号后可继续播放"
+		} else {
+			a.status = "这台媒体服务器已移除，重新添加后可继续播放"
+		}
 		return
 	}
 	var at time.Duration
@@ -531,7 +586,71 @@ func (a *app) resumeMedia(e historyEntry) {
 	a.playMediaServerItem(srv, e.VideoID, e.Name, e.Episode, e.Pic, e.Origin, at)
 }
 
+func (a *app) hasMediaSeries() bool {
+	return a.playingMedia && a.mediaPlayback.item.Type == "Episode" && a.mediaPlayback.item.SeriesID != ""
+}
+
+func (a *app) currentMediaEpisodeIndex() int {
+	return slices.IndexFunc(a.mediaPlayback.episodes, func(it mediaserver.Item) bool {
+		return it.ID == a.playingMediaItem
+	})
+}
+
+func (a *app) playingMediaAccount() (savedMediaServer, bool) {
+	srv, ok := a.mediaServer(a.mediaPlayback.serverID)
+	return srv, ok && srv.historyKey() == a.playingMediaServer && srv.UserID == a.playingMediaUser
+}
+
+func (a *app) loadMediaEpisodes() {
+	if !a.hasMediaSeries() || a.running(jobMediaEpisodes) {
+		return
+	}
+	m := &a.mediaPlayback
+	srv, ok := a.playingMediaAccount()
+	if !ok {
+		m.listErr = "当前服务器账号已变更"
+		return
+	}
+	seriesID := m.item.SeriesID
+	m.listErr = ""
+	a.run(jobMediaEpisodes, "", func(ctx context.Context) (jobResult, error) {
+		episodes, err := mediaserver.SeriesEpisodes(ctx, srv.session(), seriesID)
+		if err != nil {
+			return jobResult{}, err
+		}
+		return jobResult{apply: func() {
+			m.episodes = episodes
+			m.list = &ui.ListState{}
+		}}, nil
+	}, func(err error) {
+		m.listErr = jobError("读取分集", err)
+	})
+}
+
+func (a *app) playMediaEpisode(index int) {
+	episodes := a.mediaPlayback.episodes
+	if !a.hasMediaSeries() || index < 0 || index >= len(episodes) || a.running(jobPlay) {
+		return
+	}
+	it := episodes[index]
+	if it.ID == a.playingMediaItem {
+		return
+	}
+	srv, ok := a.playingMediaAccount()
+	if !ok {
+		a.status = "当前服务器账号已变更"
+		return
+	}
+	name, episode := mediaHistoryTitle(it)
+	if it.SeriesName == "" {
+		name = a.playingMediaName
+	}
+	a.playMediaServerItem(srv, it.ID, name, episode, stampMediaPosterURL(it.ImageURL, srv.ID), srv.origin(), 0)
+}
+
 func (a *app) clearPlayingMedia() {
+	a.cancelJob(jobMediaEpisodes)
+	a.mediaPlayback = mediaPlaybackState{}
 	a.playingMedia = false
 	a.playingMediaServer = ""
 	a.playingMediaUser = ""
@@ -572,63 +691,6 @@ func mediaItemRemark(it mediaserver.Item) string {
 		return fmt.Sprintf("第%d集", it.IndexNumber)
 	}
 	return ""
-}
-
-func mediaTypeLabel(it mediaserver.Item) string {
-	switch it.Type {
-	case "Movie":
-		return "电影"
-	case "Series":
-		return "剧集"
-	case "Season":
-		if it.IndexNumber > 0 {
-			return fmt.Sprintf("第%d季", it.IndexNumber)
-		}
-		return "季"
-	case "Episode":
-		return "剧集"
-	case "CollectionFolder":
-		switch strings.ToLower(it.CollectionType) {
-		case "movies":
-			return "电影库"
-		case "tvshows":
-			return "剧集库"
-		case "homevideos":
-			return "家庭视频"
-		case "boxsets":
-			return "合集"
-		default:
-			return "媒体库"
-		}
-	case "Folder", "BoxSet":
-		return "文件夹"
-	default:
-		if it.Folder {
-			return "文件夹"
-		}
-		return ""
-	}
-}
-
-func mediaItemVideo(it mediaserver.Item, serverID string) catalog.Video {
-	return catalog.Video{
-		ID:      catalog.ID(it.ID),
-		Name:    it.Name,
-		Pic:     stampMediaPosterURL(it.ImageURL, serverID),
-		Year:    it.Year,
-		Type:    mediaTypeLabel(it),
-		Remarks: mediaItemRemark(it),
-	}
-}
-
-func (m mediaServerUI) crumbPath() string {
-	parts := make([]string, 0, len(m.stack))
-	for _, c := range m.stack {
-		if c.Title != "" {
-			parts = append(parts, c.Title)
-		}
-	}
-	return strings.Join(parts, " / ")
 }
 
 func (a *app) sourcesMediaTab(c *ui.Context) {
@@ -732,35 +794,26 @@ func (a *app) mediaServerDialog(c *ui.Context) {
 func (a *app) mediaLibraryView(c *ui.Context) {
 	p := paletteFor(c)
 	m := &a.media
+	items := m.items
 	ui.Column(c).Fill().Gap(12).Children(func() {
-		if path := m.crumbPath(); path != "" {
-			ui.Text(c, path).FontSize(12.5).TextColor(p.textMuted).SingleLine()
+		if len(m.stack) > 1 {
+			a.mediaBreadcrumbs(c)
+			ui.Text(c, m.stack[len(m.stack)-1].Title).FontSize(17).Bold().SingleLine()
+			if !a.running(jobSite) && (m.start > 0 || m.start+len(items) < m.total) {
+				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, fmt.Sprintf("第 %d 页", m.start/mediaPageSize+1)).FontSize(12.5).TextColor(p.textMuted).Grow(1)
+					if glassButton(c, "上一页").Padding(5, 12).Disabled(m.start <= 0).Clicked() {
+						m.start = max(0, m.start-mediaPageSize)
+						a.loadMediaBrowse()
+					}
+					if glassButton(c, "下一页").Padding(5, 12).Disabled(m.start+len(items) >= m.total).Clicked() {
+						m.start += mediaPageSize
+						a.loadMediaBrowse()
+					}
+				})
+			}
 		}
-		ui.Row(c).FillWidth().Padding(0, scrollGutter, 0, 0).Gap(10).AlignItems(ui.Center).Children(func() {
-			state := "选择一个库。"
-			if a.running(jobSite) {
-				state = "正在读取…"
-			} else if m.err != "" {
-				state = m.err
-			} else if len(m.stack) > 0 && m.stack[len(m.stack)-1].ID != "" {
-				state = fmt.Sprintf("第 %d 页", m.start/mediaPageSize+1)
-			} else if m.total > 0 {
-				state = fmt.Sprintf("%d 个库", m.total)
-			}
-			ui.Text(c, state).FontSize(12.5).TextColor(p.textMuted).Grow(1)
-			inFolder := len(m.stack) > 0 && m.stack[len(m.stack)-1].ID != ""
-			if inFolder {
-				if glassButton(c, "上一页").Padding(5, 12).Disabled(m.start <= 0).Clicked() {
-					a.media.start = max(0, a.media.start-mediaPageSize)
-					a.loadMediaBrowse()
-				}
-				if glassButton(c, "下一页").Padding(5, 12).Disabled(m.start+len(m.items) >= m.total).Clicked() {
-					a.media.start += mediaPageSize
-					a.loadMediaBrowse()
-				}
-			}
-		})
-		if len(m.items) == 0 {
+		if len(items) == 0 {
 			if a.running(jobSite) {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					loadingIndicator(c, 14, p.textMuted)
@@ -779,30 +832,93 @@ func (a *app) mediaLibraryView(c *ui.Context) {
 		}
 		m.grid.Selected = &m.selected
 		m.grid.Label = func(i int) string {
-			if i < 0 || i >= len(m.items) {
+			if i < 0 || i >= len(items) {
 				return ""
 			}
-			return m.items[i].Name
+			return items[i].Name
 		}
 		m.grid.Key = func(i int) any {
-			if i < 0 || i >= len(m.items) {
+			if i < 0 || i >= len(items) {
 				return i
 			}
-			return m.items[i].ID
+			return items[i].ID
 		}
-		grid := ui.GridView(c, &m.grid, len(m.items), 152, 252, func(i int) {
-			item := m.items[i]
-			card := a.videoCard(c, mediaItemVideo(item, m.activeID), "", false)
+		grid := ui.GridView(c, &m.grid, len(items), 152, 252, func(i int) {
+			item := items[i]
+			video := mediaItemVideo(item, m.activeID)
+			name := videoTitle(video)
+			action := "播放 "
+			if item.Folder {
+				action = "进入 "
+			}
+			card := a.videoCard(c, video, "", false).Label(action + name).Tooltip(name).Role(ui.RoleButton)
 			if card.Clicked() {
 				a.openMediaItem(item)
 			}
 		}).Gap(14).Padding(0, scrollGutter, 0, 0).ScrollbarStyle(appScrollbar).Grow(1).FillWidth()
-		if grid.Submitted() && m.selected >= 0 && m.selected < len(m.items) {
-			item := m.items[m.selected]
+		if grid.Submitted() && m.selected >= 0 && m.selected < len(items) {
+			item := items[m.selected]
 			m.selected = -1
 			a.openMediaItem(item)
 		}
 	})
+}
+
+func (a *app) mediaBreadcrumbs(c *ui.Context) {
+	p := paletteFor(c)
+	stack := a.media.stack
+	ui.ScrollHorizontal(c.Key("media-path")).Label("文件夹路径").FillWidth().Height(32).Gap(6).
+		AlignItems(ui.Center).Scrollbars(false).Children(func() {
+		for i, crumb := range stack {
+			if i == len(stack)-1 {
+				ui.Text(c, crumb.Title).FontSize(12.5).TextColor(p.textMuted).SingleLine().Shrink(0)
+				break
+			}
+			if ghostButton(c.Key(i), crumb.Title).Label("返回到 "+crumb.Title).
+				FontSize(12.5).Padding(4, 9).Shrink(0).Clicked() {
+				a.mediaBackTo(i)
+			}
+			ui.Icon(c, iconChevronRight).Size(10, 10).TextColor(p.textFaint).Shrink(0).PassThrough()
+		}
+	})
+}
+
+func mediaItemVideo(it mediaserver.Item, serverID string) catalog.Video {
+	return catalog.Video{
+		ID:      catalog.ID(it.ID),
+		Name:    it.Name,
+		Pic:     stampMediaPosterURL(it.ImageURL, serverID),
+		Year:    it.Year,
+		Type:    mediaTypeLabel(it),
+		Remarks: mediaItemRemark(it),
+	}
+}
+
+func mediaTypeLabel(it mediaserver.Item) string {
+	switch it.Type {
+	case "Movie":
+		return "电影"
+	case "Series":
+		return "剧集"
+	case "Season":
+		return "季"
+	case "BoxSet":
+		return "合集"
+	case "CollectionFolder", "UserView":
+		switch strings.ToLower(it.CollectionType) {
+		case "movies":
+			return "电影库"
+		case "tvshows":
+			return "剧集库"
+		default:
+			return "媒体库"
+		}
+	default:
+		if it.Folder {
+			return "文件夹"
+		}
+		return ""
+	}
 }
 
 func newLocalID() string {

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/arixbit/xiaomu-desktop/internal/proxy"
 )
 
 func TestNormalizeBaseURL(t *testing.T) {
@@ -223,6 +225,86 @@ func TestDirectPlayRefusesTranscodeOnly(t *testing.T) {
 	_, err := DirectPlay(context.Background(), sess, "need-transcode")
 	if !strings.Contains(errString(err), "转码") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestDirectPlayRelaysEmbyHTTPSource(t *testing.T) {
+	const token = "fixture-token"
+	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" || r.Header.Get("X-Emby-Token") != "" || r.Header.Get("X-Emby-Authorization") != "" {
+			t.Error("server credentials reached the redirected origin")
+		}
+		if r.Header.Get("Range") != "bytes=0-4" {
+			t.Error("redirected stream lost the byte range")
+		}
+		w.Header().Set("Content-Type", "video/mp4")
+		w.Header().Set("Content-Range", "bytes 0-4/12")
+		w.WriteHeader(http.StatusPartialContent)
+		io.WriteString(w, "video")
+	}))
+	defer cdn.Close()
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/Users/user-1/Items/movie":
+			io.WriteString(w, `{"Id":"movie","Type":"Movie","MediaSources":[{"Id":"http-source","Protocol":"Http","Container":"strm","Path":"https://storage.example.com/movie.mp4","SupportsDirectPlay":true}]}`)
+		case "/Videos/movie/stream":
+			query := r.URL.Query()
+			if query.Get("static") != "true" || query.Get("MediaSourceId") != "http-source" || query.Get("PlaySessionId") == "" ||
+				r.Header.Get("X-Emby-Token") != token || r.Header.Get("Range") != "bytes=0-4" {
+				http.Error(w, "invalid original stream request", http.StatusBadRequest)
+				return
+			}
+			http.Redirect(w, r, cdn.URL+"/video.mp4", http.StatusFound)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer origin.Close()
+
+	for _, tc := range []struct {
+		name    string
+		product Product
+	}{
+		{"emby", ProductEmby},
+		{"unidentified", ""},
+		{"jellyfin", ProductJellyfin},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sess := Session{BaseURL: origin.URL, Product: tc.product, UserID: "user-1", AccessToken: token, DeviceID: "dev"}
+			play, err := DirectPlay(t.Context(), sess, "movie")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.product == ProductJellyfin {
+				if play.URL != "https://storage.example.com/movie.mp4" || len(play.Headers) != 0 {
+					t.Fatalf("Jellyfin HTTP source changed: %q", play.URL)
+				}
+				return
+			}
+			if !strings.HasPrefix(play.URL, origin.URL+"/Videos/movie/stream?") || strings.Contains(play.URL, token) {
+				t.Fatalf("expected server streaming URL without token, got %q", play.URL)
+			}
+			p, err := proxy.Start(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = p.Close() })
+			p.SetHeadersFor(play.URL, play.Headers)
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, p.Wrap(play.URL), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Range", "bytes=0-4")
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			if err != nil || resp.StatusCode != http.StatusPartialContent || string(body) != "video" {
+				t.Fatalf("original stream: HTTP %d, body %q, err %v", resp.StatusCode, body, err)
+			}
+		})
 	}
 }
 

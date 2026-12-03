@@ -25,6 +25,7 @@ package mediaserver
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -34,6 +35,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -105,6 +107,7 @@ type Item struct {
 	IndexNumber       int
 	ParentIndexNumber int
 	SeriesName        string
+	SeriesID          string
 	ImageURL          string
 	Folder            bool
 	Playable          bool
@@ -116,12 +119,13 @@ type Page struct {
 	Total int
 }
 
-// Playback is a direct-play URL. Headers carry the token; URL does not.
+// Playback contains the item metadata and direct-play URL. Headers carry the token.
 type Playback struct {
 	URL           string
 	Headers       map[string]string
 	Container     string
 	MediaSourceID string
+	Item          Item
 }
 
 // Client calls one server.
@@ -407,7 +411,7 @@ func Children(ctx context.Context, s Session, parentID, sort string, start, limi
 	q.Set("Recursive", "false")
 	q.Set("Fields", "ProductionYear,ChildCount")
 	q.Set("IncludeItemTypes", "Movie,Series,Season,Episode,Video,Folder,BoxSet,CollectionFolder")
-	q.Set("EnableImageTypes", "Primary")
+	q.Set("EnableImageTypes", "Primary,Thumb,Backdrop")
 	q.Set("ImageTypeLimit", "1")
 	q.Set("EnableTotalRecordCount", "true")
 	items, total, err := c.items(ctx, s, "/Users/"+url.PathEscape(s.UserID)+"/Items", q)
@@ -420,7 +424,59 @@ func Children(ctx context.Context, s Session, parentID, sort string, start, limi
 	return Page{Items: items, Total: total}, nil
 }
 
-// DirectPlay builds a static original-file URL for itemID.
+// SeriesEpisodes lists the playable episodes across the seasons of a series.
+func SeriesEpisodes(ctx context.Context, s Session, seriesID string) ([]Item, error) {
+	if err := s.validate(); err != nil {
+		return nil, err
+	}
+	c, err := New(s.BaseURL)
+	if err != nil {
+		return nil, err
+	}
+	path := "/Shows/" + url.PathEscape(seriesID) + "/Episodes"
+	q := url.Values{
+		"UserId":           {s.UserID},
+		"IsMissing":        {"false"},
+		"Limit":            {strconv.Itoa(pageLimit)},
+		"Fields":           {"ProductionYear"},
+		"ImageTypeLimit":   {"1"},
+		"EnableImageTypes": {"Primary"},
+	}
+	episodes := make([]Item, 0)
+	seen := make(map[string]bool)
+	for start := 0; ; {
+		q.Set("StartIndex", strconv.Itoa(start))
+		var data json.RawMessage
+		if err := c.do(ctx, s, http.MethodGet, path, q, nil, &data); err != nil {
+			return nil, err
+		}
+		page, total, err := decodeItemList(data)
+		if err != nil {
+			return nil, err
+		}
+		previous := len(seen)
+		for _, raw := range page {
+			item := c.mapItem(raw)
+			if item.ID == "" || seen[item.ID] {
+				continue
+			}
+			seen[item.ID] = true
+			if item.Type == "Episode" && !strings.EqualFold(raw.LocationType, "Virtual") {
+				episodes = append(episodes, item)
+			}
+		}
+		start += len(page)
+		if len(seen) == previous || (total > 0 && start >= total) || (total == 0 && len(page) < pageLimit) {
+			break
+		}
+	}
+	slices.SortStableFunc(episodes, func(a, b Item) int {
+		return cmp.Or(cmp.Compare(a.ParentIndexNumber, b.ParentIndexNumber), cmp.Compare(a.IndexNumber, b.IndexNumber))
+	})
+	return episodes, nil
+}
+
+// DirectPlay resolves the original video stream for itemID.
 func DirectPlay(ctx context.Context, s Session, itemID string) (Playback, error) {
 	if err := s.validate(); err != nil {
 		return Playback{}, err
@@ -552,18 +608,25 @@ func (c *Client) directPlay(ctx context.Context, s Session, itemID string) (Play
 		container = safeContainer(extOf(source.Path))
 	}
 	target := source.RemoteURL
-	if target == "" {
+	if target == "" || s.Product != ProductJellyfin {
+		streamContainer := container
+		if target != "" {
+			// Emby-compatible servers can resolve an HTTP source to a client-accessible stream.
+			// Its metadata may describe a STRM pointer rather than the video container.
+			streamContainer = ""
+		}
 		sid, err := newDeviceID()
 		if err != nil {
 			return Playback{}, err
 		}
-		target = streamURL(c.base, itemID, container, source.ID, sid)
+		target = streamURL(c.base, itemID, streamContainer, source.ID, sid)
 	}
 	return Playback{
 		URL:           target,
 		Headers:       headersForTarget(target, s),
 		Container:     container,
 		MediaSourceID: source.ID,
+		Item:          item,
 	}, nil
 }
 
@@ -707,8 +770,11 @@ type rawItem struct {
 	IndexNumber       int               `json:"indexnumber"`
 	ParentIndexNumber int               `json:"parentindexnumber"`
 	SeriesName        string            `json:"seriesname"`
+	SeriesID          string            `json:"seriesid"`
+	LocationType      string            `json:"locationtype"`
 	IsFolder          bool              `json:"isfolder"`
 	ImageTags         map[string]string `json:"imagetags"`
+	BackdropImageTags []string          `json:"backdropimagetags"`
 	MediaSources      []rawSource       `json:"mediasources"`
 }
 
@@ -744,6 +810,7 @@ func (c *Client) mapItem(raw rawItem) Item {
 		IndexNumber:       raw.IndexNumber,
 		ParentIndexNumber: raw.ParentIndexNumber,
 		SeriesName:        strings.TrimSpace(raw.SeriesName),
+		SeriesID:          strings.TrimSpace(raw.SeriesID),
 	}
 	if raw.ProductionYear > 0 {
 		it.Year = strconv.Itoa(raw.ProductionYear)
@@ -761,8 +828,17 @@ func (c *Client) mapItem(raw rawItem) Item {
 	if it.Playable {
 		it.Folder = false
 	}
-	if it.ID != "" && strings.TrimSpace(raw.ImageTags["primary"]) != "" {
-		it.ImageURL = c.base + "/Items/" + url.PathEscape(it.ID) + "/Images/Primary?maxHeight=480&quality=80"
+	var imageType string
+	switch {
+	case strings.TrimSpace(raw.ImageTags["primary"]) != "":
+		imageType = "Primary"
+	case strings.TrimSpace(raw.ImageTags["thumb"]) != "":
+		imageType = "Thumb"
+	case len(raw.BackdropImageTags) > 0:
+		imageType = "Backdrop/0"
+	}
+	if it.ID != "" && imageType != "" {
+		it.ImageURL = c.base + "/Items/" + url.PathEscape(it.ID) + "/Images/" + imageType + "?maxHeight=480&quality=80"
 	}
 	return it
 }

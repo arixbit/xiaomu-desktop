@@ -134,6 +134,8 @@ type app struct {
 	playingMediaEpisode string
 	playingMediaPic     string
 	playingMediaOrigin  string
+	mediaPlayback       mediaPlaybackState
+
 	localPlaylist     []string
 	localPlaylistIdx  int
 	playingSource     string

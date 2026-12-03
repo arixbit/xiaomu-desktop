@@ -134,7 +134,7 @@ func (a *app) push(kind routeKind) {
 // pop leaves the page on show, stopping the work only that page needed.
 // goBack moves up one media-library folder, or leaves the current page.
 func (a *app) goBack() {
-	if a.route() == routeMedia && a.mediaAscend() {
+	if a.route() == routeMedia && a.mediaBackTo(len(a.media.stack)-2) {
 		return
 	}
 	a.pop()
@@ -161,11 +161,7 @@ func (a *app) pop() {
 		a.cancelJob(jobSite)
 		a.closeSite()
 	case routeMedia:
-		a.cancelJob(jobSite)
-		a.media.activeID = ""
-		a.media.stack = nil
-		a.media.items = nil
-		a.media.err = ""
+		a.closeMediaBrowse()
 	}
 	a.clearStatus()
 }
@@ -178,6 +174,9 @@ func (a *app) switchTab(kind routeKind) {
 	a.cancelJob(jobPlay)
 	for len(a.nav) > 1 {
 		a.pop()
+	}
+	if a.root() == routeMedia && kind != routeMedia {
+		a.closeMediaBrowse()
 	}
 	a.nav = []routeKind{kind}
 	a.navDir = 0
@@ -204,8 +203,8 @@ func (a *app) pageTitle() string {
 	case routeSite:
 		return a.browser.site.Label()
 	case routeMedia:
-		if n := len(a.media.stack); n > 0 && a.media.stack[n-1].Title != "" {
-			return a.media.stack[n-1].Title
+		if len(a.media.stack) > 0 {
+			return a.media.stack[0].Title
 		}
 		return "媒体库"
 	}
@@ -345,27 +344,51 @@ func (a *app) sidebar(c *ui.Context) {
 			ui.Text(c, "小幕").FontSize(brandSize).Bold().SingleLine()
 		})
 
+		current := a.root()
+		if a.route() == routeMedia {
+			current = routeMedia
+		}
+		rowH := float32(36)
 		if rail {
-			rowH := float32(40)
-			if shortWin {
-				rowH = 32
-			}
+			rowH = 40
+		}
+		if shortWin {
+			rowH = 32
+		}
+		drawTabs := func() {
 			hasNewFollow := a.hasAnyFollowingNew()
 			for _, tab := range tabs {
 				if tab.kind == routeSources {
 					continue
 				}
 				badge := tab.kind == routeFavorites && hasNewFollow
-				if railNavButton(c, tab.kind, tab.label, a.root() == tab.kind, badge, rowH).Clicked() {
+				selected := current == tab.kind
+				if rail {
+					if railNavButton(c, tab.kind, tab.label, selected, badge, rowH).Clicked() {
+						a.switchTab(tab.kind)
+					}
+				} else if navTabRow(c, tab.kind, tab.label, selected, badge).Height(rowH).Clicked() {
 					a.switchTab(tab.kind)
 				}
 			}
+		}
+		if len(a.media.servers) == 0 {
+			drawTabs()
 			ui.Spacer(c)
+		} else {
+			ui.Scroll(c.Key("sidebar-navigation")).Grow(1).FillWidth().MinHeight(0).Gap(gap).
+				ScrollbarStyle(appScrollbar).Children(func() {
+				drawTabs()
+				a.sidebarMediaServers(c, rail, rowH)
+			})
+		}
+
+		if rail {
 			btnH := float32(38)
 			if shortWin {
 				btnH = 32
 			}
-			if railNavButton(c, routeSources, "片源管理", a.root() == routeSources, false, btnH).Clicked() {
+			if railNavButton(c, routeSources, "片源管理", current == routeSources, false, btnH).Clicked() {
 				a.switchTab(routeSources)
 			}
 			if railIconButton(c, navIconFile, "打开文件", "打开本地视频 ("+openFileShortcutHint()+")", btnH).Clicked() {
@@ -379,21 +402,25 @@ func (a *app) sidebar(c *ui.Context) {
 			}
 			return
 		}
-		hasNewFollow := a.hasAnyFollowingNew()
-		for _, tab := range tabs {
-			if tab.kind == routeSources {
-				continue
+		sourcesBtn := sidebarUtilityTabRow(c, routeSources, "片源管理", current == routeSources)
+		if shortWin && len(a.media.servers) > 0 {
+			if sourcesBtn.Height(32).Clicked() {
+				a.switchTab(routeSources)
 			}
-			row := navTabRow(c, tab.kind, tab.label, a.root() == tab.kind, tab.kind == routeFavorites && hasNewFollow)
-			if shortWin {
-				row.Height(32)
-			}
-			if row.Clicked() {
-				a.switchTab(tab.kind)
-			}
+			buttonW := (sideW - 2*padX - 2*gap) / 3
+			ui.Row(c).FillWidth().Gap(gap).Children(func() {
+				if railIconButton(c, navIconFile, "打开文件", "打开本地视频 ("+openFileShortcutHint()+")", 32).Width(buttonW).Clicked() {
+					a.openLocalFileDialog()
+				}
+				if railIconButton(c, navIconLink, "打开链接", "粘贴视频直链或网盘分享链接", 32).Width(buttonW).Clicked() {
+					a.openLinkDialog()
+				}
+				if updateRailButton(c, a.availableUpdate, 32).Width(buttonW).Clicked() {
+					updater.CheckForUpdates()
+				}
+			})
+			return
 		}
-		ui.Spacer(c)
-		sourcesBtn := sidebarUtilityTabRow(c, routeSources, "片源管理", a.root() == routeSources)
 		openFileBtn := sidebarActionButton(c, navIconFile, "打开文件", "打开本地视频 ("+openFileShortcutHint()+")")
 		openLinkBtn := sidebarActionButton(c, navIconLink, "打开链接", "粘贴视频直链或网盘分享链接")
 		updBtn := updateButton(c, a.availableUpdate)
@@ -416,6 +443,46 @@ func (a *app) sidebar(c *ui.Context) {
 			updater.CheckForUpdates()
 		}
 	})
+}
+
+func (a *app) sidebarMediaServers(c *ui.Context, rail bool, rowH float32) {
+	p := paletteFor(c)
+	inset, font := float32(12), float32(13.5)
+	if rail {
+		inset, font = 4, 10
+	}
+	ui.Text(c, "私人媒体库").Padding(5, inset, 2, inset).FontSize(min(font, 11.5)).
+		TextColor(p.textMuted).SingleLine()
+	for _, srv := range a.media.servers {
+		name := srv.displayName()
+		selected := a.route() == routeMedia && a.media.activeID == srv.ID
+		btn := ui.ButtonBase(c.Key("sidebar-media-"+srv.ID)).FillWidth().Height(rowH).Padding(0, inset).Gap(10).
+			Radius(9).Justify(ui.Start).AlignItems(ui.Center).Cursor(ui.CursorPointer).
+			Label(name).Tooltip(name).Role(ui.RoleTab).AccessSelected(selected)
+		bg, border, fg := ui.Transparent, ui.Transparent, p.textMuted
+		if selected {
+			bg, border, fg = p.surfaceSelected, p.border, p.text
+		} else if btn.Hovered() {
+			bg, fg = p.surfaceHover, p.text
+		}
+		fg = animateButtonChrome(btn, "row", bg, border, fg)
+		applyPressPose(btn).Children(func() {
+			if selected {
+				ui.Box(c).Absolute().Left(0).Top(9).Bottom(9).Width(3).Radius(2).Background(p.accent).PassThrough()
+			}
+			if !rail {
+				ui.Icon(c, navIconSources).Size(16, 16).TextColor(fg).Shrink(0).PassThrough()
+			}
+			text := ui.Text(c, name).FontSize(font).SingleLine().TextColor(fg).Grow(1).MinWidth(0).PassThrough()
+			if selected {
+				text.Bold()
+			}
+		})
+		if btn.Clicked() {
+			a.switchTab(routeMedia)
+			a.openMediaServer(srv.ID)
+		}
+	}
 }
 
 func sidebarUtilityTabRow(c *ui.Context, kind routeKind, label string, selected bool) ui.Element {
@@ -491,7 +558,7 @@ func navTabRow(c *ui.Context, kind routeKind, label string, selected, hasBadge b
 	applyPressPose(row)
 	row.Children(func() {
 		if selected {
-			ui.Box(c.Key("sidebar-ind-"+label)).Absolute().Left(0).Top(9).Bottom(9).Width(3).Radius(2).
+			ui.Box(c.Key("sidebar-ind-" + label)).Absolute().Left(0).Top(9).Bottom(9).Width(3).Radius(2).
 				Background(p.accent).Transition(transMatchIndicator(sidebarIndicatorMatch{rail: false}, true)).PassThrough()
 		}
 		ui.Icon(c, tabIcon(kind)).Size(16, 16).TextColor(fg).PassThrough()
@@ -530,7 +597,7 @@ func railNavButton(c *ui.Context, kind routeKind, label string, selected, hasBad
 	applyPressPose(row)
 	row.Children(func() {
 		if selected {
-			ui.Box(c.Key("rail-ind-"+label)).Absolute().Left(0).Top(8).Bottom(8).Width(3).Radius(2).
+			ui.Box(c.Key("rail-ind-" + label)).Absolute().Left(0).Top(8).Bottom(8).Width(3).Radius(2).
 				Background(p.accent).Transition(transMatchIndicator(sidebarIndicatorMatch{rail: true}, true)).PassThrough()
 		}
 		ui.Icon(c, tabIcon(kind)).Size(19, 19).TextColor(fg).PassThrough()
@@ -547,7 +614,7 @@ func railIconButton(c *ui.Context, icon *ui.SVG, label, tooltip string, height f
 	if tooltip == "" {
 		tooltip = label
 	}
-	btn := ui.ButtonBase(c.Key("rail-action-"+label)).FillWidth().Height(height).Radius(9).
+	btn := ui.ButtonBase(c.Key("rail-action-" + label)).FillWidth().Height(height).Radius(9).
 		Center().Cursor(ui.CursorPointer).Label(label).Tooltip(tooltip).TextColor(p.textMuted)
 	bg := ui.Transparent
 	fg := p.textMuted
@@ -587,7 +654,7 @@ func (a *app) toolbarLayout(c *ui.Context) toolbarMetrics {
 		searchLeft:  (contentWidth - searchWidth) / 2,
 		searchWidth: searchWidth,
 	}
-	if a.library.root != nil {
+	if a.library.root != nil && a.route() != routeMedia {
 		if compact {
 			m.height, m.searchTop, m.searchLeft, m.searchWidth = 92, 52, 0, contentWidth
 		} else {
@@ -622,7 +689,7 @@ func (a *app) toolbar(c *ui.Context, m toolbarMetrics) {
 				}
 			})
 		})
-		if a.library.root != nil {
+		if a.library.root != nil && a.route() != routeMedia {
 			// Keep the same parent at both sizes so editing and the popup
 			// survive resizing. Input sits above the draggable toolbar.
 			a.librarySearch(c).Absolute().Top(m.searchTop).Left(m.searchLeft).Width(m.searchWidth)

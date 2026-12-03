@@ -377,7 +377,7 @@ func TestMediaServerConnectBrowseAndDirectPlay(t *testing.T) {
 	defer srv.Close()
 
 	dir := t.TempDir()
-	a := &app{nav: []routeKind{routeSources}, persist: true}
+	a := &app{persist: true}
 	defer a.close()
 	a.media.path = filepath.Join(dir, "media_servers.json")
 	a.history.path = filepath.Join(dir, "history.json")
@@ -391,11 +391,8 @@ func TestMediaServerConnectBrowseAndDirectPlay(t *testing.T) {
 
 	tt := ui.NewTester(a.view, 1120, 760)
 	tt.Frame()
-	if err := tt.Click("媒体库"); err != nil {
-		t.Fatalf("click 媒体库: %v texts=%v", err, tt.Texts())
-	}
-	if err := tt.Click("添加服务器"); err != nil {
-		t.Fatalf("click 添加服务器: %v texts=%v", err, tt.Texts())
+	if err := tt.Click("连接 Emby / Jellyfin"); err != nil {
+		t.Fatalf("click 连接 Emby / Jellyfin: %v texts=%v", err, tt.Texts())
 	}
 	if err := tt.Click("服务器地址"); err != nil {
 		t.Fatal(err)
@@ -415,7 +412,7 @@ func TestMediaServerConnectBrowseAndDirectPlay(t *testing.T) {
 	if a.media.addErr != "" || len(a.media.servers) != 1 {
 		t.Fatalf("connect err=%q servers=%d status=%s", a.media.addErr, len(a.media.servers), a.status)
 	}
-	if !tt.HasText("示例库") || !tt.HasText("Jellyfin") || !tt.HasText("alice") {
+	if a.route() != routeSources || !tt.HasText("示例库") || !tt.HasText("Jellyfin") || !tt.HasText("alice") {
 		t.Fatalf("server row missing: %v", tt.Texts())
 	}
 	data, err := os.ReadFile(a.media.path)

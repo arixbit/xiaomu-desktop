@@ -214,8 +214,15 @@ func (a *app) homeContinueWatchingSection(c *ui.Context, entries []historyEntry)
 						})
 
 						progressMeta := e.progress()
-						if available && e.Origin != "" {
-							progressMeta += " · " + e.Origin
+						if available {
+							origin := e.Origin
+							if e.isMedia() {
+								srv, _ := a.mediaServerForHistory(e)
+								origin = srv.displayName()
+							}
+							if origin != "" {
+								progressMeta += " · " + origin
+							}
 						}
 						ui.Text(c, progressMeta).FontSize(12.5).TextColor(p.textMuted).SingleLine()
 
