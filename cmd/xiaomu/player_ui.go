@@ -743,7 +743,7 @@ func (a *app) playerHeader(c *ui.Context, hasEpisodes, compact bool, floatingRec
 			}
 		}
 	}
-	if a.playingFile {
+	if a.playingFile || a.playingMedia {
 		name = a.playingName
 	}
 
@@ -970,7 +970,7 @@ func (a *app) hasUsefulPlayerPanel() bool {
 	if a.playingLive {
 		return len(a.live.channels) > 1 || a.activeEPGURL() != ""
 	}
-	if a.hasLocalPlaylist() {
+	if a.hasLocalPlaylist() || a.hasMediaSeries() {
 		return true
 	}
 	if !a.hasEpisodes() {
@@ -1181,11 +1181,20 @@ func (a *app) playerControls(c *ui.Context, p mediaPlayer, hasEpisodes, compact 
 			}
 			multiEp := a.hasMultipleEpisodes()
 			localMulti := a.hasLocalPlaylist()
+			mediaCount := len(a.mediaPlayback.episodes)
+			mediaIndex := -1
+			if mediaCount > 1 {
+				mediaIndex = a.currentMediaEpisodeIndex()
+			}
 			source, episode, current := a.currentEpisode()
 			if !a.playingLive {
 				if multiEp {
 					if playerIconButton(c, "ep-prev", iconPrev, 16, "上一集", "播放上一集", false, !current || episode == 0).Size(iconBtnSize, iconBtnSize).Clicked() {
 						a.playEpisode(a.title.detail.Sources[source].Name, a.title.detail.Sources[source].Episodes[episode-1])
+					}
+				} else if mediaCount > 1 {
+					if playerIconButton(c, "media-prev", iconPrev, 16, "上一集", "播放上一集", false, mediaIndex <= 0 || a.running(jobPlay)).Size(iconBtnSize, iconBtnSize).Clicked() {
+						a.playMediaEpisode(mediaIndex - 1)
 					}
 				} else if localMulti {
 					if playerIconButton(c, "local-prev", iconPrev, 16, "上一集", "播放上一集", false, a.localPlaylistIdx <= 0).Size(iconBtnSize, iconBtnSize).Clicked() {
@@ -1230,6 +1239,10 @@ func (a *app) playerControls(c *ui.Context, p mediaPlayer, hasEpisodes, compact 
 				if multiEp {
 					if playerIconButton(c, "ep-next", iconNext, 16, "下一集", "播放下一集", false, !current || episode+1 >= len(a.title.detail.Sources[source].Episodes)).Size(iconBtnSize, iconBtnSize).Clicked() {
 						a.playEpisode(a.title.detail.Sources[source].Name, a.title.detail.Sources[source].Episodes[episode+1])
+					}
+				} else if mediaCount > 1 {
+					if playerIconButton(c, "media-next", iconNext, 16, "下一集", "播放下一集", false, mediaIndex < 0 || mediaIndex+1 >= mediaCount || a.running(jobPlay)).Size(iconBtnSize, iconBtnSize).Clicked() {
+						a.playMediaEpisode(mediaIndex + 1)
 					}
 				} else if localMulti {
 					if playerIconButton(c, "local-next", iconNext, 16, "下一集", "播放下一集", false, a.localPlaylistIdx+1 >= len(a.localPlaylist)).Size(iconBtnSize, iconBtnSize).Clicked() {
@@ -1353,6 +1366,10 @@ func (a *app) playerPanel(c *ui.Context, key string, panelW, panelH float32) ui.
 		}
 		if a.hasLocalPlaylist() {
 			a.panelLocalPlaylist(c, pad, panelContentH)
+			return
+		}
+		if a.hasMediaSeries() {
+			a.panelMediaEpisodes(c, pad, panelContentH)
 			return
 		}
 		if !a.hasEpisodes() { // the header left the player earlier in this frame
@@ -2237,9 +2254,71 @@ func (a *app) panelLocalPlaylist(c *ui.Context, pad, panelContentH float32) {
 	})
 }
 
-// hasEpisodes reports whether what plays is an episode of the title on show.
+func (a *app) panelMediaEpisodes(c *ui.Context, pad, panelContentH float32) {
+	m := &a.mediaPlayback
+	episodes := m.episodes
+	count := ""
+	if len(episodes) > 0 {
+		count = fmt.Sprintf("共 %d 集", len(episodes))
+	}
+	compact := panelContentH <= 285
+	closeSize := float32(28)
+	if compact {
+		closeSize = 23
+	}
+	ui.Row(c.Key("panel-media-top")).FillWidth().Padding(0, pad).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
+		ui.Box(c).Grow(1).Children(func() { panelSectionHeader(c, "剧集", count) })
+		if playerIconButton(c, "panel-close", iconClose, 14, "收起面板", "收起面板 (Esc)", false, false).Size(closeSize, closeSize).Radius(8).Clicked() {
+			a.closeEpisodePanel()
+		}
+	})
+	if len(episodes) == 0 {
+		ui.Column(c).FillWidth().Padding(0, pad).Gap(6).Children(func() {
+			switch {
+			case a.running(jobMediaEpisodes):
+				ui.Text(c, "正在读取分集…").FontSize(12).TextColor(playerMutedText)
+			case episodes != nil:
+				ui.Text(c, "暂无可播放分集").FontSize(12).TextColor(playerMutedText)
+			default:
+				if m.listErr != "" {
+					ui.Text(c, m.listErr).FontSize(12).TextColor(playerMutedText)
+				}
+				if playerGlassButton(c, "重新读取分集").Clicked() {
+					a.loadMediaEpisodes()
+				}
+			}
+		})
+		return
+	}
+	list := m.list
+	if a.panelRevealEpisode {
+		if index := a.currentMediaEpisodeIndex(); index >= 0 {
+			list.ScrollIntoView(index)
+		}
+		a.panelRevealEpisode = false
+	}
+	list.Key = func(i int) any { return episodes[i].ID }
+	outerRight, contentRight := panelScrollInsets(pad)
+	ui.Box(c).FillWidth().Grow(1).MinHeight(0).Padding(0, outerRight, 0, 0).Children(func() {
+		ui.List(c.Key("panel-media-list"), list, len(episodes), func(i int) {
+			item := episodes[i]
+			_, label := mediaHistoryTitle(item)
+			current := item.ID == a.playingMediaItem
+			a11y := "播放 " + label
+			if current {
+				a11y = "正在播放 " + label
+			}
+			if a.panelListRowButton(c, "panel-media-"+item.ID, label, a11y, current, compact).Clicked() && !current {
+				a.playMediaEpisode(i)
+			}
+		}).FillWidth().FillHeight().Padding(0, contentRight, 0, pad).Gap(6).
+			ScrollbarStyle(panelScrollbar).KeepScrollbars(true).Label("剧集列表")
+	})
+}
+
+// hasEpisodes reports whether what plays is an episode from a library site.
 func (a *app) hasEpisodes() bool {
-	return !a.playingDirect && !a.playingLive && !a.playingFile && a.title != nil && a.title.detail != nil && len(a.title.detail.Sources) > 0
+	return !a.playingDirect && !a.playingLive && !a.playingFile && !a.playingMedia && a.title != nil && a.title.detail != nil && len(a.title.detail.Sources) > 0
 }
 
 // trackPlayback seeks to where a resumed episode stopped, then keeps the
@@ -2370,6 +2449,11 @@ func (a *app) leavePlayer() {
 		a.proxy.RemoveSession(a.proxySession)
 		a.proxySession = ""
 	}
+	if a.proxy != nil {
+		// Do not leave the finished playback's credential headers in the
+		// shared proxy for whatever request comes next.
+		a.proxy.SetHeaders(nil)
+	}
 	a.playingStreams, a.playingStreamIdx = nil, 0
 	a.syncNowPlaying()
 	a.playingLive, a.playingDirect, a.playingDirectMPV, a.playingDirectLive = false, false, false, false
@@ -2377,6 +2461,7 @@ func (a *app) leavePlayer() {
 	a.playingFile = false
 	a.playingFilePath = ""
 	a.playingName = ""
+	a.clearPlayingMedia()
 	a.localPlaylist = nil
 	a.localPlaylistIdx = -1
 	a.playerOverlay = playerOverlayState{}

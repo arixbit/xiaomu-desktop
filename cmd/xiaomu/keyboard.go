@@ -16,7 +16,7 @@ func (a *app) handleKeyboard(c *ui.Context) {
 		a.openLocalFileDialog()
 		return
 	}
-	if a.player == nil && a.library.root != nil && c.Shortcut(ui.Cmd, ui.KeyK) && !c.ShortcutRepeated() {
+	if a.player == nil && a.library.root != nil && a.route() != routeMedia && c.Shortcut(ui.Cmd, ui.KeyK) && !c.ShortcutRepeated() {
 		a.searchFocused = true
 		a.searchFocus.SelectAll(c)
 		return
@@ -61,11 +61,12 @@ func (a *app) handleKeyboard(c *ui.Context) {
 		a.failureUI.copyFailed = false
 		return
 	}
-	if a.player == nil && c.Shortcut(0, ui.KeyEscape) && !c.ShortcutRepeated() && len(a.nav) > 1 {
+	canGoBack := len(a.nav) > 1 || a.route() == routeMedia && len(a.media.stack) > 1
+	if a.player == nil && canGoBack && c.Shortcut(0, ui.KeyEscape) && !c.ShortcutRepeated() {
 		// Outside the player, Escape goes back a page: from a search or a
 		// title to the page it came from. A dialog or a suggestions popup
 		// takes the key first, and a text field keeps it, as before.
-		a.pop()
+		a.goBack()
 		return
 	}
 	p := a.player

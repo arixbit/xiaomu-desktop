@@ -29,22 +29,23 @@ type Session interface {
 }
 
 // Home reads a site's recommendations, falling back to its first categories
-// when the site does not provide a home feed. Search never needs this fallback.
-func Home(ctx context.Context, session Session, categories []catalog.Category) (catalog.Page, error) {
+// when the site does not provide a home feed. It returns the category ID when
+// a fallback provided the results, so callers can request the next page.
+func Home(ctx context.Context, session Session, categories []catalog.Category) (catalog.Page, catalog.ID, error) {
 	page, err := session.Home(ctx)
 	if len(page.Videos) > 0 {
-		return page, nil
+		return page, "", nil
 	}
 	for _, category := range categories[:min(3, len(categories))] {
 		if ctx.Err() != nil {
-			return catalog.Page{}, ctx.Err()
+			return catalog.Page{}, "", ctx.Err()
 		}
 		page, err = session.Category(ctx, string(category.ID), 1)
 		if len(page.Videos) > 0 {
-			return page, nil
+			return page, category.ID, nil
 		}
 	}
-	return page, err
+	return page, "", err
 }
 
 // OpenContent opens a site for search or detail without requesting optional

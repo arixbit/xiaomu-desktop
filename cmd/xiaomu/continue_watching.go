@@ -26,6 +26,19 @@ func continueWatchingEntries(history []historyEntry) []historyEntry {
 	return entries
 }
 
+// continueWatching is continueWatchingEntries over the entries that belong
+// to currently saved accounts: another account's media titles, posters,
+// and progress are not shown.
+func (a *app) continueWatching() []historyEntry {
+	visible := make([]historyEntry, 0, len(a.history.entries))
+	for _, e := range a.history.entries {
+		if a.mediaEntryCurrent(e) {
+			visible = append(visible, e)
+		}
+	}
+	return continueWatchingEntries(visible)
+}
+
 func (a *app) setContinueWatchingHidden(key string, hidden bool) {
 	if key == "" {
 		return
@@ -52,7 +65,7 @@ func (a *app) revealContinueWatchingKey(key string) {
 }
 
 func (a *app) openHistoryDetail(e historyEntry) {
-	if e.isLocal() {
+	if e.isLocal() || e.isMedia() {
 		return
 	}
 	a.openFavorite(favoriteEntry{
@@ -201,8 +214,15 @@ func (a *app) homeContinueWatchingSection(c *ui.Context, entries []historyEntry)
 						})
 
 						progressMeta := e.progress()
-						if available && e.Origin != "" {
-							progressMeta += " · " + e.Origin
+						if available {
+							origin := e.Origin
+							if e.isMedia() {
+								srv, _ := a.mediaServerForHistory(e)
+								origin = srv.displayName()
+							}
+							if origin != "" {
+								progressMeta += " · " + origin
+							}
 						}
 						ui.Text(c, progressMeta).FontSize(12.5).TextColor(p.textMuted).SingleLine()
 
@@ -215,6 +235,11 @@ func (a *app) homeContinueWatchingSection(c *ui.Context, entries []historyEntry)
 							missingLabel := "片源已移除"
 							if e.isLocal() {
 								missingLabel = "文件已移除"
+							} else if e.isMedia() {
+								missingLabel = "服务器已移除"
+								if srv, ok := a.mediaServerByHistoryKey(e.SiteKey); ok && e.MediaUser != srv.UserID {
+									missingLabel = "其他账号的记录"
+								}
 							}
 							ui.Text(c, missingLabel).FontSize(12).TextColor(p.warning).SingleLine()
 						} else if sub := continueWatchingSubline(e, fav, followed); sub != "" {
@@ -266,7 +291,7 @@ func (a *app) homeContinueWatchingSection(c *ui.Context, entries []historyEntry)
 								}
 							}
 
-							if !e.isLocal() && a.library.root != nil {
+							if !e.isLocal() && !e.isMedia() && a.library.root != nil {
 								if ghostButton(c.Key("cw-detail-"+e.dedupKey()), "详情").Height(36).Padding(0, 14).FontSize(13).
 									Label("继续观看详情 " + e.Name).Clicked() {
 									a.openHistoryDetail(e)

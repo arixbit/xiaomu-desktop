@@ -56,6 +56,7 @@ const (
 	jobLocalPosterRead                  // reading visible artwork from the local cache
 	jobLocalPosterSearch                // searching or saving a manual artwork match
 	jobSourceProfile                    // enabling a saved source in source management
+	jobMediaEpisodes                    // listing a private media series while its video plays
 	jobSlots
 )
 
@@ -82,7 +83,7 @@ func (a *app) busy() bool {
 	a.jobsMu.Lock()
 	defer a.jobsMu.Unlock()
 	for i := range a.jobs {
-		if jobSlot(i) >= jobLocalPoster && jobSlot(i) <= jobLocalPosterSearch {
+		if jobSlot(i) == jobMediaEpisodes || (jobSlot(i) >= jobLocalPoster && jobSlot(i) <= jobLocalPosterSearch) {
 			continue
 		}
 		if a.jobs[i].cancel != nil {
@@ -569,7 +570,7 @@ func underlineTab(c *ui.Context, group, key, label string, selected bool) ui.Ele
 			}
 			ui.Box(c).FillWidth().Height(2.5).PassThrough().Children(func() {
 				if selected {
-					ui.Box(c.Key("utab-bar-"+group+"-"+key)).Fill().Radius(1.5).Background(p.accent).
+					ui.Box(c.Key("utab-bar-" + group + "-" + key)).Fill().Radius(1.5).Background(p.accent).
 						Transition(transMatchIndicator(tabUnderlineMatch{group: group}, false)).PassThrough()
 				}
 			})
@@ -776,17 +777,20 @@ func (a *app) welcomeView(c *ui.Context) {
 			box.Children(func() {
 				ui.Column(c).Gap(3).FillWidth().Children(func() {
 					ui.Text(c, "开始播放").FontSize(titleSize).Bold()
-					ui.Text(c, "本地视频和视频链接无需先导入片源。").FontSize(13).TextColor(p.textMuted)
+					ui.Text(c, "本地视频、视频链接和媒体服务器都无需导入片源。").FontSize(13).TextColor(p.textMuted)
 				})
 				ui.Column(c).FillWidth().Gap(5).Children(func() {
 					if welcomeAction(c, p, navIconFile, "打开本地视频", "选择文件，或拖入视频", compact, true).Clicked() {
 						a.openLocalFileDialog()
 					}
-					if welcomeAction(c, p, navIconLink, "打开视频链接", "粘贴视频直链或网盘分享链接", compact, false).Clicked() {
-						a.openLinkDialog()
-					}
 					if welcomeAction(c, p, navIconSources, "导入片源", "添加自备的影视配置或 IPTV 列表", compact, false).Clicked() {
 						a.openImportDialog()
+					}
+					if welcomeAction(c, p, navIconLive, "连接 Emby / Jellyfin", "登录你自己的媒体服务器", compact, false).Clicked() {
+						a.openAddMediaServer("")
+					}
+					if welcomeAction(c, p, navIconLink, "打开视频链接", "粘贴视频直链或网盘分享链接", compact, false).Clicked() {
+						a.openLinkDialog()
 					}
 				})
 			})

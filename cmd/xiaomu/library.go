@@ -59,6 +59,10 @@ type libraryScan struct {
 	exactTitle       string // normalized title to retain for a playback lookup
 	selected         int
 	grid             ui.GridState
+	scroll           ui.ScrollState
+	lastScrollY      float32
+	feedMoreFailed   bool
+	appendingFeed    bool
 	cancel           context.CancelFunc
 	generation       uint64
 	running, stopped bool
@@ -293,12 +297,15 @@ func (a *app) startScanWithSkip(s *libraryScan, query string, more, skipFailed b
 			s.seen = make(map[itemID]struct{})
 		}
 		s.selected = -1
+		s.scroll.Y, s.lastScrollY = 0, 0
 		s.hot = nil
 		if query == "" {
 			s.hot = a.hotTitles()
 		}
 	}
 	s.more, s.progress = nil, library.Event{}
+	s.feedMoreFailed = false
+	s.appendingFeed = more && s == &l.feed
 	s.query, s.running, s.stopped = query, true, false
 	ctx, cancel := context.WithCancel(a.libraryContext())
 	s.cancel = cancel
@@ -425,6 +432,13 @@ func (a *app) rankLibraryItems(s *libraryScan) []string {
 	} else {
 		s.keysBuf = s.keysBuf[:n]
 	}
+	if s.appendingFeed {
+		// Keep the already visible feed entries in place when appending pages.
+		for i, item := range s.items {
+			s.keysBuf[i] = titleKey(item.Video.Name)
+		}
+		return s.keysBuf
+	}
 	if cap(s.ranksBuf) < n {
 		s.ranksBuf = make([]uint8, n)
 	} else {
@@ -521,9 +535,9 @@ func (a *app) appendLibraryEvent(s *libraryScan, event library.Event) bool {
 		a.recordLatency(entryKey, event.Duration)
 	}
 	if s.query == "" {
-		if event.Err != nil || len(result.Page.Videos) == 0 {
+		if event.Err != nil || result.Target.Page <= 1 && len(result.Page.Videos) == 0 {
 			a.markSiteFailed(entryKey)
-		} else {
+		} else if event.Duration > 0 && len(result.Page.Videos) > 0 {
 			a.markSiteHealthy(entryKey)
 		}
 	} else if event.Err == nil && len(result.Page.Videos) > 0 {
@@ -533,6 +547,7 @@ func (a *app) appendLibraryEvent(s *libraryScan, event library.Event) bool {
 		// A failed later page can be retried without repeating successful pages.
 		if result.Target.Page > 1 {
 			s.more = append(s.more, result.Target)
+			s.feedMoreFailed = s == &l.feed
 		}
 		return docAdded
 	}
@@ -550,7 +565,9 @@ func (a *app) appendLibraryEvent(s *libraryScan, event library.Event) bool {
 		s.seen[id] = struct{}{}
 		s.items = append(s.items, library.Item{Entry: result.Target.Entry, Video: video})
 	}
-	if s.query != "" && result.Page.HasNext {
+	if result.Next != nil && s == &l.feed {
+		s.more = append(s.more, *result.Next)
+	} else if s.query != "" && result.Page.HasNext {
 		s.more = append(s.more, library.Target{Entry: result.Target.Entry, Page: result.Target.Page + 1})
 	}
 	return docAdded
@@ -782,6 +799,15 @@ func (a *app) titleGrid(c *ui.Context, s *libraryScan) {
 			a.openTitle(group.name, group.items[0].Video.Pic, group.items)
 		}
 	}).Gap(14).Padding(0, scrollGutter, 0, 0).ScrollbarStyle(appScrollbar).Grow(1).FillWidth()
+	if s == &a.library.feed {
+		grid.TrackScroll(&s.scroll).HandleInput(func(event ui.InputEvent) bool {
+			if a.discovery.tab != "sites" || !scrollPastHomeListEnd(event, &s.scroll) || !s.canAutoLoadMoreFeed() {
+				return false
+			}
+			a.startScan(s, "", true)
+			return true
+		})
+	}
 	// Arrows move the choice without opening it; a click or Enter opens it.
 	if grid.Submitted() && s.selected >= 0 && s.selected < len(groups) {
 		group := groups[s.selected]
@@ -807,6 +833,22 @@ func (a *app) feedView(c *ui.Context) {
 		return
 	}
 	a.titleGrid(c, s)
+	if scrolledNearHomeListEnd(&s.scroll, &s.lastScrollY) && s.canAutoLoadMoreFeed() {
+		a.startScan(s, "", true)
+	}
+	if !s.running && len(s.more) > 0 && (s.feedMoreFailed || s.stopped || s.scroll.MaxY <= 0) {
+		label := "加载更多"
+		if s.feedMoreFailed {
+			label = "重试加载更多"
+		}
+		if glassButton(c, label).Clicked() {
+			a.startScan(s, "", true)
+		}
+	}
+}
+
+func (s *libraryScan) canAutoLoadMoreFeed() bool {
+	return !s.running && !s.stopped && !s.feedMoreFailed && len(s.more) > 0
 }
 
 func (a *app) searchView(c *ui.Context) {
