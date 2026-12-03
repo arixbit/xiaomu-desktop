@@ -144,6 +144,66 @@ func TestPrivateMediaLibraryRendersArtwork(t *testing.T) {
 	}
 }
 
+func TestMediaHistoryPosterAfterReaddingServer(t *testing.T) {
+	const token = "fixture-current"
+	cover := mediaFixtureArtwork(t, 20, 30, color.RGBA{63, 158, 165, 255})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/Sessions/Logout":
+			w.WriteHeader(http.StatusNoContent)
+		case "/Items/movie/Images/Primary":
+			if r.Header.Get("X-Emby-Token") != token {
+				http.Error(w, "fixture authentication failed", http.StatusUnauthorized)
+				return
+			}
+			if q := r.URL.Query(); q.Get("maxHeight") != "480" || q.Has(mediaPosterServerQuery) {
+				t.Errorf("unexpected poster query: %v", q)
+			}
+			w.Header().Set("Content-Type", "image/png")
+			w.Write(cover)
+		case "/Users/viewer/Items/movie":
+			io.WriteString(w, `{"Name":"示例电影","Id":"movie","Type":"Movie"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	defer resetMediaPosterAuth()
+	a := &app{open: func(string) (*ui.VideoPlayer, error) { return ui.NewVideoPlayer(&timedVideo{}) }}
+	defer a.close()
+	old := savedMediaServer{ID: "removed", BaseURL: server.URL, Product: string(mediaserver.ProductEmby), UserID: "viewer", AccessToken: "fixture-old", ServerID: "stable"}
+	a.upsertMediaServer(old)
+	imageURL := server.URL + "/Items/movie/Images/Primary?maxHeight=480"
+	entry := historyEntry{Kind: historyKindMedia, SiteKey: old.historyKey(), MediaUser: old.UserID, VideoID: "movie", Name: "示例电影", Pic: stampMediaPosterURL(imageURL, old.ID)}
+	a.removeMediaServer(old.ID)
+	other := old
+	other.ID, other.UserID, other.AccessToken = "other", "other-viewer", "fixture-other"
+	a.upsertMediaServer(other)
+	current := old
+	current.ID, current.AccessToken = "", token
+	a.upsertMediaServer(current)
+	current, ok := a.mediaServerForHistory(entry)
+	if !ok || current.ID == old.ID {
+		t.Fatal("history entry did not resolve to the re-added account")
+	}
+
+	var src ui.ImageSource
+	tt := ui.NewTester(func(c *ui.Context) { src = a.historyPoster(c, entry) }, 320, 200)
+	deadline := time.Now().Add(3 * time.Second)
+	for src == nil && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+		tt.Frame()
+	}
+	if src == nil {
+		t.Fatal("restored history did not load the authenticated poster")
+	}
+
+	a.resumeMedia(entry)
+	if a.player == nil || a.playingMediaPic != stampMediaPosterURL(imageURL, current.ID) {
+		t.Fatalf("resumed playback did not rebind the poster: %q (%s)", a.playingMediaPic, a.status)
+	}
+}
+
 // Synthetic artwork with a known sky color for sampling the rendered card.
 func mediaFixtureArtwork(t *testing.T, width, height int, sky color.RGBA) []byte {
 	t.Helper()

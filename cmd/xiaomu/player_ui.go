@@ -443,6 +443,11 @@ func (a *app) playerScreen(c *ui.Context) {
 				a.panelLastEpisodeKey = localKey
 				a.panelRevealEpisode = true
 			}
+		} else if a.hasMediaSeries() {
+			if showPanel && !a.panelWasShown {
+				a.panelRevealEpisode = true
+			}
+			a.panelWasShown = showPanel
 		}
 		if !showControls && !a.playerExtra.miniMode {
 			screen.Cursor(ui.CursorNone)
@@ -1194,7 +1199,7 @@ func (a *app) playerControls(c *ui.Context, p mediaPlayer, hasEpisodes, compact 
 					}
 				} else if mediaCount > 1 {
 					if playerIconButton(c, "media-prev", iconPrev, 16, "上一集", "播放上一集", false, mediaIndex <= 0 || a.running(jobPlay)).Size(iconBtnSize, iconBtnSize).Clicked() {
-						a.playMediaEpisode(mediaIndex - 1)
+						a.playMediaEpisode(mediaIndex-1, false)
 					}
 				} else if localMulti {
 					if playerIconButton(c, "local-prev", iconPrev, 16, "上一集", "播放上一集", false, a.localPlaylistIdx <= 0).Size(iconBtnSize, iconBtnSize).Clicked() {
@@ -1242,7 +1247,7 @@ func (a *app) playerControls(c *ui.Context, p mediaPlayer, hasEpisodes, compact 
 					}
 				} else if mediaCount > 1 {
 					if playerIconButton(c, "media-next", iconNext, 16, "下一集", "播放下一集", false, mediaIndex < 0 || mediaIndex+1 >= mediaCount || a.running(jobPlay)).Size(iconBtnSize, iconBtnSize).Clicked() {
-						a.playMediaEpisode(mediaIndex + 1)
+						a.playMediaEpisode(mediaIndex+1, false)
 					}
 				} else if localMulti {
 					if playerIconButton(c, "local-next", iconNext, 16, "下一集", "播放下一集", false, a.localPlaylistIdx+1 >= len(a.localPlaylist)).Size(iconBtnSize, iconBtnSize).Clicked() {
@@ -1828,14 +1833,18 @@ func (a *app) panelEpisodes(c *ui.Context, panelBounds ui.Rect, panelW, panelH, 
 		})
 		ui.Column(c.Key("panel-footer-deck")).FillWidth().Shrink(0).Padding(footPadTop, pad, 0, pad).Gap(footGap).Children(func() {
 			a.panelSeriesSkipsInline(c, panelContentH)
-			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "播完自动下一集").FontSize(autoFont).TextColor(ui.RGBA(237, 238, 241, 0.90)).SingleLine().Grow(1)
-				if ui.Switch(c, &a.autoNext).Label("自动下一集").Changed() {
-					a.savePreferences()
-				}
-			})
+			a.panelAutoNextToggle(c, autoFont)
 		})
 	}
+}
+
+func (a *app) panelAutoNextToggle(c *ui.Context, fontSize float32) {
+	ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, "播完自动下一集").FontSize(fontSize).TextColor(ui.RGBA(237, 238, 241, 0.90)).SingleLine().Grow(1)
+		if ui.Switch(c, &a.autoNext).Label("自动下一集").Changed() {
+			a.savePreferences()
+		}
+	})
 }
 
 func sourceMenuMaxHeight(panelBounds, srcBounds ui.Rect, panelH, pad, topGap, closeSize, triggerH, menuGap, winH float32, stackedHeader, justRevealed bool) float32 {
@@ -2245,12 +2254,7 @@ func (a *app) panelLocalPlaylist(c *ui.Context, pad, panelContentH float32) {
 	})
 	ui.Column(c.Key("panel-local-footer-deck")).FillWidth().Shrink(0).Padding(footPadTop, pad, 0, pad).Gap(footGap).Children(func() {
 		a.panelSeriesSkipsInline(c, panelContentH)
-		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "播完自动下一集").FontSize(autoFont).TextColor(ui.RGBA(237, 238, 241, 0.90)).SingleLine().Grow(1)
-			if ui.Switch(c, &a.autoNext).Label("自动下一集").Changed() {
-				a.savePreferences()
-			}
-		})
+		a.panelAutoNextToggle(c, autoFont)
 	})
 }
 
@@ -2291,7 +2295,9 @@ func (a *app) panelMediaEpisodes(c *ui.Context, pad, panelContentH float32) {
 		return
 	}
 	list := m.list
-	if a.panelRevealEpisode {
+	episodeKey := "media\x00" + a.playingMediaItem
+	if a.panelRevealEpisode || a.panelLastEpisodeKey != episodeKey {
+		a.panelLastEpisodeKey = episodeKey
 		if index := a.currentMediaEpisodeIndex(); index >= 0 {
 			list.ScrollIntoView(index)
 		}
@@ -2309,11 +2315,20 @@ func (a *app) panelMediaEpisodes(c *ui.Context, pad, panelContentH float32) {
 				a11y = "正在播放 " + label
 			}
 			if a.panelListRowButton(c, "panel-media-"+item.ID, label, a11y, current, compact).Clicked() && !current {
-				a.playMediaEpisode(i)
+				a.playMediaEpisode(i, false)
 			}
 		}).FillWidth().FillHeight().Padding(0, contentRight, 0, pad).Gap(6).
 			ScrollbarStyle(panelScrollbar).KeepScrollbars(true).Label("剧集列表")
 	})
+	if len(episodes) > 1 {
+		autoFont := float32(13)
+		if compact {
+			autoFont = 11.5
+		}
+		ui.Box(c.Key("panel-media-footer")).FillWidth().Padding(0, pad).Shrink(0).Children(func() {
+			a.panelAutoNextToggle(c, autoFont)
+		})
+	}
 }
 
 // hasEpisodes reports whether what plays is an episode from a library site.
@@ -2388,6 +2403,20 @@ func (a *app) advanceEpisode(p mediaPlayer, now time.Time) {
 		a.recordLocalCompletion(p)
 		a.autoNextPending = true
 		a.playLocalPlaylistIndex(a.localPlaylistIdx + 1)
+		return
+	}
+	if a.hasMediaSeries() {
+		next, ok := a.adjacentMediaEpisodeIndex(1)
+		if !ok {
+			a.episodeEnd = playbackEnd{}
+			return
+		}
+		ended := a.episodeEnd.check(now, p.Ready() && a.resumeAt == 0, p.Buffering(), p.Playing(), p.Position(), p.Duration())
+		if !p.Ended() && !ended {
+			return
+		}
+		a.episodeEnd = playbackEnd{}
+		a.playMediaEpisode(next, true)
 		return
 	}
 	if !a.hasEpisodes() || a.panelChoice != nil && a.panelOpen {

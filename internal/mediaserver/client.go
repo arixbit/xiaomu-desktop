@@ -672,7 +672,7 @@ func pickDirectSource(sources []rawSource) (mediaSource, bool) {
 	found := false
 	for _, src := range sources {
 		rank, ok := src.directRank()
-		if !ok || rank < best.Rank {
+		if !ok || rank <= best.Rank {
 			continue
 		}
 		found = true
@@ -898,7 +898,17 @@ func (c *Client) doFinal(ctx context.Context, s Session, method, path string, qu
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("无法连接服务器")
+		if resp != nil {
+			// Do returns a response with an already-closed body when CheckRedirect rejects it.
+			// Unwrap the policy error to avoid exposing the redirect URL.
+			if redirectErr := errors.Unwrap(err); redirectErr != nil {
+				return "", redirectErr
+			}
+		}
+		if errors.Is(err, context.Canceled) {
+			return "", context.Canceled
+		}
+		return "", errors.New("无法连接服务器")
 	}
 	defer resp.Body.Close()
 	final := endpoint

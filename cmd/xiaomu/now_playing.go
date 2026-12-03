@@ -97,6 +97,13 @@ func (a *app) currentNowPlaying() mygo.NowPlayingInfo {
 		if a.localPlaylistIdx > 0 {
 			commands |= mygo.MediaPrevious
 		}
+	} else if a.hasMediaSeries() {
+		if _, ok := a.adjacentMediaEpisodeIndex(1); ok {
+			commands |= mygo.MediaNext
+		}
+		if _, ok := a.adjacentMediaEpisodeIndex(-1); ok {
+			commands |= mygo.MediaPrevious
+		}
 	}
 	return mygo.NowPlayingInfo{
 		Title:    a.nowPlayingTitle(),
@@ -227,6 +234,12 @@ func (a *app) playNextMedia() {
 		}
 		return
 	}
+	if a.hasMediaSeries() {
+		if next, ok := a.adjacentMediaEpisodeIndex(1); ok {
+			a.playMediaEpisode(next, false)
+		}
+		return
+	}
 	if line, episode, ok := a.nextEpisode(); ok {
 		a.playEpisode(line, episode)
 	}
@@ -242,6 +255,12 @@ func (a *app) playPreviousMedia() {
 	if a.playingFile {
 		if _, ok := a.prevLocalFile(); ok {
 			a.playLocalPlaylistIndex(a.localPlaylistIdx - 1)
+		}
+		return
+	}
+	if a.hasMediaSeries() {
+		if prev, ok := a.adjacentMediaEpisodeIndex(-1); ok {
+			a.playMediaEpisode(prev, false)
 		}
 		return
 	}

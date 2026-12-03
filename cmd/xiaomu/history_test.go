@@ -395,3 +395,46 @@ func TestHistoryViewClearUndoAndUnavailableActions(t *testing.T) {
 		t.Fatalf("entries after undo clear = %d, want 2", len(a.history.entries))
 	}
 }
+
+func TestHistoryViewClearPreservesHiddenMediaEntries(t *testing.T) {
+	a := &app{nav: []routeKind{routeHistory}}
+	defer a.close()
+	a.media.servers = []savedMediaServer{{ID: "saved", ServerID: "server", UserID: "current"}}
+	a.history.path = filepath.Join(t.TempDir(), "history.json")
+	now := time.Now().UTC()
+	removedServer := historyEntry{Kind: historyKindMedia, SiteKey: "removed", MediaUser: "current", VideoID: "movie", Name: "已移除服务器的影片", Updated: now.Add(-3 * time.Minute)}
+	currentAccount := historyEntry{Kind: historyKindMedia, SiteKey: "server", MediaUser: "current", VideoID: "movie", Name: "当前账号的影片", Updated: now.Add(-2 * time.Minute)}
+	otherAccount := historyEntry{Kind: historyKindMedia, SiteKey: "server", MediaUser: "other", VideoID: "movie", Name: "其他账号的影片", Updated: now.Add(-time.Minute)}
+	site := historyEntry{Kind: historyKindSite, Name: "普通片源的影片", Updated: now}
+	a.history.note(removedServer)
+	a.history.note(currentAccount)
+	a.history.note(otherAccount)
+	a.history.note(site)
+
+	tt := ui.NewTester(a.view, 1120, 760)
+	if !tt.HasText(currentAccount.Name) || !tt.HasText(site.Name) || tt.HasText(otherAccount.Name) || tt.HasText(removedServer.Name) {
+		t.Fatalf("unexpected history visibility: %v", tt.Texts())
+	}
+	if err := tt.Click("清空历史"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("确认清空？"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("还没有播放记录") || tt.HasText("清空历史") {
+		t.Fatalf("history with only hidden entries should show the empty state: %v", tt.Texts())
+	}
+	if got, err := readHistory(a.history.path); err != nil || !reflect.DeepEqual(got, []historyEntry{otherAccount, removedServer}) {
+		t.Fatalf("saved history after clear = %+v, %v", got, err)
+	}
+	if err := tt.Click("撤销"); err != nil {
+		t.Fatal(err)
+	}
+	want := []historyEntry{site, otherAccount, currentAccount, removedServer}
+	if !reflect.DeepEqual(a.history.entries, want) {
+		t.Fatalf("history after undo = %+v, want %+v", a.history.entries, want)
+	}
+	if got, err := readHistory(a.history.path); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("saved history after undo = %+v, %v", got, err)
+	}
+}

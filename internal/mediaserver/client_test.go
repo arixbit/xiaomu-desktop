@@ -3,6 +3,7 @@ package mediaserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -97,7 +98,9 @@ func TestConnectJellyfinCamelCaseAndStaticPlay(t *testing.T) {
 				"name":"示例电影","id":"movie-1","type":"Movie",
 				"mediaSources":[
 					{"id":"transcode","protocol":"File","container":"mkv","supportsDirectPlay":false,"supportsDirectStream":false,"path":"/media/nope.mkv"},
-					{"id":"direct-1","protocol":"File","container":"mkv","supportsDirectPlay":true,"supportsDirectStream":true,"path":"/media/示例电影.mkv"}
+					{"id":"stream-1","protocol":"File","container":"mp4","supportsDirectStream":true},
+					{"id":"direct-1","protocol":"File","container":"mkv","supportsDirectPlay":true,"supportsDirectStream":true,"path":"/media/示例电影.mkv"},
+					{"id":"direct-2","protocol":"File","container":"mp4","supportsDirectPlay":true}
 				]
 			}`)
 		default:
@@ -370,11 +373,23 @@ func TestLoginBodyStaysOffOtherHosts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Login(context.Background(), ProductJellyfin, "device-1", "user", "secret"); err == nil {
-		t.Fatal("login followed a cross-host redirect with its body")
+	if _, err := c.Login(context.Background(), ProductJellyfin, "device-1", "user", "secret"); err == nil || err.Error() != "服务器把请求重定向到了其他地址" {
+		t.Errorf("login redirect error = %v", err)
 	}
 	if hits.Load() != 0 {
 		t.Fatal("login body reached another host")
+	}
+}
+
+func TestPublicInfoPreservesCancellation(t *testing.T) {
+	c, err := New("https://jellyfin.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := c.PublicInfo(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("public info error = %v, want %v", err, context.Canceled)
 	}
 }
 

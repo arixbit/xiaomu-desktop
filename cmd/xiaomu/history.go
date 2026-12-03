@@ -32,7 +32,7 @@ type historyEntry struct {
 	EntryKey   string    `json:"entry_key"`
 	SiteKey    string    `json:"site_key"`
 	Kind       string    `json:"kind,omitempty"`
-	NASShare   string    `json:"nas_share,omitempty"` // share name, with the server address in Line
+	NASShare   string    `json:"nas_share,omitempty"`  // share name, with the server address in Line
 	MediaUser  string    `json:"media_user,omitempty"` // Emby/Jellyfin user id the entry was recorded under
 	Origin     string    `json:"origin,omitempty"`
 	VideoID    string    `json:"video_id"`
@@ -241,7 +241,7 @@ func (h *historyStore) listRows(now time.Time, visible func(historyEntry) bool, 
 	if len(h.entries) > 0 {
 		head = &h.entries[0]
 	}
-	if h.rowsHead == head && h.rowsLen == len(h.entries) && h.rowsDayStart.Equal(dayStart) && h.rowsGen == gen && len(h.rowsCache) > 0 {
+	if h.rowsHead == head && h.rowsLen == len(h.entries) && h.rowsDayStart.Equal(dayStart) && h.rowsGen == gen && h.rowsCache != nil {
 		return h.rowsCache
 	}
 	dayEnd := dayStart.AddDate(0, 0, 1)
@@ -418,20 +418,7 @@ func (a *app) recordHistory(p mediaPlayer, now time.Time) {
 			Updated:   now,
 		})
 	case a.playingMedia && a.playingMediaItem != "":
-		a.history.noted = now
-		a.history.note(historyEntry{
-			Name:      a.playingMediaName,
-			Pic:       a.playingMediaPic,
-			SiteKey:   a.playingMediaServer,
-			Kind:      historyKindMedia,
-			MediaUser: a.playingMediaUser,
-			Origin:    a.playingMediaOrigin,
-			VideoID:   a.playingMediaItem,
-			Episode:   a.playingMediaEpisode,
-			Position:  position,
-			Duration:  duration,
-			Updated:   now,
-		})
+		a.noteMediaPlayback(position, duration, now)
 	case a.playingFile && a.playingFilePath != "":
 		a.history.noted = now
 		poster, seriesID := a.takePendingLocalPoster()
@@ -452,6 +439,23 @@ func (a *app) recordHistory(p mediaPlayer, now time.Time) {
 	if now.Sub(a.history.saved) >= historySaveGap {
 		a.flushHistory()
 	}
+}
+
+func (a *app) noteMediaPlayback(position, duration float64, now time.Time) {
+	a.history.noted = now
+	a.history.note(historyEntry{
+		Name:      a.playingMediaName,
+		Pic:       a.playingMediaPic,
+		SiteKey:   a.playingMediaServer,
+		Kind:      historyKindMedia,
+		MediaUser: a.playingMediaUser,
+		Origin:    a.playingMediaOrigin,
+		VideoID:   a.playingMediaItem,
+		Episode:   a.playingMediaEpisode,
+		Position:  position,
+		Duration:  duration,
+		Updated:   now,
+	})
 }
 
 func (a *app) recordLocalCompletion(p mediaPlayer) {
@@ -718,10 +722,35 @@ func (a *app) historyClearButton(c *ui.Context) bool {
 	return a.armedDangerButtonStyled(c, "clear-history", "清空历史", "确认清空？", "", 6, 13, 12.5)
 }
 
+func (a *app) clearVisibleHistory() {
+	h := &a.history
+	snapshot := h.entries
+	var kept []historyEntry
+	var removed []int
+	for i, entry := range snapshot {
+		if a.mediaEntryCurrent(entry) {
+			removed = append(removed, i)
+		} else {
+			kept = append(kept, entry)
+		}
+	}
+	h.entries, h.dirty = kept, true
+	h.byTitle, h.rowsCache, h.list = nil, nil, ui.ListState{}
+	a.flushHistory()
+	a.setUndoNotice("已清空播放历史", "撤销", func() {
+		for _, i := range removed {
+			h.restore(i, snapshot[i])
+		}
+		h.list = ui.ListState{}
+		a.flushHistory()
+	})
+}
+
 func (a *app) historyView(c *ui.Context) {
 	h := &a.history
 	p := paletteFor(c)
-	if len(h.entries) == 0 {
+	rows := h.listRows(c.Now(), a.mediaEntryCurrent, a.media.gen)
+	if len(rows) == 0 {
 		ui.Column(c).Fill().Children(func() {
 			ui.Row(c).FillWidth().Padding(0, scrollGutter, 0, 0).Justify(ui.End).Children(func() {
 				a.localPosterSettingsButton(c)
@@ -741,25 +770,13 @@ func (a *app) historyView(c *ui.Context) {
 			ui.Text(c, "观看记录仅保存在本机").FontSize(listSummaryFontSize).TextColor(p.textMuted).Grow(1)
 			a.localPosterSettingsButton(c)
 			if a.historyClearButton(c) {
-				snapshot := append([]historyEntry(nil), h.entries...)
-				h.entries, h.dirty = nil, true
-				h.byTitle, h.rowsCache, h.list = nil, nil, ui.ListState{}
-				a.flushHistory()
-				a.setUndoNotice("已清空播放历史", "撤销", func() {
-					if len(a.history.entries) == 0 {
-						a.history.entries = snapshot
-					} else {
-						for i := len(snapshot) - 1; i >= 0; i-- {
-							a.history.restore(0, snapshot[i])
-						}
-					}
-					a.history.byTitle, a.history.rowsCache, a.history.list = nil, nil, ui.ListState{}
-					a.history.dirty = true
-					a.flushHistory()
-				})
+				a.clearVisibleHistory()
+				rows = nil
 			}
 		})
-		rows := h.listRows(c.Now(), a.mediaEntryCurrent, a.media.gen)
+		if len(rows) == 0 {
+			return
+		}
 		h.list.Key = func(row int) any { return rows[row].key }
 		h.list.Label = func(row int) string { return rows[row].label }
 		ui.List(c, &h.list, len(rows), func(row int) {

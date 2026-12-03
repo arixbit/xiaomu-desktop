@@ -76,6 +76,9 @@ func TestPrivateMediaLibrarySidebarAndDirectories(t *testing.T) {
 		if a.route() != routeMedia || a.media.activeID != server || len(a.media.stack) != 1 || a.media.stack[0].ID != "" || !tt.HasText(folder) || tt.HasText("文件夹路径") || tt.HasText("继续观看") {
 			t.Fatalf("expected root of %s: stack=%+v, page shows %v", server, a.media.stack, tt.Texts())
 		}
+		if _, ok := tt.Find("返回"); ok {
+			t.Fatal("the sidebar media root should not show a back button")
+		}
 	}
 	if tt.HasText("私人媒体库") {
 		t.Fatal("zero servers should hide the sidebar group")
@@ -106,6 +109,11 @@ func TestPrivateMediaLibrarySidebarAndDirectories(t *testing.T) {
 	if len(a.media.stack) != 3 || !tt.HasText("纸月亮") {
 		t.Fatalf("nested folder did not open: %v", tt.Texts())
 	}
+	click("返回")
+	if len(a.media.stack) != 2 || !tt.HasText("定格动画") || tt.HasText("纸月亮") {
+		t.Fatalf("the toolbar back button did not return to the parent directory: %v", tt.Texts())
+	}
+	click("定格动画")
 	click("返回到 动画电影")
 	if len(a.media.stack) != 2 || !tt.HasText("定格动画") || tt.HasText("纸月亮") {
 		t.Fatalf("parent breadcrumb did not return to the parent directory: %v", tt.Texts())

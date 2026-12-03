@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,8 +15,196 @@ import (
 	"time"
 
 	"github.com/arixbit/xiaomu-desktop/internal/mediaserver"
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
+
+func newMediaSeriesTestApp(t *testing.T, product mediaserver.Product, count, first int) *app {
+	t.Helper()
+	items := make([]json.RawMessage, count)
+	for i := range items {
+		n := i + 1
+		items[i] = fmt.Appendf(nil, `{"id":"ep-%d","type":"Episode","name":"片段 %d","seriesId":"series","seriesName":"示例剧","parentIndexNumber":1,"indexNumber":%d}`, n, n, n)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/Shows/series/Episodes":
+			_ = json.NewEncoder(w).Encode(map[string]any{"Items": items, "TotalRecordCount": count})
+		default:
+			for i, item := range items {
+				if r.URL.Path == fmt.Sprintf("/Users/user/Items/ep-%d", i+1) {
+					_, _ = w.Write(item)
+					return
+				}
+			}
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	a := &app{
+		autoNext: true,
+		open:     func(string) (*ui.VideoPlayer, error) { return ui.NewVideoPlayer(&timedVideo{}) },
+	}
+	t.Cleanup(a.close)
+	srv := savedMediaServer{ID: "server", BaseURL: server.URL, Product: string(product), UserID: "user", AccessToken: "fixture-token", DeviceID: "device"}
+	a.media.servers = []savedMediaServer{srv}
+	a.playMediaServerItem(srv, fmt.Sprintf("ep-%d", first), "示例剧", fmt.Sprintf("S01E%02d 片段 %d", first, first), "", srv.origin(), 0)
+	if a.player == nil || len(a.mediaPlayback.episodes) != count || !a.hasMediaSeries() {
+		t.Fatalf("failed to start media series: player=%v episodes=%d status=%q", a.player != nil, len(a.mediaPlayback.episodes), a.status)
+	}
+	return a
+}
+
+func TestMediaSeriesAutoNext(t *testing.T) {
+	t.Run("Jellyfin natural end", func(t *testing.T) {
+		a := newMediaSeriesTestApp(t, mediaserver.ProductJellyfin, 2, 1)
+		p := a.player
+		p.Seek(p.Duration())
+		a.advanceEpisode(p, time.Now())
+		if a.playingMediaItem != "ep-2" || a.player == p || a.autoNextPending {
+			t.Fatalf("natural end did not start the next episode: %q", a.playingMediaItem)
+		}
+		if len(a.history.entries) != 1 || !a.history.entries[0].finished() || a.history.entries[0].VideoID != "ep-1" {
+			t.Fatalf("completed episode history = %+v", a.history.entries)
+		}
+		a.player.Seek(a.player.Duration())
+		a.advanceEpisode(a.player, time.Now())
+		if a.playingMediaItem != "ep-2" || a.autoNextPending {
+			t.Fatal("last episode advanced past the end of the series")
+		}
+	})
+	t.Run("Emby countdown and play now", func(t *testing.T) {
+		a := newMediaSeriesTestApp(t, mediaserver.ProductEmby, 2, 1)
+		p := a.player
+		p.Seek(p.Duration() - upNextWindow)
+		tt := ui.NewTester(a.view, 1120, 760)
+		if !tt.HasText("8 秒后播放 S01E02 片段 2") {
+			t.Fatalf("countdown missing: %v", tt.Texts())
+		}
+		if err := tt.Click("立即播放"); err != nil {
+			t.Fatal(err)
+		}
+		if a.playingMediaItem != "ep-2" || a.player == p || a.autoNextPending {
+			t.Fatalf("play now did not advance: %q", a.playingMediaItem)
+		}
+		for _, e := range a.history.entries {
+			if e.VideoID == "ep-1" && e.finished() {
+				return
+			}
+		}
+		t.Fatalf("play now lost completion: %+v", a.history.entries)
+	})
+}
+
+func TestMediaSeriesRemoteCommands(t *testing.T) {
+	a := newMediaSeriesTestApp(t, mediaserver.ProductEmby, 2, 1)
+	fake := &recordingNowPlaying{}
+	a.nowPlaying = fake
+	a.observeNowPlaying()
+	const both = mygo.MediaNext | mygo.MediaPrevious
+	if commands := fake.info.Commands & both; commands != mygo.MediaNext {
+		t.Fatalf("first episode commands = %v", commands)
+	}
+	a.handleMediaCommand(mygo.MediaNext, 0)
+	if a.playingMediaItem != "ep-2" || fake.info.Commands&both != mygo.MediaPrevious {
+		t.Fatalf("system next: episode=%q commands=%v", a.playingMediaItem, fake.info.Commands)
+	}
+	a.handleMediaCommand(mygo.MediaPrevious, 0)
+	if a.playingMediaItem != "ep-1" || fake.info.Commands&both != mygo.MediaNext {
+		t.Fatalf("system previous: episode=%q commands=%v", a.playingMediaItem, fake.info.Commands)
+	}
+	a.media.servers[0].UserID = "other-account"
+	a.observeNowPlaying()
+	a.handleMediaCommand(mygo.MediaNext, 0)
+	if a.playingMediaItem != "ep-1" || fake.info.Commands&both != 0 {
+		t.Fatalf("system commands survived account change: episode=%q commands=%v", a.playingMediaItem, fake.info.Commands)
+	}
+}
+
+func TestMediaSeriesPlayerPanelAndActions(t *testing.T) {
+	a := newMediaSeriesTestApp(t, mediaserver.ProductJellyfin, 40, 30)
+	a.setFullScreen(true)
+	tt := ui.NewTester(a.view, 1120, 760)
+	if err := tt.Click("选集"); err != nil {
+		t.Fatal(err)
+	}
+	currentLabel := "正在播放 S01E30 片段 30"
+	if _, ok := tt.Find(currentLabel); !ok {
+		t.Fatalf("opening the list did not reveal the playing episode: %v", tt.Texts())
+	}
+	a.mediaPlayback.list.ScrollTo(0, ui.Start)
+	tt.Frame()
+	if first, _ := a.mediaPlayback.list.Visible(); first != 0 {
+		t.Fatalf("list did not scroll away from the playing episode: first=%d", first)
+	}
+	tt.Move(380, 390)
+	tt.Advance(playerOverlayIdle + time.Second)
+	if a.panelWasShown {
+		t.Fatal("fullscreen panel did not hide")
+	}
+	tt.Move(390, 390)
+	if _, ok := tt.Find(currentLabel); !ok {
+		t.Fatalf("returning to the list did not reveal the playing episode: %v", tt.Texts())
+	}
+	if err := tt.Click("自动下一集"); err != nil {
+		t.Fatal(err)
+	}
+	p := a.player
+	p.Seek(p.Duration())
+	a.advanceEpisode(p, time.Now())
+	if a.autoNext || a.player != p {
+		t.Fatal("the episode panel did not turn off auto-next")
+	}
+	a.toggleLoop(a.player)
+	if !a.playerExtra.loop || a.playerOSD.text != "单集循环已开" {
+		t.Fatalf("series loop label = %q", a.playerOSD.text)
+	}
+	if got := a.currentPlaybackTitle(); got != "示例剧 · S01E30 片段 30" {
+		t.Fatalf("screenshot title = %q", got)
+	}
+}
+
+func TestOpenMediaEpisodePanelFollowsPlayback(t *testing.T) {
+	a := newMediaSeriesTestApp(t, mediaserver.ProductJellyfin, 40, 30)
+	tt := ui.NewTester(a.view, 1120, 760)
+	if err := tt.Click("选集"); err != nil {
+		t.Fatal(err)
+	}
+	lastEpisodeKey := a.panelLastEpisodeKey
+	if lastEpisodeKey == "" {
+		t.Fatal("the open panel did not track the playing episode")
+	}
+	for _, change := range []struct {
+		name string
+		play func()
+		want int
+	}{
+		{"next button", func() {
+			if err := tt.Click("下一集"); err != nil {
+				t.Fatal(err)
+			}
+		}, 31},
+		{"previous media key", func() { a.handleMediaCommand(mygo.MediaPrevious, 0) }, 30},
+		{"auto-next", func() { a.player.Seek(a.player.Duration()) }, 31},
+	} {
+		a.mediaPlayback.list.ScrollTo(0, ui.Start)
+		tt.Frame()
+		if _, last := a.mediaPlayback.list.Visible(); last >= a.currentMediaEpisodeIndex() {
+			t.Fatalf("%s: list did not stay scrolled away from the current episode", change.name)
+		}
+		change.play()
+		tt.Frame()
+		first, last := a.mediaPlayback.list.Visible()
+		index := change.want - 1
+		if !a.panelOpen || a.currentMediaEpisodeIndex() != index || index < first || index > last {
+			t.Fatalf("%s: panel open=%v, playing=%q, visible rows=%d–%d, want episode %d visible", change.name, a.panelOpen, a.playingMediaItem, first, last, change.want)
+		}
+		if key := a.panelLastEpisodeKey; key == "" || key == lastEpisodeKey {
+			t.Fatalf("%s: the open panel did not track the new episode", change.name)
+		}
+		lastEpisodeKey = a.panelLastEpisodeKey
+	}
+}
 
 func TestMediaPosterRequestUsesHeaderNotURL(t *testing.T) {
 	const token = "poster-test-token"

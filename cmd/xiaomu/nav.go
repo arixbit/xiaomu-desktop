@@ -131,7 +131,10 @@ func (a *app) push(kind routeKind) {
 	}
 }
 
-// pop leaves the page on show, stopping the work only that page needed.
+func (a *app) canGoBack() bool {
+	return len(a.nav) > 1 || a.route() == routeMedia && len(a.media.stack) > 1
+}
+
 // goBack moves up one media-library folder, or leaves the current page.
 func (a *app) goBack() {
 	if a.route() == routeMedia && a.mediaBackTo(len(a.media.stack)-2) {
@@ -140,6 +143,7 @@ func (a *app) goBack() {
 	a.pop()
 }
 
+// pop leaves the page on show, stopping the work only that page needed.
 func (a *app) pop() {
 	if len(a.nav) <= 1 {
 		return
@@ -672,7 +676,7 @@ func (a *app) toolbar(c *ui.Context, m toolbarMetrics) {
 		}
 		bar.Children(func() {
 			ui.Row(c).Width(m.navWidth).MinWidth(0).Gap(10).AlignItems(ui.Center).Children(func() {
-				if len(a.nav) > 1 {
+				if a.canGoBack() {
 					p := paletteFor(c)
 					backBtn := glassButton(c.Key("toolbar-back"), "").Size(34, 34).Radius(9).Padding(0).Center().
 						Label("返回").Tooltip("返回上一页 (Esc)").Transition(transBackButton)

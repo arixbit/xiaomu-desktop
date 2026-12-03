@@ -61,8 +61,7 @@ func (a *app) handleKeyboard(c *ui.Context) {
 		a.failureUI.copyFailed = false
 		return
 	}
-	canGoBack := len(a.nav) > 1 || a.route() == routeMedia && len(a.media.stack) > 1
-	if a.player == nil && canGoBack && c.Shortcut(0, ui.KeyEscape) && !c.ShortcutRepeated() {
+	if a.player == nil && a.canGoBack() && c.Shortcut(0, ui.KeyEscape) && !c.ShortcutRepeated() {
 		// Outside the player, Escape goes back a page: from a search or a
 		// title to the page it came from. A dialog or a suggestions popup
 		// takes the key first, and a text field keeps it, as before.
