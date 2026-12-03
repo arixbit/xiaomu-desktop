@@ -3,7 +3,6 @@ name: ci
 on:
   push:
     branches: [main]
-    tags: ['**']
   pull_request:
 
 permissions:
@@ -44,9 +43,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
         suite: [player, playlist, remaining]
         include:
+          # Keep macOS to one runner so hosted arm64 capacity limits do not abandon jobs.
+          - os: macos-latest
+            suite: all
           - os: windows-latest
             suite: windows
           - os: windows-11-arm
@@ -81,12 +83,13 @@ jobs:
           playlist='^Test(Floating|Local|Live)'
           # The complement also covers new tests, examples and fuzz seeds.
           case "$SUITE" in
+            all)       set -- ;;
             player)    set -- -run "$player" ;;
             playlist)  set -- -run "$playlist" ;;
             remaining) set -- -skip "$player|$playlist" ;;
             *) exit 1 ;;
           esac
-          go test -race -vet=off -count=1 -timeout 20m "$@" ./...
+          go test -race -vet=off -count=1 -timeout 30m "$@" ./...
       - name: Test
         if: runner.os == 'Windows'
         run: go test -vet=off -count=1 ./...
