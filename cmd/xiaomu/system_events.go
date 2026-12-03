@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -108,19 +109,27 @@ func discoverSiblingSubtitles(videoPath string) []string {
 
 // deferUntilReady runs fn once the window exists. Events arriving before
 // that (launch file / launch URL) wait in a.pending and run in order.
+// On macOS the window may be hidden (close-to-hide); show it first so a
+// file or link is never handled invisibly.
 func (a *app) deferUntilReady(fn func()) {
 	if a.closed {
 		return
 	}
 	if a.window != nil {
+		run := func() {
+			if runtime.GOOS == "darwin" {
+				a.showMainWindow()
+			}
+			fn()
+		}
 		if a.dispatch != nil {
 			a.dispatch(func() {
 				if !a.closed {
-					fn()
+					run()
 				}
 			})
 		} else {
-			fn()
+			run()
 		}
 		return
 	}
