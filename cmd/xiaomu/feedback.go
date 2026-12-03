@@ -309,19 +309,19 @@ func (a *app) upNextTarget(p mediaPlayer) (nextName string, playNext func(), rem
 	if dur <= 15*time.Second {
 		return "", nil, 0, false
 	}
+	endTarget := dur
+	if key, _ := a.activeSkipKey(); key != "" {
+		if rule := a.seriesSkips.get(key); rule.fits(dur) && rule.Ending > 0 {
+			endTarget = dur - time.Duration(rule.Ending)*time.Second
+		}
+	}
+	rem := endTarget - p.Position()
+	if rem <= 0 || rem > upNextWindow {
+		return "", nil, 0, false
+	}
 	if a.playingFile {
 		nextPath, hasNext := a.nextLocalFile()
 		if !hasNext {
-			return "", nil, 0, false
-		}
-		endTarget := dur
-		if key, _ := a.activeSkipKey(); key != "" {
-			if rule := a.seriesSkips.get(key); rule.fits(dur) && rule.Ending > 0 {
-				endTarget = dur - time.Duration(rule.Ending)*time.Second
-			}
-		}
-		rem := endTarget - p.Position()
-		if rem <= 0 || rem > upNextWindow {
 			return "", nil, 0, false
 		}
 		nextIdx := a.localPlaylistIdx + 1
@@ -331,26 +331,18 @@ func (a *app) upNextTarget(p mediaPlayer) (nextName string, playNext func(), rem
 			a.playLocalPlaylistIndex(nextIdx)
 		}, rem, true
 	}
-	if !a.hasEpisodes() || (a.panelChoice != nil && a.panelOpen) {
+	if a.hasMediaSeries() {
+		next, ok := a.adjacentMediaEpisodeIndex(1)
+		if !ok {
+			return "", nil, 0, false
+		}
+		_, label := mediaHistoryTitle(a.mediaPlayback.episodes[next])
+		return label, func() { a.playMediaEpisode(next, true) }, rem, true
+	}
+	lineName, nextEp, ok := a.nextEpisode()
+	if !ok || (a.panelChoice != nil && a.panelOpen) {
 		return "", nil, 0, false
 	}
-	src, ep, found := a.currentEpisode()
-	if !found {
-		return "", nil, 0, false
-	}
-	episodes := a.title.detail.Sources[src].Episodes
-	if ep+1 >= len(episodes) {
-		return "", nil, 0, false
-	}
-	endTarget := dur
-	if rule := a.seriesSkips.get(a.title.name); rule.fits(dur) && rule.Ending > 0 {
-		endTarget = dur - time.Duration(rule.Ending)*time.Second
-	}
-	rem := endTarget - p.Position()
-	if rem <= 0 || rem > upNextWindow {
-		return "", nil, 0, false
-	}
-	lineName, nextEp := a.title.detail.Sources[src].Name, episodes[ep+1]
 	return nextEp.Name, func() {
 		a.recordEpisodeCompletion(p)
 		a.autoNextPending = true

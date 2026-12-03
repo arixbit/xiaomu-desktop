@@ -386,7 +386,7 @@ func (a *app) resetVideoRotation(p mediaPlayer) {
 }
 
 func (a *app) isSingleVideo() bool {
-	return !a.hasMultipleEpisodes() && !a.hasLocalPlaylist()
+	return !a.hasMultipleEpisodes() && !a.hasLocalPlaylist() && !a.hasMediaSeries()
 }
 
 func (a *app) toggleLoop(p mediaPlayer) {
@@ -607,6 +607,8 @@ func (a *app) currentPlaybackTitle() string {
 		return strings.TrimSuffix(a.playingName, filepath.Ext(a.playingName))
 	case a.playingLive && a.live.playingChannel >= 0 && a.live.playingChannel < len(a.live.channels):
 		return a.live.channels[a.live.playingChannel].Name
+	case a.playingMedia && a.playingName != "":
+		return a.playingName
 	case !a.playingDirect && a.title != nil && a.title.name != "":
 		if a.playingEpisode != "" {
 			return a.title.name + "-" + a.playingEpisode

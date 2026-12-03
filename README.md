@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  小幕是一款原生桌面播放器，macOS 和 Windows 都能用。不导入任何片源也能直接播放本地视频；导入自备的 TVBox 配置和 IPTV 列表后，可以跨站搜索、选集播放，播放中随时换源。小幕不内置片源或默认配置，片源由使用者自己提供。
+  小幕是一款原生桌面播放器，macOS、Windows 和 Linux 都能用。不导入任何片源也能直接播放本地视频或连接自己的 Emby / Jellyfin 媒体库；导入自备的 TVBox 配置和 IPTV 列表后，可以跨站搜索、选集播放，播放中随时换源。小幕不内置片源或默认配置，片源由使用者自己提供。
 </p>
 
 <p align="center">
@@ -31,28 +31,29 @@
 ## 功能
 
 - **本地视频**　双击、拖入或 `⌘O` 打开，MKV、MP4、MOV 等全格式硬解，自动匹配字幕和弹幕，同目录自动连播。
+- **私人媒体库**　直连你自己的 Emby / Jellyfin 服务器，浏览海报目录与原文件直播，支持弹幕、剧集连播与账号隔离续播。
 - **跨站搜索**　`⌘K` 输入片名，多来源同名影片合并显示，失效站点自动过滤。
 - **播放中换源**　不退出播放页切换线路，同集自动续上进度。
-- **弹幕**　`D` 键开关，60fps 渲染，本地视频也能自动匹配。
+- **弹幕**　`D` 键开关，60fps 渲染，本地视频和 Emby / Jellyfin 影片都能自动匹配。
 - **字幕与音轨**　多音轨切换、外挂字幕、偏移与在线匹配。
 - **网盘与 AList**　粘贴分享链接或接入 AList，拉取原画直链。
 - **IPTV 直播**　M3U/TXT 频道表，节目单、收藏、回看。
 - **追剧提醒**　新集系统通知，片头片尾跳过按剧设置。
 
-**快速上手**　在首页点「打开本地视频」选择文件，无需配置。使用自备片源时，导入配置地址，再搜索片名并选集播放。
+**快速上手**　在首页点「打开本地视频」或「连接 Emby / Jellyfin」即可开始播放，无需导入片源。使用自备片源时，导入配置地址，再搜索片名并选集播放。
 
 ## 下载与安装
 
-v0.10.4 支持在「片源管理」保存和切换多套点播配置或直播源，并修复 macOS 和 Windows 的迷你小窗布局与追剧进度条。macOS 按芯片提供 `arm64` / `amd64` 单架构 DMG 与 ZIP。Windows 提供 `x64` 与 `ARM64` 安装包，均内置对应架构的 `mpv-2.dll`。`v0.3.0–v0.9.7` 老版 macOS 仍可通过桥接清单自动两跳升级。下载页附有 `SHA256SUMS` 校验文件。[最新版下载](https://github.com/arixbit/xiaomu-desktop/releases/latest) · [v0.10.4 版本说明](docs/releases/v0.10.4.md)
+v0.11.0 正式支持直连你自己的 Emby / Jellyfin 私人媒体库（海报目录浏览、原文件直播、弹幕精准匹配、剧集自动连播与账号隔离续播），同时优化首页与媒体库滚动加载体验，并将底层 MyGo 框架升级至 `v0.11.1`。macOS 按芯片提供 `arm64` / `amd64` 单架构 DMG 与 ZIP。Windows 提供 `x64` 与 `ARM64` 安装包，均内置对应架构的 `mpv-2.dll`。`v0.3.0–v0.9.7` 老版 macOS 仍可通过桥接清单自动两跳升级。下载页附有 `SHA256SUMS` 校验文件。[最新版下载](https://github.com/arixbit/xiaomu-desktop/releases/latest) · [v0.11.0 版本说明](docs/releases/v0.11.0.md)
 
 ### macOS
 
-1. Apple Silicon（M 系列）下载 `xiaomu-0.10.4-arm64.dmg` 或 `xiaomu-0.10.4-macos-arm64.zip`，Intel 下载 `xiaomu-0.10.4-amd64.dmg` 或 `xiaomu-0.10.4-macos-amd64.zip`。打开 DMG 或解压 ZIP 后，将 `Xiaomu.app` 移到“应用程序”。
+1. Apple Silicon（M 系列）下载 `xiaomu-0.11.0-arm64.dmg` 或 `xiaomu-0.11.0-macos-arm64.zip`，Intel 下载 `xiaomu-0.11.0-amd64.dmg` 或 `xiaomu-0.11.0-macos-amd64.zip`。打开 DMG 或解压 ZIP 后，将 `Xiaomu.app` 移到“应用程序”。
 2. 本版使用本地签名，尚无 Developer ID 签名及 Apple 公证。首次打开如被系统拦截，请在确认下载来源后，到“系统设置 → 隐私与安全性”选择“仍要打开”。也可以在终端执行 `xattr -d com.apple.quarantine /Applications/Xiaomu.app` 去掉隔离标记，之后双击即可打开；这会跳过 Gatekeeper 的首次检查，只在你信任下载来源时使用。
 
 ### Windows
 
-在 GitHub Releases 按架构下载 `xiaomu-setup-0.10.4-amd64.exe`（Windows x64）或 `xiaomu-setup-0.10.4-arm64.exe`（Windows ARM64），均内置对应架构的 `mpv-2.dll`。按提示安装到当前用户目录，无需管理员权限。安装包未做 Authenticode 签名，首次打开时 SmartScreen 可能提示未知发布者。
+在 GitHub Releases 按架构下载 `xiaomu-setup-0.11.0-amd64.exe`（Windows x64）或 `xiaomu-setup-0.11.0-arm64.exe`（Windows ARM64），均内置对应架构的 `mpv-2.dll`。按提示安装到当前用户目录，无需管理员权限。安装包未做 Authenticode 签名，首次打开时 SmartScreen 可能提示未知发布者。
 
 ### Linux
 

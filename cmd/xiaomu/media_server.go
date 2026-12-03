@@ -512,6 +512,11 @@ func (a *app) openMediaItem(it mediaserver.Item) {
 }
 
 func (a *app) playMediaServerItem(srv savedMediaServer, itemID, name, episode, pic, origin string, at time.Duration) {
+	stopAutoNext := func() {
+		if a.autoNextPending {
+			a.autoNextPending, a.autoNextCanceled = false, true
+		}
+	}
 	a.run(jobPlay, "准备播放", func(ctx context.Context) (jobResult, error) {
 		play, err := mediaserver.DirectPlay(ctx, srv.session(), itemID)
 		if err != nil {
@@ -524,13 +529,14 @@ func (a *app) playMediaServerItem(srv savedMediaServer, itemID, name, episode, p
 				a.playingMediaUser == srv.UserID && play.Item.Type == "Episode" && play.Item.SeriesID != "" && previous.item.SeriesID == play.Item.SeriesID
 			panelOpen, panelTouched := a.panelOpen, a.panelTouched
 			if replacing {
-				if a.player.Ready() && a.player.Err() == nil && a.resumeAt == 0 {
+				if !a.autoNextPending && a.player.Ready() && a.player.Err() == nil && a.resumeAt == 0 {
 					a.history.noted = time.Time{}
 					a.recordHistory(a.player, time.Now())
 				}
 				a.flushHistory()
 			}
 			if !a.openPlaybackURL(play.URL, play.Headers, replacing) {
+				stopAutoNext()
 				return
 			}
 			a.history.noted = time.Time{}
@@ -565,6 +571,7 @@ func (a *app) playMediaServerItem(srv savedMediaServer, itemID, name, episode, p
 			}
 		}}, nil
 	}, func(err error) {
+		stopAutoNext()
 		a.status = jobError("播放", err)
 	})
 }
@@ -583,7 +590,7 @@ func (a *app) resumeMedia(e historyEntry) {
 	if !e.finished() && e.Position > 0 {
 		at = time.Duration(e.Position * float64(time.Second))
 	}
-	a.playMediaServerItem(srv, e.VideoID, e.Name, e.Episode, e.Pic, e.Origin, at)
+	a.playMediaServerItem(srv, e.VideoID, e.Name, e.Episode, stampMediaPosterURL(e.Pic, srv.ID), e.Origin, at)
 }
 
 func (a *app) hasMediaSeries() bool {
@@ -594,6 +601,15 @@ func (a *app) currentMediaEpisodeIndex() int {
 	return slices.IndexFunc(a.mediaPlayback.episodes, func(it mediaserver.Item) bool {
 		return it.ID == a.playingMediaItem
 	})
+}
+
+func (a *app) adjacentMediaEpisodeIndex(offset int) (int, bool) {
+	if _, ok := a.playingMediaAccount(); !ok {
+		return -1, false
+	}
+	current := a.currentMediaEpisodeIndex()
+	next := current + offset
+	return next, current >= 0 && next >= 0 && next < len(a.mediaPlayback.episodes)
 }
 
 func (a *app) playingMediaAccount() (savedMediaServer, bool) {
@@ -627,7 +643,7 @@ func (a *app) loadMediaEpisodes() {
 	})
 }
 
-func (a *app) playMediaEpisode(index int) {
+func (a *app) playMediaEpisode(index int, automatic bool) {
 	episodes := a.mediaPlayback.episodes
 	if !a.hasMediaSeries() || index < 0 || index >= len(episodes) || a.running(jobPlay) {
 		return
@@ -644,6 +660,13 @@ func (a *app) playMediaEpisode(index int) {
 	name, episode := mediaHistoryTitle(it)
 	if it.SeriesName == "" {
 		name = a.playingMediaName
+	}
+	if automatic {
+		if duration := a.player.Duration().Seconds(); duration > 0 {
+			a.noteMediaPlayback(duration, duration, time.Now())
+			a.flushHistory()
+		}
+		a.autoNextPending = true
 	}
 	a.playMediaServerItem(srv, it.ID, name, episode, stampMediaPosterURL(it.ImageURL, srv.ID), srv.origin(), 0)
 }

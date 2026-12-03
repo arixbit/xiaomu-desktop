@@ -290,6 +290,13 @@ func (s *localPosterState) rememberImage(name string, src ui.ImageSource) {
 }
 
 func (a *app) historyPoster(c *ui.Context, e historyEntry) ui.ImageSource {
+	if e.isMedia() {
+		srv, ok := a.mediaServerForHistory(e)
+		if !ok {
+			return nil
+		}
+		return a.poster(c, stampMediaPosterURL(e.Pic, srv.ID))
+	}
 	if !e.isLocal() {
 		return a.poster(c, e.Pic)
 	}
