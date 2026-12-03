@@ -116,14 +116,16 @@ type mediaServerUI struct {
 	addErr     string
 	replaceID  string
 
-	activeID string
-	stack    []mediaCrumb
-	items    []mediaserver.Item
-	total    int
-	start    int
-	err      string
-	selected int
-	grid     ui.GridState
+	activeID    string
+	stack       []mediaCrumb
+	items       []mediaserver.Item
+	next        int
+	requested   bool
+	err         string
+	selected    int
+	grid        ui.GridState
+	scroll      ui.ScrollState
+	layoutItems int
 }
 
 func mediaServersPath() (string, error) {
@@ -414,7 +416,6 @@ func (a *app) openMediaServer(id string) {
 	}
 	a.media.activeID = id
 	a.media.stack = []mediaCrumb{{Title: srv.displayName(), Sort: mediaserver.SortName}}
-	a.media.start = 0
 	if a.route() != routeMedia {
 		a.push(routeMedia)
 	}
@@ -426,6 +427,8 @@ func (a *app) closeMediaBrowse() {
 	a.media.activeID = ""
 	a.media.stack = nil
 	a.media.items = nil
+	a.media.next = 0
+	a.media.requested = false
 	a.media.err = ""
 }
 
@@ -434,7 +437,6 @@ func (a *app) mediaBackTo(index int) bool {
 		return false
 	}
 	a.media.stack = a.media.stack[:index+1]
-	a.media.start = 0
 	a.clearArmed()
 	a.loadMediaBrowse()
 	return true
@@ -442,45 +444,44 @@ func (a *app) mediaBackTo(index int) bool {
 
 func (a *app) loadMediaBrowse() {
 	m := &a.media
-	m.items, m.total, m.err, m.selected = nil, 0, "", -1
+	m.items, m.next, m.layoutItems, m.selected = nil, 0, 0, -1
+	m.scroll.Y = 0
 	m.grid.ScrollTo(0, ui.Start)
+	a.readMediaPage()
+}
+
+func (a *app) readMediaPage() {
+	m := &a.media
 	srv, ok := a.mediaServer(a.media.activeID)
-	if !ok || len(a.media.stack) == 0 {
-		a.media.err = "这台服务器已移除"
+	if !ok || len(m.stack) == 0 {
+		a.cancelJob(jobSite)
+		m.requested, m.err = false, "这台服务器已移除"
 		return
 	}
-	crumb := a.media.stack[len(a.media.stack)-1]
-	start := a.media.start
-	active := srv.ID
-	a.run(jobSite, "读取媒体库", func(ctx context.Context) (jobResult, error) {
-		var (
-			items []mediaserver.Item
-			total int
-			err   error
-		)
+	crumb := m.stack[len(m.stack)-1]
+	start := m.next
+	label := "读取媒体库"
+	if start > 0 {
+		label = "加载更多"
+	}
+	m.requested, m.err = true, ""
+	a.run(jobSite, label, func(ctx context.Context) (jobResult, error) {
+		var page mediaserver.Page
+		var err error
 		if crumb.ID == "" {
-			items, err = mediaserver.Libraries(ctx, srv.session())
-			total = len(items)
+			page.Items, err = mediaserver.Libraries(ctx, srv.session())
 		} else {
-			var page mediaserver.Page
 			page, err = mediaserver.Children(ctx, srv.session(), crumb.ID, crumb.Sort, start, mediaPageSize)
-			items, total = page.Items, page.Total
 		}
 		if err != nil {
 			return jobResult{}, err
 		}
 		return jobResult{apply: func() {
-			if a.media.activeID != active {
-				return
-			}
-			a.media.items = items
-			a.media.total = total
+			m.items = append(m.items, page.Items...)
+			m.next, m.requested = page.Next, false
 		}}, nil
 	}, func(err error) {
-		if a.media.activeID != active {
-			return
-		}
-		a.media.err = jobError("读取媒体库", err)
+		m.requested, m.err = false, jobError(label, err)
 	})
 }
 
@@ -495,7 +496,6 @@ func (a *app) openMediaItem(it mediaserver.Item) {
 			title = "文件夹"
 		}
 		a.media.stack = append(a.media.stack, mediaCrumb{ID: it.ID, Title: title, Sort: sort})
-		a.media.start = 0
 		a.loadMediaBrowse()
 		return
 	}
@@ -794,40 +794,44 @@ func (a *app) mediaServerDialog(c *ui.Context) {
 func (a *app) mediaLibraryView(c *ui.Context) {
 	p := paletteFor(c)
 	m := &a.media
-	items := m.items
 	ui.Column(c).Fill().Gap(12).Children(func() {
 		if len(m.stack) > 1 {
 			a.mediaBreadcrumbs(c)
 			ui.Text(c, m.stack[len(m.stack)-1].Title).FontSize(17).Bold().SingleLine()
-			if !a.running(jobSite) && (m.start > 0 || m.start+len(items) < m.total) {
-				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, fmt.Sprintf("第 %d 页", m.start/mediaPageSize+1)).FontSize(12.5).TextColor(p.textMuted).Grow(1)
-					if glassButton(c, "上一页").Padding(5, 12).Disabled(m.start <= 0).Clicked() {
-						m.start = max(0, m.start-mediaPageSize)
-						a.loadMediaBrowse()
-					}
-					if glassButton(c, "下一页").Padding(5, 12).Disabled(m.start+len(items) >= m.total).Clicked() {
-						m.start += mediaPageSize
-						a.loadMediaBrowse()
-					}
-				})
+		}
+		items := m.items
+		loading := a.running(jobSite)
+		if !loading && m.requested {
+			m.requested, m.err = false, "已取消加载。"
+		}
+		if m.layoutItems != len(items) {
+			// TrackScroll supplies the new limit when it lays out the grid.
+			m.layoutItems, m.scroll.MaxY = len(items), -1
+		}
+		if m.next > 0 && !loading && m.err == "" {
+			if len(items) == 0 || (m.scroll.MaxY >= 0 && m.scroll.MaxY-m.scroll.Y <= 1) {
+				a.readMediaPage()
+				loading = true
+				c.AnimationFrame()
+			} else if m.scroll.MaxY < 0 {
+				c.AnimationFrame()
 			}
 		}
 		if len(items) == 0 {
-			if a.running(jobSite) {
+			if loading {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					loadingIndicator(c, 14, p.textMuted)
 					ui.Text(c, "正在读取媒体库…").FontSize(13).TextColor(p.textMuted)
 				})
 				return
 			}
-			title, hint := "这里还没有影片", "这个目录里没有可浏览的视频。"
 			if m.err != "" {
-				title, hint = "没有读到内容", m.err
+				emptyStateWithAction(c, "没有读到内容", m.err, "重试", a.readMediaPage)
 			} else if len(m.stack) <= 1 {
-				title, hint = "没有可浏览的影视库", "音乐、照片和直播库不会出现在这里。"
+				emptyState(c, "没有可浏览的影视库", "音乐、照片和直播库不会出现在这里。")
+			} else {
+				emptyState(c, "这里还没有影片", "这个目录里没有可浏览的视频。")
 			}
-			emptyState(c, title, hint)
 			return
 		}
 		m.grid.Selected = &m.selected
@@ -855,11 +859,19 @@ func (a *app) mediaLibraryView(c *ui.Context) {
 			if card.Clicked() {
 				a.openMediaItem(item)
 			}
-		}).Gap(14).Padding(0, scrollGutter, 0, 0).ScrollbarStyle(appScrollbar).Grow(1).FillWidth()
+		}).Gap(14).Padding(0, scrollGutter, 0, 0).ScrollbarStyle(appScrollbar).Grow(1).FillWidth().TrackScroll(&m.scroll)
 		if grid.Submitted() && m.selected >= 0 && m.selected < len(items) {
 			item := items[m.selected]
 			m.selected = -1
 			a.openMediaItem(item)
+		}
+		if m.err != "" && !loading {
+			ui.Row(c.Key("media-page-error")).FillWidth().Gap(10).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				ui.Text(c, m.err).FontSize(13).TextColor(p.textMuted).SingleLine()
+				if glassButton(c, "重试").Padding(5, 12).Clicked() {
+					a.readMediaPage()
+				}
+			})
 		}
 	})
 }

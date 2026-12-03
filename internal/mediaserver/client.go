@@ -117,6 +117,7 @@ type Item struct {
 type Page struct {
 	Items []Item
 	Total int
+	Next  int // offset of the next page, or zero at the end
 }
 
 // Playback contains the item metadata and direct-play URL. Headers carry the token.
@@ -370,7 +371,7 @@ func Libraries(ctx context.Context, s Session) ([]Item, error) {
 	if err != nil {
 		return nil, err
 	}
-	items, _, err := c.items(ctx, s, "/Users/"+url.PathEscape(s.UserID)+"/Views", nil)
+	items, _, _, err := c.items(ctx, s, "/Users/"+url.PathEscape(s.UserID)+"/Views", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -414,14 +415,17 @@ func Children(ctx context.Context, s Session, parentID, sort string, start, limi
 	q.Set("EnableImageTypes", "Primary,Thumb,Backdrop")
 	q.Set("ImageTypeLimit", "1")
 	q.Set("EnableTotalRecordCount", "true")
-	items, total, err := c.items(ctx, s, "/Users/"+url.PathEscape(s.UserID)+"/Items", q)
+	items, total, count, err := c.items(ctx, s, "/Users/"+url.PathEscape(s.UserID)+"/Items", q)
 	if err != nil {
 		return Page{}, err
 	}
-	if total < start+len(items) {
-		total = start + len(items)
+	// StartIndex counts every server result, including entries we cannot show.
+	end := start + count
+	page := Page{Items: items, Total: max(total, start+len(items))}
+	if count > 0 && (end < total || (total == 0 && count >= limit)) {
+		page.Next = end
 	}
-	return Page{Items: items, Total: total}, nil
+	return page, nil
 }
 
 // SeriesEpisodes lists the playable episodes across the seasons of a series.
@@ -778,14 +782,14 @@ type rawItem struct {
 	MediaSources      []rawSource       `json:"mediasources"`
 }
 
-func (c *Client) items(ctx context.Context, s Session, path string, query url.Values) ([]Item, int, error) {
+func (c *Client) items(ctx context.Context, s Session, path string, query url.Values) (items []Item, total, count int, err error) {
 	var raw json.RawMessage
 	if err := c.do(ctx, s, http.MethodGet, path, query, nil, &raw); err != nil {
-		return nil, 0, err
+		return nil, 0, 0, err
 	}
 	list, total, err := decodeItemList(raw)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, 0, err
 	}
 	out := make([]Item, 0, len(list))
 	for _, one := range list {
@@ -795,10 +799,7 @@ func (c *Client) items(ctx context.Context, s Session, path string, query url.Va
 		}
 		out = append(out, it)
 	}
-	if total == 0 {
-		total = len(out)
-	}
-	return out, total, nil
+	return out, total, len(list), nil
 }
 
 func (c *Client) mapItem(raw rawItem) Item {
