@@ -108,9 +108,13 @@ type app struct {
 	linkAdvanced      bool
 	linkErr           string
 	closed            bool
-	persist           bool
-	dispatch          func(func())
-	availableUpdate   string
+	// quitting is set by OnBeforeQuit and cleared by OnQuitCanceled, so
+	// the macOS close-to-hide intercept lets a real quit close the
+	// window and run the cleanup in close.
+	quitting        bool
+	persist         bool
+	dispatch        func(func())
+	availableUpdate string
 
 	toast     toastFeedback
 	armed     armedConfirmState
@@ -494,6 +498,46 @@ func playbackHeaders(referer, ua string) map[string]string {
 	return h
 }
 
+// shouldHideOnClose reports whether closing the main window hides it
+// instead of closing: macOS keeps the app running with no window, but a
+// quit in progress must let the window close so the cleanup in close
+// runs and the process can exit.
+func shouldHideOnClose(goos string, quitting bool) bool {
+	return goos == "darwin" && !quitting
+}
+
+// shouldShowOnActivate reports whether re-activating the app (a Dock
+// icon click on macOS) brings the main window back: only when no window
+// is visible, which is the state close-to-hide leaves behind.
+func shouldShowOnActivate(goos string, hasVisibleWindows bool) bool {
+	return goos == "darwin" && !hasVisibleWindows
+}
+
+// showMainWindow brings the main window forward: Restore un-minimizes
+// it and Show shows and focuses it. A hidden window (macOS
+// close-to-hide) comes back with its page and state intact.
+func (a *app) showMainWindow() {
+	if w := a.window; w != nil {
+		w.Restore()
+		w.Show()
+	}
+}
+
+// pauseForWindowHide pauses playback and saves progress when the main
+// window hides instead of closing (macOS). The player and page state
+// stay, so showing the window again resumes where playback left off;
+// only the sound stops.
+func (a *app) pauseForWindowHide() {
+	if a.player != nil {
+		if a.player.Playing() {
+			a.player.Pause()
+		}
+		a.recordHistory(a.player, time.Now())
+	}
+	a.flushHistory()
+	a.syncNowPlayingState()
+}
+
 func main() {
 	// One instance only, before touching any state: a file opened with
 	// the app, or a xiaomu:// link clicked, while xiaomu runs must reach
@@ -529,9 +573,18 @@ func main() {
 	mygo.App.OnSecondInstance(func(args []string, workingDir string) {
 		// The forwarded file or link reaches OnOpenFile/OnOpenURL
 		// after this; bring the window forward first.
-		if w := a.window; w != nil {
-			w.Restore()
-			w.Focus()
+		a.showMainWindow()
+	})
+	// macOS close-to-hide: a quit closes every window through OnClose,
+	// so track it here — set before the windows close, cleared if the
+	// quit is canceled — and let the window close for real while it
+	// runs. Clicking the Dock icon with no visible window brings the
+	// hidden main window back.
+	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) { a.quitting = true })
+	mygo.App.OnQuitCanceled(func() { a.quitting = false })
+	mygo.App.OnActivate(func(hasVisibleWindows bool) {
+		if shouldShowOnActivate(runtime.GOOS, hasVisibleWindows) {
+			a.showMainWindow()
 		}
 	})
 	mygo.NowPlaying.OnCommand(func(cmd mygo.MediaCommand, position time.Duration) {
@@ -608,6 +661,22 @@ func main() {
 		// Library actions wait separately for the asynchronous restore.
 		a.drainPending()
 		win.OnClosed(a.close)
+		// macOS: Cmd+W, the red button and the Close menu item hide
+		// the window and keep the app in the Dock instead of
+		// quitting; the heavy cleanup in close runs only on a real
+		// quit (Cmd+Q), which OnBeforeQuit marks above. Playback
+		// pauses and saves progress on hide so no sound plays on
+		// in the background.
+		win.OnClose(func(e *mygo.CloseEvent) {
+			if !shouldHideOnClose(runtime.GOOS, a.quitting) {
+				return
+			}
+			e.PreventDefault()
+			win.Update(func() {
+				a.pauseForWindowHide()
+				win.Hide()
+			})
+		})
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
