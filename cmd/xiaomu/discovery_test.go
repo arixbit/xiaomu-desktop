@@ -260,9 +260,11 @@ func TestDoubanLoadMorePaginationRetryAndForceRefresh(t *testing.T) {
 	if !tt.HasText("经典一") || !tt.HasText("#1 · 豆瓣 9.7") || !tt.HasText("已显示 2 / 4") || !tt.HasText("加载更多") {
 		t.Fatalf("page 1 state wrong: %v", tt.Texts())
 	}
-	if err := tt.Click("加载更多"); err != nil {
-		t.Fatal(err)
+	poster, ok := tt.Find("经典一")
+	if !ok || a.discovery.top250.scroll.MaxY != 0 {
+		t.Fatal("expected a visible, non-scrolling first page")
 	}
+	tt.Scroll(poster.X+poster.W/2, poster.Y+poster.H/2, 0, 300)
 	// Failing page 2 keeps page 1 intact and offers a retry for page 2.
 	if len(a.discovery.top250.feed.Subjects) != 2 || !a.discovery.top250.moreFailed || !tt.HasText("加载更多失败，可重试。") {
 		t.Fatalf("failed page 2 broke state: len=%d moreFailed=%v texts=%v", len(a.discovery.top250.feed.Subjects), a.discovery.top250.moreFailed, tt.Texts())

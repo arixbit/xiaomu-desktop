@@ -13,18 +13,17 @@ import (
 )
 
 type discoveryList struct {
-	feed           douban.Feed
-	loading        bool
-	loadingMore    bool
-	moreFailed     bool
-	waitScrollGrow bool
-	lastMaxY       float32
-	message        string
-	selected       int
-	grid           ui.GridState
-	scroll         ui.ScrollState
-	cancel         context.CancelFunc
-	gen            uint64
+	feed        douban.Feed
+	loading     bool
+	loadingMore bool
+	moreFailed  bool
+	lastScrollY float32
+	message     string
+	selected    int
+	grid        ui.GridState
+	scroll      ui.ScrollState
+	cancel      context.CancelFunc
+	gen         uint64
 }
 
 const discoveryAutoLoadMargin = 280
@@ -125,7 +124,7 @@ func (a *app) loadDiscoveryTab(force bool) {
 	}
 	list.gen++
 	gen := list.gen
-	list.loading, list.loadingMore, list.moreFailed, list.waitScrollGrow, list.message, list.selected = true, false, false, false, "", -1
+	list.loading, list.loadingMore, list.moreFailed, list.message, list.selected = true, false, false, "", -1
 	if force {
 		list.scroll.Y = 0
 	}
@@ -173,7 +172,6 @@ func (a *app) loadDiscoveryTab(force bool) {
 				return
 			}
 			list.feed = feed
-			list.waitScrollGrow = false
 			if cacheErr != nil {
 				list.message = "榜单已更新，本地缓存保存失败；重启后可重新加载。"
 			} else if force {
@@ -239,12 +237,7 @@ func (a *app) loadMoreDiscovery() {
 				list.message = "加载更多失败，可重试。"
 				return
 			}
-			prevCount := len(list.feed.Subjects)
 			list.feed = merged
-			if len(merged.Subjects) > prevCount && list.scroll.MaxY > 0 {
-				list.waitScrollGrow = true
-				list.lastMaxY = list.scroll.MaxY
-			}
 			if cacheErr != nil {
 				list.message = "已加载更多，本地缓存保存失败。"
 			}
@@ -452,7 +445,7 @@ func (a *app) homeView(c *ui.Context) {
 			}
 		})
 		ui.Box(c.Key("home-disc-host")).Label("首页推荐").FillWidth().Height(recommendationHeight).MinHeight(recommendationHeight).Clip().Children(func() {
-			ui.Column(c.Key("home-disc-tab-"+d.tab)).Fill().Gap(12).Transition(transTabPage).Children(func() {
+			ui.Column(c.Key("home-disc-tab-" + d.tab)).Fill().Gap(12).Transition(transTabPage).Children(func() {
 				if d.tab == "sites" {
 					a.feedView(c)
 				} else {
@@ -479,6 +472,7 @@ func discoveryBadge(kind douban.Kind, subject douban.Subject) string {
 // discoveryView is a Douban list. Douban names what is popular; choosing a
 // poster looks for the title in the user's own library.
 func (a *app) discoveryView(c *ui.Context) {
+	tab := a.discovery.tab
 	kind := a.discovery.currentKind()
 	list := a.discovery.listFor(kind)
 	p := paletteFor(c)
@@ -515,18 +509,20 @@ func (a *app) discoveryView(c *ui.Context) {
 			a.openTitleWithScore(subject.Title, subject.Cover, nil, subject.Rating)
 		}
 	}).Gap(14).Padding(0, scrollGutter, 0, 0).ScrollbarStyle(appScrollbar).Grow(1).FillWidth().TrackScroll(&list.scroll)
+	grid.HandleInput(func(event ui.InputEvent) bool {
+		if a.discovery.tab != tab || !scrollPastHomeListEnd(event, &list.scroll) || !list.canAutoLoadMore() {
+			return false
+		}
+		a.loadMoreDiscovery()
+		return true
+	})
 	// Arrows move the choice without opening it; a click or Enter opens it.
 	if grid.Submitted() && list.selected >= 0 && list.selected < len(list.feed.Subjects) {
 		subject := list.feed.Subjects[list.selected]
 		list.selected = -1
 		a.openTitleWithScore(subject.Title, subject.Cover, nil, subject.Rating)
 	}
-	// After a page appends, wait until layout actually expands MaxY for the
-	// new rows so the still-stale MaxY cannot immediately trigger another page.
-	if list.waitScrollGrow && list.scroll.MaxY > list.lastMaxY+1 {
-		list.waitScrollGrow = false
-	}
-	if shouldAutoLoadMore(list) {
+	if scrolledNearHomeListEnd(&list.scroll, &list.lastScrollY) && list.canAutoLoadMore() {
 		a.loadMoreDiscovery()
 	}
 	if list.loadingMore {
@@ -556,9 +552,19 @@ func (a *app) discoveryView(c *ui.Context) {
 	}
 }
 
-func shouldAutoLoadMore(list *discoveryList) bool {
-	if list.loading || list.loadingMore || list.moreFailed || list.waitScrollGrow || !list.feed.HasMore() {
-		return false
-	}
-	return list.scroll.MaxY > 0 && list.scroll.Y > 0 && list.scroll.MaxY-list.scroll.Y <= discoveryAutoLoadMargin
+func (list *discoveryList) canAutoLoadMore() bool {
+	return !list.loading && !list.loadingMore && !list.moreFailed && list.feed.HasMore()
+}
+
+func scrolledNearHomeListEnd(scroll *ui.ScrollState, lastY *float32) bool {
+	movedDown := scroll.Y > *lastY
+	*lastY = scroll.Y
+	return movedDown && scroll.MaxY > 0 && scroll.MaxY-scroll.Y <= discoveryAutoLoadMargin
+}
+
+// A deliberate downward scroll can request more even when the list fits in
+// the viewport or the previous page did not add another row.
+func scrollPastHomeListEnd(event ui.InputEvent, scroll *ui.ScrollState) bool {
+	return event.Kind == ui.InputScroll && !event.Momentum && event.Mods&(ui.Shift|ui.Ctrl) == 0 &&
+		event.DY > 0 && event.DY >= max(event.DX, -event.DX) && scroll.Y >= scroll.MaxY
 }

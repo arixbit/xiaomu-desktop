@@ -74,7 +74,7 @@ func TestHomeRecommendationsWithoutCategorySelection(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer s.Close()
-			page, err := Home(context.Background(), s, categories)
+			page, _, err := Home(context.Background(), s, categories)
 			if err != nil || len(page.Videos) != 1 || page.Videos[0].Name != "首页影片" {
 				t.Fatalf("home=%+v err=%v", page, err)
 			}
@@ -93,7 +93,7 @@ func TestHomeKeepsVideosReturnedWithCategories(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	page, err := Home(context.Background(), s, categories)
+	page, _, err := Home(context.Background(), s, categories)
 	if err != nil || len(page.Videos) != 1 || page.Videos[0].ID != "home" {
 		t.Fatalf("home=%+v err=%v", page, err)
 	}
