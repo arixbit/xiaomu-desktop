@@ -341,6 +341,45 @@ func smbLabel(servers []savedSMB, s savedSMB) string {
 	return label + " · " + strings.TrimSpace(s.User)
 }
 
+func smbSearchLabels(servers []savedSMB) map[string]string {
+	groups := make(map[string][]savedSMB)
+	for _, srv := range servers {
+		label := smbLabel(servers, srv)
+		groups[label] = append(groups[label], srv)
+	}
+	labels := make(map[string]string, len(servers))
+	for label, group := range groups {
+		for _, srv := range group {
+			labels[srv.ID] = label
+			if len(group) > 1 {
+				// Put the distinguishing part first on narrow poster cards.
+				labels[srv.ID] = smbSearchQualifier(group, srv) + " · " + label
+			}
+		}
+	}
+	return labels
+}
+
+func smbSearchQualifier(group []savedSMB, srv savedSMB) string {
+	qualifier := srv.Share
+	for _, other := range group {
+		if other.ID == srv.ID || !strings.EqualFold(other.Share, srv.Share) {
+			continue
+		}
+		qualifier = srv.Address + " / " + srv.Share
+		if sameSMBAddress(other.Address, srv.Address) {
+			account := srv.User
+			if account == "" {
+				account = "访客"
+			} else if srv.Domain != "" {
+				account = srv.Domain + "\\" + account
+			}
+			return account + " · " + qualifier
+		}
+	}
+	return qualifier
+}
+
 func (a *app) smbClient(id string) (*smb.Client, error) {
 	a.smb.mu.Lock()
 	defer a.smb.mu.Unlock()
@@ -1259,11 +1298,11 @@ func (a *app) smbWorksView(c *ui.Context) {
 			a.openSMBSeries(work)
 			return
 		}
-		a.playSMBFile(a.mustSMB(), work.Path, work.Title, "正片", work.Name, a.smbPoster(a.smb.activeID, work.Key), a.smbResumeAt(work.Path))
+		a.playSMBFile(a.mustSMB(), work.Path, work.Title, "正片", work.Name, a.smbPoster(a.smb.activeID, work.Key), a.smbResumeAt(a.smb.activeID, work.Path))
 	}
 	grid := ui.GridView(c, &m.grid, len(works), 152, 252, func(i int) {
 		work := works[i]
-		video := a.smbWorkVideo(work)
+		video := a.smbWorkVideo(a.smb.activeID, work)
 		card := a.videoCard(c, video, "", false).Label(video.Name).Tooltip(video.Name).Role(ui.RoleButton)
 		if card.Clicked() {
 			open(work)
@@ -1276,7 +1315,7 @@ func (a *app) smbWorksView(c *ui.Context) {
 	}
 }
 
-func (a *app) smbWorkVideo(work smb.Work) catalog.Video {
+func (a *app) smbWorkVideo(serverID string, work smb.Work) catalog.Video {
 	kind := "电影"
 	if work.Kind == smb.KindSeries {
 		kind = "剧集"
@@ -1284,7 +1323,7 @@ func (a *app) smbWorkVideo(work smb.Work) catalog.Video {
 	return catalog.Video{
 		ID:   catalog.ID(work.Key),
 		Name: work.Title,
-		Pic:  a.smbPoster(a.smb.activeID, work.Key),
+		Pic:  a.smbPoster(serverID, work.Key),
 		Year: work.Year,
 		Type: kind,
 	}
@@ -1296,6 +1335,10 @@ func (a *app) smbEpisodeView(c *ui.Context, key string) {
 		emptyState(c, "找不到这部剧", "刷新索引后再打开。")
 		return
 	}
+	a.smbEpisodeList(c, a.mustSMB(), work)
+}
+
+func (a *app) smbEpisodeList(c *ui.Context, srv savedSMB, work smb.Work) {
 	p := paletteFor(c)
 	ui.Text(c, fmt.Sprintf("%d 集", len(work.Episodes))).FontSize(12.5).TextColor(p.textMuted)
 	ui.Scroll(c).Key("smb-episodes").Grow(1).FillWidth().MinHeight(0).Gap(8).Padding(0, scrollGutter, 0, 0).ScrollbarStyle(appScrollbar).Children(func() {
@@ -1312,7 +1355,7 @@ func (a *app) smbEpisodeView(c *ui.Context, key string) {
 				ui.Text(c, label).FontSize(14).SingleLine().Grow(1).MinWidth(0)
 			})
 			if row.Clicked() {
-				a.openSMBEpisode(a.mustSMB(), work, episode, "", a.smbResumeAt(episode.Path), false)
+				a.openSMBEpisode(srv, work, episode, "", a.smbResumeAt(srv.ID, episode.Path), false)
 			}
 		}
 	})
@@ -1373,7 +1416,7 @@ func (a *app) smbFolderView(c *ui.Context) {
 				if meta.Series {
 					episode = meta.Label
 				}
-				a.playSMBFile(a.mustSMB(), path, title, episode, item.Name, "", a.smbResumeAt(path))
+				a.playSMBFile(a.mustSMB(), path, title, episode, item.Name, "", a.smbResumeAt(a.smb.activeID, path))
 			}
 		}
 	})
@@ -1407,8 +1450,8 @@ func (a *app) mustSMB() savedSMB {
 	return srv
 }
 
-func (a *app) smbResumeAt(path string) time.Duration {
-	key := smbHistoryKey(a.smb.activeID, path)
+func (a *app) smbResumeAt(serverID, path string) time.Duration {
+	key := smbHistoryKey(serverID, path)
 	for _, e := range a.history.entries {
 		if !e.isNAS() || e.dedupKey() != key || e.finished() || e.Position <= 0 {
 			continue

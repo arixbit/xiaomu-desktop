@@ -43,6 +43,7 @@ type app struct {
 	panUI         panUIState
 	media         mediaServerUI
 	smb           smbUI
+	privateSearch privateSearchUI
 	panLogin      *panLoginSession
 	startPanLogin func(pan.Provider, func())
 

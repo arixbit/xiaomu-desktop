@@ -507,12 +507,16 @@ func (a *app) openMediaItem(it mediaserver.Item) {
 		a.loadMediaBrowse()
 		return
 	}
-	if !it.Playable {
-		return
-	}
 	srv, ok := a.mediaServer(a.media.activeID)
 	if !ok {
 		a.status = "这台服务器已移除"
+		return
+	}
+	a.playMediaItem(srv, it)
+}
+
+func (a *app) playMediaItem(srv savedMediaServer, it mediaserver.Item) {
+	if !it.Playable {
 		return
 	}
 	name, episode := mediaHistoryTitle(it)

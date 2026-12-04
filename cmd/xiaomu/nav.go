@@ -3,6 +3,7 @@ package main
 import (
 	_ "embed"
 	"runtime"
+	"strings"
 
 	"github.com/egoist/mygo/plugins/updater"
 	"github.com/egoist/mygo/ui"
@@ -23,6 +24,7 @@ const (
 	routeSite
 	routeMedia
 	routeSMB
+	routePrivateSeries
 )
 
 var tabs = []struct {
@@ -164,7 +166,11 @@ func (a *app) pop() {
 		}
 	case routeSearch:
 		a.stopScan(&a.library.search)
+		a.library.stoppedResults = nil
 		a.browser.query = ""
+		a.stopPrivateSearch()
+		a.cancelJob(jobPlay)
+		a.privateSearch = privateSearchUI{}
 	case routeSite:
 		a.cancelJob(jobSite)
 		a.closeSite()
@@ -172,6 +178,12 @@ func (a *app) pop() {
 		a.closeMediaBrowse()
 	case routeSMB:
 		a.closeSMBBrowse()
+	case routePrivateSeries:
+		a.cancelJob(jobPrivateSeries)
+		a.cancelJob(jobPlay)
+		a.privateSearch.series = privateSearchResult{}
+		a.privateSearch.episodes = nil
+		a.privateSearch.seriesErr = ""
 	}
 	a.clearStatus()
 }
@@ -211,6 +223,8 @@ func (a *app) pageTitle() string {
 	switch a.route() {
 	case routeSearch:
 		return "搜索结果"
+	case routePrivateSeries:
+		return a.privateSearch.series.title()
 	case routeDetail:
 		return ""
 	case routeSite:
@@ -297,6 +311,8 @@ func (a *app) shell(c *ui.Context) {
 								a.mediaLibraryView(c)
 							case routeSMB:
 								a.smbLibraryView(c)
+							case routePrivateSeries:
+								a.privateSeriesView(c)
 							default:
 								a.homeView(c)
 							}
@@ -697,6 +713,10 @@ type toolbarMetrics struct {
 	searchWidth float32
 }
 
+func (a *app) showsLibrarySearch() bool {
+	return a.route() != routePrivateSeries && (a.library.root != nil || a.hasPrivateLibrary())
+}
+
 func (a *app) toolbarLayout(c *ui.Context) toolbarMetrics {
 	width, _ := c.Size()
 	sideW, _ := activeSidebarWidth(width)
@@ -712,7 +732,7 @@ func (a *app) toolbarLayout(c *ui.Context) toolbarMetrics {
 		searchLeft:  (contentWidth - searchWidth) / 2,
 		searchWidth: searchWidth,
 	}
-	if a.library.root != nil && a.route() != routeMedia {
+	if a.showsLibrarySearch() {
 		if compact {
 			m.height, m.searchTop, m.searchLeft, m.searchWidth = 92, 52, 0, contentWidth
 		} else {
@@ -747,7 +767,7 @@ func (a *app) toolbar(c *ui.Context, m toolbarMetrics) {
 				}
 			})
 		})
-		if a.library.root != nil && a.route() != routeMedia {
+		if a.showsLibrarySearch() {
 			// Keep the same parent at both sizes so editing and the popup
 			// survive resizing. Input sits above the draggable toolbar.
 			a.librarySearch(c).Absolute().Top(m.searchTop).Left(m.searchLeft).Width(m.searchWidth)
@@ -775,7 +795,7 @@ func (a *app) librarySearch(c *ui.Context) ui.Element {
 	p := paletteFor(c)
 	return ui.Box(c).Key("library-search").Height(40).Children(func() {
 		field := ui.Autocomplete(c, &a.browser.query, a.searchSuggestions()).Label("片名").Placeholder("搜索整个片库").
-			Fill().Padding(0, 54, 0, 38).FontSize(14).Radius(11).
+			Fill().Padding(0, 108, 0, 38).FontSize(14).Radius(11).
 			FocusBind(&a.searchFocused, true).Bind(&a.searchFocus)
 		borderTarget := p.borderControl
 		iconTarget := p.textMuted
@@ -794,14 +814,16 @@ func (a *app) librarySearch(c *ui.Context) ui.Element {
 		if field.Changed() {
 			a.focusSearchGrid = false
 		}
-		if field.Submitted() {
+		search := glassButton(c.Key("library-search-submit"), "搜索").Label("提交全库搜索").
+			Absolute().Right(6).Top(6).Size(54, 28).Radius(7).Padding(0).Disabled(strings.TrimSpace(a.browser.query) == "")
+		if field.Submitted() || search.Clicked() {
 			a.searchLibrary()
 		}
 		ui.Icon(c, librarySearchIcon).Size(16, 16).Absolute().Left(13).Top(12).
 			TextColor(field.AnimateColor("search-ico", iconTarget, animColor)).PassThrough()
 		if a.browser.query != "" {
 			clearBtn := ui.Button(c.Key("clear-search"), "×").Label("清空搜索").Tooltip("清空搜索").
-				Absolute().Right(9).Top(9).Size(22, 22).Radius(6).Padding(0).FontSize(14).
+				Absolute().Right(66).Top(9).Size(22, 22).Radius(6).Padding(0).FontSize(14).
 				Transition(transMicroBadge)
 			cBg, cFg := p.surfaceSubtle, p.textMuted
 			if clearBtn.Hovered() {
@@ -817,7 +839,7 @@ func (a *app) librarySearch(c *ui.Context) ui.Element {
 			}
 		} else if !a.searchFocused {
 			ui.Text(c.Key("search-shortcut-hint"), searchShortcutHint()).FontSize(11).TextColor(p.textFaint).
-				Absolute().Right(13).Top(12).Transition(transMicroBadge).PassThrough()
+				Absolute().Right(70).Top(12).Transition(transMicroBadge).PassThrough()
 		}
 	})
 }
