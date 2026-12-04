@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/arixbit/xiaomu-desktop/internal/danmaku"
+	"github.com/arixbit/xiaomu-desktop/internal/smb"
 	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 )
@@ -169,10 +170,18 @@ func (a *app) refreshDanmakuTrack() {
 }
 
 func (a *app) canUseDanmaku() bool {
-	return a.hasEpisodes() || a.playingFile || a.playingMedia
+	return a.hasEpisodes() || a.playingFile || a.playingMedia || a.playingSMB
 }
 
 func (a *app) danmakuTargetMeta() (title, year string, episode int) {
+	if a.playingSMB {
+		meta := smb.ParseName(a.playingSMBFile)
+		title = meta.Title
+		if title == "" {
+			title = a.playingSMBName
+		}
+		return title, meta.Year, meta.Episode
+	}
 	if a.playingFile {
 		return parseLocalDanmakuMeta(a.playingName)
 	}
@@ -352,6 +361,19 @@ func (a *app) danmakuSearchQuery() (query, episode string, number int, ok bool) 
 }
 
 func (a *app) danmakuPlaybackMeta(episode string) (year, name string, index int, singleEpisode bool) {
+	if a.playingSMB {
+		meta := smb.ParseName(a.playingSMBFile)
+		year = meta.Year
+		index = -1
+		if episode != "" {
+			name = episode
+		} else if meta.Episode > 0 {
+			name = strconv.Itoa(meta.Episode)
+		} else {
+			singleEpisode = true
+		}
+		return year, name, index, singleEpisode
+	}
 	if a.playingFile {
 		_, fileYear, fileEp := parseLocalDanmakuMeta(a.playingName)
 		year = fileYear

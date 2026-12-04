@@ -2491,6 +2491,7 @@ func (a *app) leavePlayer() {
 	a.playingFilePath = ""
 	a.playingName = ""
 	a.clearPlayingMedia()
+	a.clearPlayingSMB()
 	a.localPlaylist = nil
 	a.localPlaylistIdx = -1
 	a.playerOverlay = playerOverlayState{}

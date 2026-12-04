@@ -69,9 +69,9 @@ func mediaHistoryKey(serverID, userID, itemID string) string {
 	return "media:" + serverID + ":" + userID + ":" + itemID
 }
 
-// isNAS reports whether the entry is a legacy NAS record from an older release.
-// Such records are ignored on load so upgrading from v0.8.7 never errors or
-// treats them as site entries.
+// isNAS reports a SMB share entry. Kind is "nas" for entries written by the
+// current player and by the older single-share release. Progress stays in
+// this local history; nothing is written back to the share.
 func (e historyEntry) isNAS() bool {
 	switch e.Kind {
 	case historyKindNAS:
@@ -116,6 +116,13 @@ func (e historyEntry) dedupKey() string {
 	}
 	if e.isMedia() && e.SiteKey != "" && e.VideoID != "" {
 		return mediaHistoryKey(e.SiteKey, e.MediaUser, e.VideoID)
+	}
+	if e.isNAS() && e.VideoID != "" {
+		server := e.SiteKey
+		if server == "" || server == historyKindNAS {
+			server = e.ConfigURL
+		}
+		return smbHistoryKey(server, e.VideoID)
 	}
 	return titleKey(e.Name)
 }
@@ -282,6 +289,9 @@ func (h *historyStore) note(e historyEntry) {
 				e.LocalPoster, e.PosterManual = old.LocalPoster, old.PosterManual
 				e.PosterSeriesID = old.PosterSeriesID
 			}
+			if e.isNAS() && e.Pic == "" {
+				e.Pic = old.Pic
+			}
 		}
 	}
 	h.entries = append([]historyEntry{e}, kept...)
@@ -348,14 +358,7 @@ func readHistory(path string) ([]historyEntry, error) {
 	if err := json.Unmarshal(data, &entries); err != nil {
 		return nil, fmt.Errorf("读取播放历史：%w", err)
 	}
-	kept := entries[:0]
-	for _, entry := range entries {
-		if entry.isNAS() {
-			continue
-		}
-		kept = append(kept, entry)
-	}
-	return kept, nil
+	return entries, nil
 }
 
 // restoreHistory reads the history kept beside the saved source.
@@ -419,6 +422,24 @@ func (a *app) recordHistory(p mediaPlayer, now time.Time) {
 		})
 	case a.playingMedia && a.playingMediaItem != "":
 		a.noteMediaPlayback(position, duration, now)
+	case a.playingSMB && a.playingSMBPath != "":
+		a.history.noted = now
+		srv, _ := a.smbServer(a.playingSMBServer)
+		a.history.note(historyEntry{
+			Name:      a.playingSMBName,
+			Pic:       a.playingSMBPic,
+			ConfigURL: srv.server().URL(),
+			SiteKey:   a.playingSMBServer,
+			Kind:      historyKindNAS,
+			NASShare:  srv.Share,
+			Origin:    a.playingSMBOrigin,
+			VideoID:   a.playingSMBPath,
+			Line:      srv.Address,
+			Episode:   a.playingSMBEpisode,
+			Position:  position,
+			Duration:  duration,
+			Updated:   now,
+		})
 	case a.playingFile && a.playingFilePath != "":
 		a.history.noted = now
 		poster, seriesID := a.takePendingLocalPoster()
@@ -507,7 +528,8 @@ type localFileCheck struct {
 // historyAvailable reports whether the entry's source or local file is still available.
 func (a *app) historyAvailable(e historyEntry) bool {
 	if e.isNAS() {
-		return false
+		_, ok := a.smbServerForHistory(e)
+		return ok
 	}
 	if e.isLocal() {
 		if e.VideoID == "" {
@@ -580,6 +602,7 @@ func resumePoint(detail catalog.Detail, e historyEntry) (line int, episode catal
 // resume plays an entry from where it stopped, straight into the player.
 func (a *app) resume(e historyEntry) {
 	if e.isNAS() {
+		a.resumeSMB(e)
 		return
 	}
 	if e.isMedia() {
@@ -827,6 +850,8 @@ func (a *app) historyRow(c *ui.Context, i int, e historyEntry) {
 						origin = "文件已移除"
 					case e.isMedia():
 						origin = "服务器已移除"
+					case e.isNAS():
+						origin = "SMB 已移除"
 					default:
 						origin = "片源已移除"
 					}
@@ -845,11 +870,15 @@ func (a *app) historyRow(c *ui.Context, i int, e historyEntry) {
 				a.openLocalPosterDialog(e)
 			}
 			switch {
-			case !available && e.isMedia():
+			case !available && (e.isMedia() || e.isNAS()):
 				if glassButton(c, "添加服务器").Height(34).Padding(0, 14).FontSize(12.5).Label("添加服务器以恢复 " + e.Name).Clicked() {
 					a.switchTab(routeSources)
 					a.sourcesTab = 2
-					a.openAddMediaServer("")
+					if e.isNAS() {
+						a.openAddSMB("")
+					} else {
+						a.openAddMediaServer("")
+					}
 				}
 			case available:
 				resumeBtn := ui.ButtonBase(c.Key("hist-resume-"+e.dedupKey())).Height(34).Padding(0, 14).Gap(6).Radius(9).
