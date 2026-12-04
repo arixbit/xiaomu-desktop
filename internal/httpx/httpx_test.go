@@ -183,13 +183,15 @@ func TestTracingRoundTripperSkipsFastRequestsAndRecordsTimeoutError(t *testing.T
 
 func TestTracingRoundTripperSkipsPrivateRequests(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Make both requests exceed the threshold even with a coarse clock.
+		time.Sleep(40 * time.Millisecond)
 		_, _ = io.WriteString(w, "fixture")
 	}))
 	defer srv.Close()
 
 	var logs bytes.Buffer
 	client := &http.Client{Transport: WrapRoundTripper(srv.Client().Transport, TracingOptions{
-		Threshold: time.Nanosecond,
+		Threshold: 5 * time.Millisecond,
 		Logger:    slog.New(slog.NewJSONHandler(&logs, nil)),
 	})}
 	get := func(ctx context.Context) {
