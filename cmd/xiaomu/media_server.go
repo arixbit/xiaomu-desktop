@@ -113,6 +113,10 @@ type mediaServerUI struct {
 	addURL     string
 	addUser    string
 	addPass    string
+	addShare   string
+	addName    string
+	addDomain  string
+	addKind    string
 	addErr     string
 	replaceID  string
 
@@ -341,6 +345,10 @@ func (a *app) openAddMediaServer(id string) {
 	a.media.replaceID = ""
 	a.media.addURL = ""
 	a.media.addUser = ""
+	a.media.addShare = ""
+	a.media.addName = ""
+	a.media.addDomain = ""
+	a.media.addKind = ""
 	if srv, ok := a.mediaServer(id); ok {
 		a.media.replaceID = srv.ID
 		a.media.addURL = srv.BaseURL
@@ -722,15 +730,18 @@ func (a *app) sourcesMediaTab(c *ui.Context) {
 		card := ui.Column(c).FillWidth().Padding(16, 18).Gap(12)
 		applySurface(card, p, 13).Children(func() {
 			ui.Text(c, "我的服务器").FontSize(15.5).Bold()
-			ui.Text(c, "连接你自己的 Emby 或 Jellyfin。小幕不内置媒体库，地址和登录只保存在本机。登录后可以浏览节目，并在播放器里直接播放原文件。").
+			ui.Text(c, "连接你自己的 Emby、Jellyfin 或 SMB 共享。小幕不内置媒体库，地址和登录只保存在本机。Emby / Jellyfin 保存访问令牌；SMB 的密码也只留在本机，用来重新连接。").
 				FontSize(12.5).TextColor(p.textMuted)
-			if len(a.media.servers) == 0 {
-				ui.Text(c, "还没有服务器。点右上角「添加服务器」，填写地址、用户名和密码。").
+			if len(a.media.servers) == 0 && len(a.smbServers()) == 0 {
+				ui.Text(c, "还没有服务器。点右上角「添加服务器」，选择 Emby / Jellyfin 或 SMB。").
 					FontSize(13).TextColor(p.textFaint)
 				return
 			}
 			for _, srv := range a.media.servers {
 				a.mediaServerRow(c, srv)
+			}
+			for _, srv := range a.smbServers() {
+				a.smbSourceRow(c, srv)
 			}
 		})
 	})
@@ -775,21 +786,86 @@ func (a *app) mediaServerDialog(c *ui.Context) {
 		panel.Width(520).MaxWidth(520).MaxHeight(max(float32(280), winH-32)).Padding(24).Gap(12).Radius(26).TextColor(p.text)
 		applyPane(panel, p, p.dialogMat)
 		applyDialogPanelPose(c, panel)
+		smbAdd := m.addKind == addKindSMB
 		title := "添加服务器"
-		if m.replaceID != "" {
+		switch {
+		case m.replaceID != "" && smbAdd:
+			title = "重新连接"
+		case m.replaceID != "":
 			title = "重新登录"
 		}
 		ui.Text(c, title).FontSize(24).Bold()
-		ui.Text(c, "填写你自己的 Emby 或 Jellyfin 地址。密码只用于这次登录，不会写入磁盘；保存的是服务器返回的访问令牌。").
-			TextColor(p.textMuted)
-		if ui.TextInput(c, &m.addURL).Label("服务器地址").Placeholder("https://emby.example.com:8096").FillWidth().AutoFocus().Submitted() && !a.running(jobSite) {
-			a.submitMediaServer()
+		if m.replaceID == "" {
+			kind := 0
+			if smbAdd {
+				kind = 1
+			}
+			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "类型").FontSize(13).TextColor(p.textMuted)
+				if slidingSegmented(c, "server-kind", &kind, "Emby / Jellyfin", "SMB").
+					Grow(1).Height(40).Label("服务器类型").Changed() {
+					smbAdd = kind == 1
+					m.addKind = ""
+					if smbAdd {
+						m.addKind = addKindSMB
+					}
+				}
+			})
 		}
-		if ui.TextInput(c, &m.addUser).Label("用户名").Placeholder("用户名").FillWidth().Submitted() && !a.running(jobSite) {
-			a.submitMediaServer()
-		}
-		if ui.TextInput(c, &m.addPass).Label("密码").Placeholder("没有密码可留空").Password().FillWidth().Submitted() && !a.running(jobSite) {
-			a.submitMediaServer()
+		if smbAdd {
+			panel.Padding(20).Gap(8)
+			field := func(label string, input func() ui.Element) {
+				ui.Field(c, label, func() {
+					if input().FillWidth().Submitted() {
+						a.submitSMB()
+					}
+				}).Width(0).MinWidth(0).Grow(1).Gap(4)
+			}
+			formHeight := winH - 202
+			if m.addErr != "" {
+				formHeight -= 24
+			}
+			ui.Scroll(c.Key("smb-add-fields")).FillWidth().MaxHeight(max(float32(120), formHeight)).
+				Gap(8).ScrollbarStyle(appScrollbar).Children(func() {
+				ui.Row(c).FillWidth().Gap(12).Children(func() {
+					field("SMB 地址", func() ui.Element {
+						return ui.TextInput(c, &m.addURL).Placeholder("IP 或主机名").AutoFocus()
+					})
+					field("共享名", func() ui.Element {
+						return ui.TextInput(c, &m.addShare).Placeholder("服务器上已共享的名称")
+					})
+				})
+				ui.Row(c).FillWidth().Gap(12).Children(func() {
+					field("用户名", func() ui.Element {
+						return ui.TextInput(c, &m.addUser).Placeholder("共享账号")
+					})
+					field("密码", func() ui.Element {
+						return ui.TextInput(c, &m.addPass).Placeholder("没有密码可留空").Password()
+					})
+				})
+				ui.Row(c).FillWidth().Gap(12).Children(func() {
+					field("显示名称（选填）", func() ui.Element {
+						return ui.TextInput(c, &m.addName).Placeholder("左侧名称，留空使用共享名")
+					})
+					field("登录域（选填）", func() ui.Element {
+						return ui.TextInput(c, &m.addDomain).Placeholder("例如 CORP")
+					})
+				})
+				ui.Text(c, `公司 Windows 账号若写作 CORP\alice，登录域填 CORP。Mac 本地账号留空。`).FontSize(12).TextColor(p.textMuted)
+				ui.Text(c, "密码仅保存在本机，用于重新连接。").FontSize(12).TextColor(p.textMuted)
+			})
+		} else {
+			ui.Text(c, "填写你自己的 Emby 或 Jellyfin 地址。密码只用于这次登录，不会写入磁盘；保存的是服务器返回的访问令牌。").
+				TextColor(p.textMuted)
+			if ui.TextInput(c, &m.addURL).Label("服务器地址").Placeholder("https://emby.example.com:8096").FillWidth().AutoFocus().Submitted() && !a.running(jobSite) {
+				a.submitMediaServer()
+			}
+			if ui.TextInput(c, &m.addUser).Label("用户名").Placeholder("用户名").FillWidth().Submitted() && !a.running(jobSite) {
+				a.submitMediaServer()
+			}
+			if ui.TextInput(c, &m.addPass).Label("密码").Placeholder("没有密码可留空").Password().FillWidth().Submitted() && !a.running(jobSite) {
+				a.submitMediaServer()
+			}
 		}
 		if m.addErr != "" {
 			ui.Text(c.Key("media-add-err"), m.addErr).FontSize(13).TextColor(p.warning).Transition(transInlineBanner)
@@ -798,12 +874,17 @@ func (a *app) mediaServerDialog(c *ui.Context) {
 			if glassButton(c, "取消").Clicked() {
 				m.addOpen = false
 			}
+			running := a.running(jobSite) || a.running(jobSMB)
 			label := "连接"
-			if a.running(jobSite) {
+			if running {
 				label = "连接中…"
 			}
-			if primaryButton(c, label).Disabled(a.running(jobSite)).Clicked() {
-				a.submitMediaServer()
+			if primaryButton(c, label).Disabled(running).Clicked() {
+				if smbAdd {
+					a.submitSMB()
+				} else {
+					a.submitMediaServer()
+				}
 			}
 		})
 	})

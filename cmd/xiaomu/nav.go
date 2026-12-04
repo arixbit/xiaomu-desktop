@@ -22,6 +22,7 @@ const (
 	routeDetail
 	routeSite
 	routeMedia
+	routeSMB
 )
 
 var tabs = []struct {
@@ -132,12 +133,15 @@ func (a *app) push(kind routeKind) {
 }
 
 func (a *app) canGoBack() bool {
-	return len(a.nav) > 1 || a.route() == routeMedia && len(a.media.stack) > 1
+	return len(a.nav) > 1 || a.route() == routeMedia && len(a.media.stack) > 1 || a.route() == routeSMB && len(a.smb.stack) > 1
 }
 
 // goBack moves up one media-library folder, or leaves the current page.
 func (a *app) goBack() {
 	if a.route() == routeMedia && a.mediaBackTo(len(a.media.stack)-2) {
+		return
+	}
+	if a.route() == routeSMB && a.smbBack() {
 		return
 	}
 	a.pop()
@@ -166,6 +170,8 @@ func (a *app) pop() {
 		a.closeSite()
 	case routeMedia:
 		a.closeMediaBrowse()
+	case routeSMB:
+		a.closeSMBBrowse()
 	}
 	a.clearStatus()
 }
@@ -181,6 +187,9 @@ func (a *app) switchTab(kind routeKind) {
 	}
 	if a.root() == routeMedia && kind != routeMedia {
 		a.closeMediaBrowse()
+	}
+	if a.root() == routeSMB && kind != routeSMB {
+		a.closeSMBBrowse()
 	}
 	a.nav = []routeKind{kind}
 	a.navDir = 0
@@ -211,6 +220,11 @@ func (a *app) pageTitle() string {
 			return a.media.stack[0].Title
 		}
 		return "媒体库"
+	case routeSMB:
+		if len(a.smb.stack) > 0 {
+			return a.smb.stack[len(a.smb.stack)-1].Title
+		}
+		return "SMB"
 	}
 	for _, tab := range tabs {
 		if tab.kind == a.route() {
@@ -281,6 +295,8 @@ func (a *app) shell(c *ui.Context) {
 								a.siteView(c)
 							case routeMedia:
 								a.mediaLibraryView(c)
+							case routeSMB:
+								a.smbLibraryView(c)
 							default:
 								a.homeView(c)
 							}
@@ -352,6 +368,9 @@ func (a *app) sidebar(c *ui.Context) {
 		if a.route() == routeMedia {
 			current = routeMedia
 		}
+		if a.route() == routeSMB {
+			current = routeSMB
+		}
 		rowH := float32(36)
 		if rail {
 			rowH = 40
@@ -376,7 +395,7 @@ func (a *app) sidebar(c *ui.Context) {
 				}
 			}
 		}
-		if len(a.media.servers) == 0 {
+		if !a.hasPrivateLibrary() {
 			drawTabs()
 			ui.Spacer(c)
 		} else {
@@ -407,7 +426,7 @@ func (a *app) sidebar(c *ui.Context) {
 			return
 		}
 		sourcesBtn := sidebarUtilityTabRow(c, routeSources, "片源管理", current == routeSources)
-		if shortWin && len(a.media.servers) > 0 {
+		if shortWin && a.hasPrivateLibrary() {
 			if sourcesBtn.Height(32).Clicked() {
 				a.switchTab(routeSources)
 			}
@@ -487,6 +506,41 @@ func (a *app) sidebarMediaServers(c *ui.Context, rail bool, rowH float32) {
 			a.openMediaServer(srv.ID)
 		}
 	}
+	servers := a.smbServers()
+	for _, srv := range servers {
+		name := smbLabel(servers, srv)
+		selected := a.route() == routeSMB && a.smb.activeID == srv.ID
+		btn := ui.ButtonBase(c.Key("sidebar-smb-"+srv.ID)).FillWidth().Height(rowH).Padding(0, inset).Gap(10).
+			Radius(9).Justify(ui.Start).AlignItems(ui.Center).Cursor(ui.CursorPointer).
+			Label(name).Tooltip(srv.Address + " / " + srv.Share).Role(ui.RoleTab).AccessSelected(selected)
+		bg, border, fg := ui.Transparent, ui.Transparent, p.textMuted
+		if selected {
+			bg, border, fg = p.surfaceSelected, p.border, p.text
+		} else if btn.Hovered() {
+			bg, fg = p.surfaceHover, p.text
+		}
+		fg = animateButtonChrome(btn, "row", bg, border, fg)
+		applyPressPose(btn).Children(func() {
+			if selected {
+				ui.Box(c).Absolute().Left(0).Top(9).Bottom(9).Width(3).Radius(2).Background(p.accent).PassThrough()
+			}
+			if !rail {
+				ui.Icon(c, navIconSources).Size(16, 16).TextColor(fg).Shrink(0).PassThrough()
+			}
+			text := ui.Text(c, name).FontSize(font).SingleLine().TextColor(fg).Grow(1).MinWidth(0).PassThrough()
+			if selected {
+				text.Bold()
+			}
+		})
+		if btn.Clicked() {
+			a.switchTab(routeSMB)
+			a.openSMB(srv.ID)
+		}
+	}
+}
+
+func (a *app) hasPrivateLibrary() bool {
+	return len(a.media.servers) > 0 || len(a.smbServers()) > 0
 }
 
 func sidebarUtilityTabRow(c *ui.Context, kind routeKind, label string, selected bool) ui.Element {

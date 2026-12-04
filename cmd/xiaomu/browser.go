@@ -57,6 +57,7 @@ const (
 	jobLocalPosterSearch                // searching or saving a manual artwork match
 	jobSourceProfile                    // enabling a saved source in source management
 	jobMediaEpisodes                    // listing a private media series while its video plays
+	jobSMB                              // connecting or listing one SMB share
 	jobSlots
 )
 
@@ -83,7 +84,7 @@ func (a *app) busy() bool {
 	a.jobsMu.Lock()
 	defer a.jobsMu.Unlock()
 	for i := range a.jobs {
-		if jobSlot(i) == jobMediaEpisodes || (jobSlot(i) >= jobLocalPoster && jobSlot(i) <= jobLocalPosterSearch) {
+		if jobSlot(i) == jobMediaEpisodes || jobSlot(i) == jobSMB || (jobSlot(i) >= jobLocalPoster && jobSlot(i) <= jobLocalPosterSearch) {
 			continue
 		}
 		if a.jobs[i].cancel != nil {
@@ -255,6 +256,7 @@ func (a *app) closeSession(s source.Session) {
 
 func (a *app) close() {
 	a.closed = true
+	a.cancelSMBPosters("")
 	a.cancelLibraryWork()
 	a.cancelSourceSpeedTest()
 	a.pending, a.pendingLibrary = nil, nil
@@ -284,6 +286,7 @@ func (a *app) close() {
 		a.proxySession = ""
 	}
 	a.closePanLoginWindow()
+	a.closeSMBClients()
 }
 
 func (a *app) openImportDialog() {

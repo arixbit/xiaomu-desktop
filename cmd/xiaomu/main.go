@@ -42,6 +42,7 @@ type app struct {
 	proxySession  string
 	panUI         panUIState
 	media         mediaServerUI
+	smb           smbUI
 	panLogin      *panLoginSession
 	startPanLogin func(pan.Provider, func())
 
@@ -144,6 +145,16 @@ type app struct {
 	playingMediaPic     string
 	playingMediaOrigin  string
 	mediaPlayback       mediaPlaybackState
+	playingSMB          bool
+	playingSMBToken     string
+	playingSMBServer    string
+	playingSMBPath      string
+	playingSMBFile      string
+	playingSMBName      string
+	playingSMBEpisode   string
+	playingSMBOrigin    string
+	playingSMBPic       string
+	smbPlayback         smbPlaybackState
 
 	localPlaylist     []string
 	localPlaylistIdx  int
@@ -271,6 +282,7 @@ func (a *app) adoptPlayer(p mediaPlayer) {
 	a.playingFilePath = ""
 	a.playingName = ""
 	a.clearPlayingMedia()
+	a.clearPlayingSMB()
 	a.localPlaylist = nil
 	a.localPlaylistIdx = -1
 	a.playingSource, a.playingEpisode = "", ""
@@ -645,6 +657,7 @@ func main() {
 		a.restoreSourceMemory()
 		a.restorePanCredentials()
 		a.restoreMediaServers()
+		a.restoreSMB()
 		a.setFullScreen(win.IsFullScreen())
 		win.OnFileDrop(func(e *mygo.FileDropEvent) {
 			if e == nil || len(e.Paths) == 0 {
