@@ -443,7 +443,7 @@ func (a *app) playerScreen(c *ui.Context) {
 				a.panelLastEpisodeKey = localKey
 				a.panelRevealEpisode = true
 			}
-		} else if a.hasMediaSeries() {
+		} else if a.hasMediaSeries() || a.hasSMBSeries() {
 			if showPanel && !a.panelWasShown {
 				a.panelRevealEpisode = true
 			}
@@ -748,7 +748,7 @@ func (a *app) playerHeader(c *ui.Context, hasEpisodes, compact bool, floatingRec
 			}
 		}
 	}
-	if a.playingFile || a.playingMedia {
+	if a.playingFile || a.playingMedia || a.playingSMB {
 		name = a.playingName
 	}
 
@@ -975,7 +975,7 @@ func (a *app) hasUsefulPlayerPanel() bool {
 	if a.playingLive {
 		return len(a.live.channels) > 1 || a.activeEPGURL() != ""
 	}
-	if a.hasLocalPlaylist() || a.hasMediaSeries() {
+	if a.hasLocalPlaylist() || a.hasMediaSeries() || a.hasSMBSeries() {
 		return true
 	}
 	if !a.hasEpisodes() {
@@ -1191,6 +1191,12 @@ func (a *app) playerControls(c *ui.Context, p mediaPlayer, hasEpisodes, compact 
 			if mediaCount > 1 {
 				mediaIndex = a.currentMediaEpisodeIndex()
 			}
+			smbCount := len(a.smbPlayback.work.Episodes)
+			smbMulti := smbCount > 1 && a.hasSMBSeries()
+			smbIndex := -1
+			if smbMulti {
+				smbIndex = a.currentSMBEpisodeIndex()
+			}
 			source, episode, current := a.currentEpisode()
 			if !a.playingLive {
 				if multiEp {
@@ -1200,6 +1206,10 @@ func (a *app) playerControls(c *ui.Context, p mediaPlayer, hasEpisodes, compact 
 				} else if mediaCount > 1 {
 					if playerIconButton(c, "media-prev", iconPrev, 16, "上一集", "播放上一集", false, mediaIndex <= 0 || a.running(jobPlay)).Size(iconBtnSize, iconBtnSize).Clicked() {
 						a.playMediaEpisode(mediaIndex-1, false)
+					}
+				} else if smbMulti {
+					if playerIconButton(c, "smb-prev", iconPrev, 16, "上一集", "播放上一集", false, smbIndex <= 0 || a.running(jobPlay)).Size(iconBtnSize, iconBtnSize).Clicked() {
+						a.playSMBEpisode(smbIndex-1, false)
 					}
 				} else if localMulti {
 					if playerIconButton(c, "local-prev", iconPrev, 16, "上一集", "播放上一集", false, a.localPlaylistIdx <= 0).Size(iconBtnSize, iconBtnSize).Clicked() {
@@ -1248,6 +1258,10 @@ func (a *app) playerControls(c *ui.Context, p mediaPlayer, hasEpisodes, compact 
 				} else if mediaCount > 1 {
 					if playerIconButton(c, "media-next", iconNext, 16, "下一集", "播放下一集", false, mediaIndex < 0 || mediaIndex+1 >= mediaCount || a.running(jobPlay)).Size(iconBtnSize, iconBtnSize).Clicked() {
 						a.playMediaEpisode(mediaIndex+1, false)
+					}
+				} else if smbMulti {
+					if playerIconButton(c, "smb-next", iconNext, 16, "下一集", "播放下一集", false, smbIndex < 0 || smbIndex+1 >= smbCount || a.running(jobPlay)).Size(iconBtnSize, iconBtnSize).Clicked() {
+						a.playSMBEpisode(smbIndex+1, false)
 					}
 				} else if localMulti {
 					if playerIconButton(c, "local-next", iconNext, 16, "下一集", "播放下一集", false, a.localPlaylistIdx+1 >= len(a.localPlaylist)).Size(iconBtnSize, iconBtnSize).Clicked() {
@@ -1375,6 +1389,10 @@ func (a *app) playerPanel(c *ui.Context, key string, panelW, panelH float32) ui.
 		}
 		if a.hasMediaSeries() {
 			a.panelMediaEpisodes(c, pad, panelContentH)
+			return
+		}
+		if a.hasSMBSeries() {
+			a.panelSMBEpisodes(c, pad, panelContentH)
 			return
 		}
 		if !a.hasEpisodes() { // the header left the player earlier in this frame
@@ -2331,9 +2349,62 @@ func (a *app) panelMediaEpisodes(c *ui.Context, pad, panelContentH float32) {
 	}
 }
 
+func (a *app) panelSMBEpisodes(c *ui.Context, pad, panelContentH float32) {
+	m := &a.smbPlayback
+	episodes := m.work.Episodes
+	compact := panelContentH <= 285
+	closeSize := float32(28)
+	autoFont := float32(13)
+	if compact {
+		closeSize = 23
+		autoFont = 11.5
+	}
+	ui.Row(c.Key("panel-smb-top")).FillWidth().Padding(0, pad).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
+		ui.Box(c).Grow(1).Children(func() { panelSectionHeader(c, "剧集", fmt.Sprintf("共 %d 集", len(episodes))) })
+		if playerIconButton(c, "panel-close", iconClose, 14, "收起面板", "收起面板 (Esc)", false, false).Size(closeSize, closeSize).Radius(8).Clicked() {
+			a.closeEpisodePanel()
+		}
+	})
+	if m.list == nil {
+		m.list = &ui.ListState{}
+	}
+	list := m.list
+	activeIndex := a.currentSMBEpisodeIndex()
+	episodeKey := smbHistoryKey(a.playingSMBServer, a.playingSMBPath)
+	if a.panelRevealEpisode || a.panelLastEpisodeKey != episodeKey {
+		if activeIndex >= 0 {
+			list.ScrollIntoView(activeIndex)
+		}
+		a.panelLastEpisodeKey = episodeKey
+		a.panelRevealEpisode = false
+	}
+	list.Key = func(i int) any { return episodes[i].Path }
+	outerRight, contentRight := panelScrollInsets(pad)
+	ui.Box(c).FillWidth().Grow(1).MinHeight(0).Padding(0, outerRight, 0, 0).Children(func() {
+		ui.List(c.Key("panel-smb-list"), list, len(episodes), func(i int) {
+			ep := episodes[i]
+			current := i == activeIndex
+			a11y := "播放 " + ep.Label
+			if current {
+				a11y = "正在播放 " + ep.Label
+			}
+			if a.panelListRowButton(c, "panel-smb-"+ep.Path, ep.Label, a11y, current, compact).Clicked() && !current {
+				a.playSMBEpisode(i, false)
+			}
+		}).FillWidth().FillHeight().Padding(0, contentRight, 0, pad).Gap(6).
+			ScrollbarStyle(panelScrollbar).KeepScrollbars(true).Label("剧集列表")
+	})
+	ui.Column(c.Key("panel-smb-footer")).FillWidth().Padding(0, pad).Gap(6).Shrink(0).Children(func() {
+		a.panelSeriesSkipsInline(c, panelContentH)
+		if len(episodes) > 1 {
+			a.panelAutoNextToggle(c, autoFont)
+		}
+	})
+}
+
 // hasEpisodes reports whether what plays is an episode from a library site.
 func (a *app) hasEpisodes() bool {
-	return !a.playingDirect && !a.playingLive && !a.playingFile && !a.playingMedia && a.title != nil && a.title.detail != nil && len(a.title.detail.Sources) > 0
+	return !a.playingDirect && !a.playingLive && !a.playingFile && !a.playingMedia && !a.playingSMB && a.title != nil && a.title.detail != nil && len(a.title.detail.Sources) > 0
 }
 
 // trackPlayback seeks to where a resumed episode stopped, then keeps the
@@ -2403,6 +2474,20 @@ func (a *app) advanceEpisode(p mediaPlayer, now time.Time) {
 		a.recordLocalCompletion(p)
 		a.autoNextPending = true
 		a.playLocalPlaylistIndex(a.localPlaylistIdx + 1)
+		return
+	}
+	if a.hasSMBSeries() {
+		next, ok := a.adjacentSMBEpisodeIndex(1)
+		if !ok {
+			a.episodeEnd = playbackEnd{}
+			return
+		}
+		ended := a.episodeEnd.check(now, p.Ready() && a.resumeAt == 0, p.Buffering(), p.Playing(), p.Position(), p.Duration())
+		if !p.Ended() && !a.skipEndingReady(p) && !ended {
+			return
+		}
+		a.episodeEnd = playbackEnd{}
+		a.playSMBEpisode(next, true)
 		return
 	}
 	if a.hasMediaSeries() {

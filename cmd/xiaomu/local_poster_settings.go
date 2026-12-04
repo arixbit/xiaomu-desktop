@@ -65,6 +65,7 @@ func (a *app) localPosterSettingsDialog(c *ui.Context) {
 						s.err = "保存失败，请检查应用数据目录权限。"
 					} else if !s.autoMatch {
 						a.cancelJob(jobLocalPoster)
+						a.cancelSMBPosters("")
 					}
 				}
 				ui.Text(c, "关闭自动匹配后，仍可手动搜索封面。").FontSize(13).TextColor(p.textMuted)

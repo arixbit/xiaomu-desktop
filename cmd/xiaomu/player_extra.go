@@ -386,7 +386,7 @@ func (a *app) resetVideoRotation(p mediaPlayer) {
 }
 
 func (a *app) isSingleVideo() bool {
-	return !a.hasMultipleEpisodes() && !a.hasLocalPlaylist() && !a.hasMediaSeries()
+	return !a.hasMultipleEpisodes() && !a.hasLocalPlaylist() && !a.hasMediaSeries() && !a.hasSMBSeries()
 }
 
 func (a *app) toggleLoop(p mediaPlayer) {

@@ -154,6 +154,7 @@ type app struct {
 	playingSMBEpisode   string
 	playingSMBOrigin    string
 	playingSMBPic       string
+	smbPlayback         smbPlaybackState
 
 	localPlaylist     []string
 	localPlaylistIdx  int

@@ -5,8 +5,10 @@ package smb
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"os"
 	"sort"
@@ -16,6 +18,7 @@ import (
 
 	smb2 "github.com/hirochachacha/go-smb2/v2"
 	"github.com/hirochachacha/go-smb2/v2/auth"
+	"github.com/hirochachacha/go-smb2/v2/x/protocol"
 )
 
 const (
@@ -200,10 +203,17 @@ type Client struct {
 
 	dial  DialFunc
 	mu    sync.Mutex
-	sess  Session
-	share Share
+	mount *mountedShare
 	gen   int
 }
+
+type mountedShare struct {
+	sess  Session
+	share Share
+	files int
+}
+
+var errDisconnected = errors.New("SMB 已断开")
 
 // New dials the real server.
 func New(srv Server) *Client { return &Client{Server: srv, dial: defaultDial} }
@@ -226,7 +236,7 @@ func (c *Client) Dial(ctx context.Context) error {
 		return err
 	}
 	c.mu.Lock()
-	if c.sess != nil && c.share != nil {
+	if c.mount != nil {
 		c.mu.Unlock()
 		return nil
 	}
@@ -242,30 +252,81 @@ func (c *Client) Dial(ctx context.Context) error {
 		_ = sess.Close()
 		return err
 	}
+	mount := &mountedShare{sess: sess, share: share}
 	if err := ctx.Err(); err != nil {
-		releaseOpened(share, sess)
+		_ = mount.close()
 		return err
 	}
 	c.mu.Lock()
 	disconnected := c.gen != gen
-	if disconnected || c.sess != nil {
+	if disconnected || c.mount != nil {
 		c.mu.Unlock()
-		releaseOpened(share, sess)
+		_ = mount.close()
 		if disconnected {
-			return fmt.Errorf("SMB 已断开")
+			return errDisconnected
 		}
 		return nil
 	}
-	c.sess, c.share = sess, share
+	c.mount = mount
 	c.mu.Unlock()
 	return nil
 }
 
-func releaseOpened(share Share, sess Session) {
+func (m *mountedShare) close() error {
+	if m == nil {
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	_ = share.Unmount(ctx)
-	cancel()
-	_ = sess.Close()
+	defer cancel()
+	err := m.share.Unmount(ctx)
+	if closeErr := m.sess.Close(); err == nil {
+		err = closeErr
+	}
+	return err
+}
+
+func isDisconnected(err error) bool {
+	if errors.Is(err, errDisconnected) || errors.Is(err, net.ErrClosed) {
+		return true
+	}
+	if transport, ok := errors.AsType[*protocol.TransportError](err); ok {
+		return !errors.Is(transport, context.Canceled) &&
+			!errors.Is(transport, context.DeadlineExceeded) && !errors.Is(transport, os.ErrPermission)
+	}
+	if response, ok := errors.AsType[*protocol.ResponseError](err); ok {
+		switch response.Code {
+		case 0xC00000C9, // STATUS_NETWORK_NAME_DELETED
+			0xC0000203, // STATUS_USER_SESSION_DELETED
+			0xC000020C, // STATUS_CONNECTION_DISCONNECTED
+			0xC000020D, // STATUS_CONNECTION_RESET
+			0xC000035C: // STATUS_NETWORK_SESSION_EXPIRED
+			return true
+		}
+	}
+	return false
+}
+
+// detachLocked removes the current mount. The caller closes the returned
+// mount outside the lock, or the last open file closes it later.
+func (c *Client) detachLocked() *mountedShare {
+	mount := c.mount
+	c.mount = nil
+	c.gen++
+	if mount != nil && mount.files == 0 {
+		return mount
+	}
+	return nil
+}
+
+// finishOperation releases the client lock and retires only the mount that
+// encountered a terminal error. A stale file cannot invalidate its successor.
+func (c *Client) finishOperation(mount *mountedShare, err error) {
+	var cleanup *mountedShare
+	if c.mount == mount && isDisconnected(err) {
+		cleanup = c.detachLocked()
+	}
+	c.mu.Unlock()
+	_ = cleanup.close()
 }
 
 // ReadDir lists directories and video files. Other files are omitted.
@@ -277,11 +338,13 @@ func (c *Client) ReadDir(ctx context.Context, dir string) ([]Entry, error) {
 		ctx = context.Background()
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.share == nil {
-		return nil, fmt.Errorf("SMB 未连接")
+	mount := c.mount
+	if mount == nil {
+		c.mu.Unlock()
+		return nil, errDisconnected
 	}
-	infos, err := c.share.ReadDir(ctx, Clean(dir))
+	infos, err := mount.share.ReadDir(ctx, Clean(dir))
+	c.finishOperation(mount, err)
 	if err != nil {
 		return nil, err
 	}
@@ -314,8 +377,8 @@ func sortEntries(entries []Entry) {
 }
 
 // Walk lists videos under dir, which is "" for the share root. An unreadable
-// subdirectory is skipped. The root's own error is returned. truncated is
-// set when ScanLimit stopped the walk.
+// subdirectory is skipped. A root error, cancellation or disconnect aborts
+// the walk. Truncated is set when ScanLimit stopped the walk.
 func (c *Client) Walk(ctx context.Context, dir string) (files []FileRef, truncated bool, err error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -331,7 +394,7 @@ func (c *Client) Walk(ctx context.Context, dir string) (files []FileRef, truncat
 		}
 		entries, err := c.ReadDir(ctx, dir)
 		if err != nil {
-			if dir == "" || depth == 0 {
+			if depth == 0 || ctx.Err() != nil || isDisconnected(err) {
 				return err
 			}
 			return nil
@@ -352,12 +415,14 @@ func (c *Client) Walk(ctx context.Context, dir string) (files []FileRef, truncat
 		}
 		return nil
 	}
-	err = walk(Clean(dir), 0)
-	return files, truncated, err
+	if err := walk(Clean(dir), 0); err != nil {
+		return nil, false, err
+	}
+	return files, truncated, nil
 }
 
 // Open opens a file for the proxy. Directories are rejected.
-func (c *Client) Open(ctx context.Context, path string) (*File, error) {
+func (c *Client) Open(ctx context.Context, path string) (_ *File, err error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -369,11 +434,13 @@ func (c *Client) Open(ctx context.Context, path string) (*File, error) {
 		return nil, fmt.Errorf("请选择一个文件")
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.share == nil {
-		return nil, fmt.Errorf("SMB 未连接")
+	mount := c.mount
+	if mount == nil {
+		c.mu.Unlock()
+		return nil, errDisconnected
 	}
-	f, err := c.share.Open(ctx, path)
+	defer func() { c.finishOperation(mount, err) }()
+	f, err := mount.share.Open(ctx, path)
 	if err != nil {
 		return nil, err
 	}
@@ -386,28 +453,16 @@ func (c *Client) Open(ctx context.Context, path string) (*File, error) {
 		_ = closeShareFile(ctx, f)
 		return nil, fmt.Errorf("%s 是文件夹", Base(path))
 	}
-	return &File{c: c, f: f, size: info.Size(), ctx: ctx}, nil
+	mount.files++
+	return &File{c: c, mount: mount, f: f, size: info.Size(), ctx: ctx}, nil
 }
 
-// Close unmounts the share. Files already opened stay open until they close.
+// Close detaches the current mount. Open files retain it until they close.
 func (c *Client) Close() error {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	share, sess := c.share, c.sess
-	c.share, c.sess = nil, nil
-	c.gen++
-	var err error
-	if share != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		err = share.Unmount(ctx)
-		cancel()
-	}
-	if sess != nil {
-		if cerr := sess.Close(); err == nil {
-			err = cerr
-		}
-	}
-	return err
+	mount := c.detachLocked()
+	c.mu.Unlock()
+	return mount.close()
 }
 
 // File is one open share file. Size is known at open so the proxy can
@@ -415,6 +470,7 @@ func (c *Client) Close() error {
 // the file, so a canceled playback stops the read.
 type File struct {
 	c      *Client
+	mount  *mountedShare
 	f      ShareFile
 	size   int64
 	ctx    context.Context
@@ -430,11 +486,13 @@ func (f *File) ReadAt(p []byte, off int64) (int, error) {
 		return 0, f.ctx.Err()
 	}
 	f.c.mu.Lock()
-	defer f.c.mu.Unlock()
 	if f.closed || f.f == nil {
+		f.c.mu.Unlock()
 		return 0, io.ErrClosedPipe
 	}
-	return f.f.ReadAt(f.ctx, p, off)
+	n, err := f.f.ReadAt(f.ctx, p, off)
+	f.c.finishOperation(f.mount, err)
+	return n, err
 }
 
 // Size is the file length in bytes.
@@ -445,23 +503,32 @@ func (f *File) Size() int64 {
 	return f.size
 }
 
-// Close closes the file. It does not close the client.
+// Close closes the file and releases its reference to the mount.
 func (f *File) Close() error {
 	if f == nil || f.c == nil {
 		return nil
 	}
-	f.c.mu.Lock()
-	defer f.c.mu.Unlock()
+	c := f.c
+	c.mu.Lock()
 	if f.closed {
+		c.mu.Unlock()
 		return nil
 	}
 	f.closed = true
-	file := f.f
+	err := closeShareFile(f.ctx, f.f)
 	f.f = nil
-	if file == nil {
-		return nil
+	f.mount.files--
+	var cleanup *mountedShare
+	if f.mount == c.mount && isDisconnected(err) {
+		cleanup = c.detachLocked()
+	} else if f.mount != c.mount && f.mount.files == 0 {
+		cleanup = f.mount
 	}
-	return closeShareFile(f.ctx, file)
+	c.mu.Unlock()
+	if closeErr := cleanup.close(); err == nil {
+		err = closeErr
+	}
+	return err
 }
 
 func closeShareFile(ctx context.Context, file ShareFile) error {

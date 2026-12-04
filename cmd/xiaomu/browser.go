@@ -256,6 +256,7 @@ func (a *app) closeSession(s source.Session) {
 
 func (a *app) close() {
 	a.closed = true
+	a.cancelSMBPosters("")
 	a.cancelLibraryWork()
 	a.cancelSourceSpeedTest()
 	a.pending, a.pendingLibrary = nil, nil

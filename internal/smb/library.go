@@ -40,7 +40,7 @@ type Episode struct {
 	Path   string
 }
 
-// Work is one movie file or one series merged across folders.
+// Work is one movie file or one group of series episodes.
 type Work struct {
 	Key      string
 	Title    string
@@ -67,21 +67,26 @@ const (
 )
 
 var (
-	reSeasonEpisode = regexp.MustCompile(`(?i)s0*(\d{1,2})[\s._-]*e0*(\d{1,3})`)
-	reCrossEpisode  = regexp.MustCompile(`(?i)(\d{1,2})x0*(\d{1,3})`)
-	reChineseSeason = regexp.MustCompile(`第\s*0*(\d{1,3})\s*季\s*第\s*0*(\d{1,4})\s*[集话話期]`)
-	reChineseEp     = regexp.MustCompile(`第\s*0*(\d{1,4})\s*[集话話期]`)
-	reChineseEpWord = regexp.MustCompile(`第\s*([一二三四五六七八九十百零〇两]+)\s*[集话話期]`)
-	reYearNum       = regexp.MustCompile(`(?:19|20)[0-9]{2}`)
-	reResolution    = regexp.MustCompile(`(?i)\d{3,4}x\d{3,4}`)
+	reSeasonEpisode   = regexp.MustCompile(`(?i)s0*(\d{1,2})[\s._-]*e0*(\d{1,3})`)
+	reCrossEpisode    = regexp.MustCompile(`(?i)(\d{1,2})x0*(\d{1,3})`)
+	reStandaloneEp    = regexp.MustCompile(`(?i)(?:^|[^\pL\pM\pN])(ep?0*([1-9][0-9]{0,2}))(?:$|[^\pL\pM\pN])`)
+	reChineseSeason   = regexp.MustCompile(`第\s*0*(\d{1,3})\s*季\s*第\s*0*(\d{1,4})\s*[集话話期]`)
+	reChineseEp       = regexp.MustCompile(`第\s*0*(\d{1,4})\s*[集话話期]`)
+	reChineseEpWord   = regexp.MustCompile(`第\s*([一二三四五六七八九十百零〇两]+)\s*[集话話期]`)
+	reYearNum         = regexp.MustCompile(`(?:19|20)[0-9]{2}`)
+	reResolution      = regexp.MustCompile(`(?i)\d{3,4}x\d{3,4}`)
+	reEpisodeNumber   = regexp.MustCompile(`^[0-9]{1,3}$`)
+	reEpisodePrefix   = regexp.MustCompile(`^([0-9]{2,3})[\s._-]+(.+)$`)
+	reEpisodeSuffix   = regexp.MustCompile(`^(.+?)[\s._-]+([0-9]{2,3})$`)
+	folderTitleSpaces = strings.NewReplacer(".", " ", "_", " ")
 	// reTitleToken matches a release tag. The caller checks the characters
 	// around it, so a leading year such as 1917 stays part of the title.
 	reTitleToken = regexp.MustCompile(`(?i)\d{3,4}x\d{3,4}|2160p|1080p|720p|480p|4k|uhd|hdr10\+?|hdr|web-?dl|webrip|bluray|blu-ray|bdrip|remux|h\.?26[45]|x26[45]|hevc|avc|aac|(?:19|20)[0-9]{2}`)
 	reBrackets   = regexp.MustCompile(`(?:\[[^\]]*\]|【[^】]*】|\([^)]*\)|（[^）]*）)`)
 )
 
-// ParseName reads a title and, when the name carries S01E01, 1x02 or 第几集,
-// the season and episode. A name without those markers is a movie.
+// ParseName reads a title and, when the name carries S01E01, 1x02,
+// 第几集, or an E01/EP01 token, the season and episode.
 func ParseName(name string) Meta {
 	base := strings.TrimSpace(filepath.Base(name))
 	if ext := filepath.Ext(base); ext != "" {
@@ -140,6 +145,12 @@ func episodeMarker(name string) (start, season, episode int, label string, ok bo
 		}
 	}
 	if len(hits) == 0 {
+		// E01/EP01 has no season information. Prefer the established markers
+		// above when the name carries both forms.
+		if loc := reStandaloneEp.FindStringSubmatchIndex(name); loc != nil {
+			episode := atoi(name[loc[4]:loc[5]])
+			return loc[2], 1, episode, formatSeasonEpisode(1, episode), true
+		}
 		return 0, 0, 0, "", false
 	}
 	sort.SliceStable(hits, func(i, j int) bool {
@@ -329,12 +340,125 @@ func chineseInt(s string) (int, bool) {
 	return n, true
 }
 
-// Group builds a mixed list of movies and series. Episode markers group a
-// series even when the files live in different folders. Everything else is
-// its own movie.
+func folderTitle(raw string) string {
+	raw = strings.Trim(raw, " ._-\t")
+	return strings.Join(strings.Fields(folderTitleSpaces.Replace(raw)), " ")
+}
+
+func titledEpisodeNumber(stem, title string) int {
+	// Some exports leave a second dot between the episode and extension.
+	stem = strings.TrimRight(stem, " ._-\t")
+	title = folderTitle(title)
+	if title == "" || reTitleToken.FindString(stem) == stem {
+		return 0
+	}
+	var episode int
+	// Try both widths on each side since the title can begin or end with digits.
+	for width := 2; width <= 3 && width < len(stem); width++ {
+		end := len(stem) - width
+		for _, candidate := range [2]struct{ number, title string }{
+			{stem[:width], stem[width:]},
+			{stem[end:], stem[:end]},
+		} {
+			if !reEpisodeNumber.MatchString(candidate.number) || !strings.EqualFold(folderTitle(candidate.title), title) {
+				continue
+			}
+			number := atoi(candidate.number)
+			if number == 0 {
+				continue
+			}
+			if episode != 0 && episode != number {
+				return 0
+			}
+			episode = number
+		}
+	}
+	return episode
+}
+
+func independentEpisodeNumber(stem string) (int, string) {
+	stem = strings.TrimRight(stem, " ._-\t")
+	prefix, suffix := reEpisodePrefix.FindStringSubmatch(stem), reEpisodeSuffix.FindStringSubmatch(stem)
+	var number, title string
+	switch {
+	case prefix != nil && suffix == nil:
+		number, title = prefix[1], prefix[2]
+	case suffix != nil && prefix == nil:
+		number, title = suffix[2], suffix[1]
+	default:
+		return 0, ""
+	}
+	title = folderTitle(title)
+	if !strings.ContainsFunc(title, unicode.IsLetter) || reTitleToken.FindString(title) == title {
+		return 0, ""
+	}
+	return atoi(number), title
+}
+
+func folderEpisode(name, parent string, meta Meta) (Meta, string, bool) {
+	stem := Base(name)
+	stem = strings.TrimSpace(strings.TrimSuffix(stem, filepath.Ext(stem)))
+	if meta.Series {
+		// A marker must fill the entire stem to serve as a folder fallback.
+		return meta, "", reSeasonEpisode.FindString(stem) == stem || reCrossEpisode.FindString(stem) == stem ||
+			reChineseSeason.FindString(stem) == stem || reChineseEp.FindString(stem) == stem ||
+			reChineseEpWord.FindString(stem) == stem || reStandaloneEp.FindString(stem) == stem
+	}
+	var episode int
+	var title string
+	switch {
+	case reEpisodeNumber.MatchString(stem):
+		episode = atoi(stem)
+	case parent != "":
+		episode = titledEpisodeNumber(stem, Base(parent))
+		if episode == 0 {
+			episode, title = independentEpisodeNumber(stem)
+		}
+	}
+	if episode > 0 {
+		return Meta{Season: 1, Episode: episode, Label: "第" + strconv.Itoa(episode) + "集"}, title, true
+	}
+	return Meta{}, "", false
+}
+
+func sortEpisodes(episodes []Episode) {
+	sort.SliceStable(episodes, func(i, j int) bool {
+		a, b := episodes[i], episodes[j]
+		if a.Season != b.Season {
+			return a.Season < b.Season
+		}
+		if a.Number != b.Number {
+			return a.Number < b.Number
+		}
+		return a.Path < b.Path
+	})
+}
+
+// Group builds a mixed list of movies and series. Named episodes group by
+// title across folders, splitting by year when multiple editions are known.
+// Numbered files group when every video in
+// their named folder belongs to one consecutive run in the same season.
+// If every number is inferred from an independent title, those titles must differ.
 func Group(files []FileRef) []Work {
-	series := map[string]*Work{}
-	var order []string
+	type numberedFolder struct {
+		videoCount     int
+		episodes       []Episode
+		firstTitle     string
+		distinctTitles bool
+		strongNumber   bool
+	}
+	type namedEpisode struct {
+		key, title, year string
+		episode          Episode
+	}
+	type editionYears struct {
+		first       string
+		conflicting bool
+	}
+	folders := map[string]numberedFolder{}
+	var folderOrder []string
+	yearsByTitle := map[string]editionYears{}
+	var named []namedEpisode
 	var movies []Work
 	for _, file := range files {
 		name := file.Name
@@ -345,11 +469,38 @@ func Group(files []FileRef) []Work {
 			continue
 		}
 		meta := ParseName(name)
+		folderPath := Parent(file.Path)
+		numbered, episodeTitle, folderNumbered := folderEpisode(name, folderPath, meta)
+		if folderPath != "" {
+			folder := folders[folderPath]
+			folder.videoCount++
+			if folderNumbered {
+				switch {
+				case episodeTitle == "":
+					folder.strongNumber = true
+				case folder.firstTitle == "":
+					folder.firstTitle = episodeTitle
+				case !strings.EqualFold(folder.firstTitle, episodeTitle):
+					folder.distinctTitles = true
+				}
+				if len(folder.episodes) == 0 {
+					folderOrder = append(folderOrder, folderPath)
+				}
+				folder.episodes = append(folder.episodes, Episode{
+					Season: numbered.Season,
+					Number: numbered.Episode,
+					Label:  numbered.Label,
+					Name:   name,
+					Path:   file.Path,
+				})
+			}
+			folders[folderPath] = folder
+		}
 		title := meta.Title
 		if title == "" {
 			title = name
 		}
-		if !meta.Series {
+		if !meta.Series || folderNumbered {
 			movies = append(movies, Work{
 				Key:   "movie:" + file.Path,
 				Title: title,
@@ -361,38 +512,86 @@ func Group(files []FileRef) []Work {
 			continue
 		}
 		key := strings.ToLower(title)
+		if meta.Year != "" {
+			years := yearsByTitle[key]
+			if years.first == "" {
+				years.first = meta.Year
+			} else if years.first != meta.Year {
+				years.conflicting = true
+			}
+			yearsByTitle[key] = years
+		}
+		named = append(named, namedEpisode{
+			key: key, title: title, year: meta.Year,
+			episode: Episode{
+				Season: meta.Season,
+				Number: meta.Episode,
+				Label:  meta.Label,
+				Name:   name,
+				Path:   file.Path,
+			},
+		})
+	}
+	series := map[string]*Work{}
+	var order []string
+	for _, item := range named {
+		key := "series:" + item.key
+		if yearsByTitle[item.key].conflicting {
+			// The old title-only key cannot safely identify either edition.
+			edition := item.year
+			if edition == "" {
+				edition = "unknown"
+			}
+			key = "series-year:" + edition + ":" + item.key
+		}
 		work := series[key]
 		if work == nil {
-			work = &Work{Key: "series:" + key, Title: title, Year: meta.Year, Kind: KindSeries}
+			work = &Work{Key: key, Title: item.title, Year: item.year, Kind: KindSeries}
 			series[key] = work
 			order = append(order, key)
 		} else if work.Year == "" {
-			work.Year = meta.Year
+			work.Year = item.year
 		}
-		work.Episodes = append(work.Episodes, Episode{
-			Season: meta.Season,
-			Number: meta.Episode,
-			Label:  meta.Label,
-			Name:   name,
-			Path:   file.Path,
-		})
+		work.Episodes = append(work.Episodes, item.episode)
 	}
 	works := make([]Work, 0, len(order)+len(movies))
 	for _, key := range order {
 		work := series[key]
-		sort.SliceStable(work.Episodes, func(i, j int) bool {
-			a, b := work.Episodes[i], work.Episodes[j]
-			if a.Season != b.Season {
-				return a.Season < b.Season
-			}
-			if a.Number != b.Number {
-				return a.Number < b.Number
-			}
-			return a.Path < b.Path
-		})
+		sortEpisodes(work.Episodes)
 		works = append(works, *work)
 	}
-	works = append(works, movies...)
+	groupedFolders := map[string]bool{}
+	for _, folderPath := range folderOrder {
+		folder := folders[folderPath]
+		episodes := folder.episodes
+		if len(episodes) < 2 || len(episodes) != folder.videoCount ||
+			!folder.strongNumber && !folder.distinctTitles {
+			continue
+		}
+		sortEpisodes(episodes)
+		consecutive := true
+		for i := 1; i < len(episodes); i++ {
+			prev, curr := episodes[i-1], episodes[i]
+			if curr.Season != prev.Season || curr.Number != prev.Number+1 {
+				consecutive = false
+				break
+			}
+		}
+		if consecutive {
+			works = append(works, Work{
+				Key:      "folder:" + folderPath,
+				Title:    Base(folderPath),
+				Kind:     KindSeries,
+				Episodes: episodes,
+			})
+			groupedFolders[folderPath] = true
+		}
+	}
+	for _, movie := range movies {
+		if !groupedFolders[Parent(movie.Path)] {
+			works = append(works, movie)
+		}
+	}
 	sort.SliceStable(works, func(i, j int) bool {
 		return strings.ToLower(works[i].Title) < strings.ToLower(works[j].Title)
 	})

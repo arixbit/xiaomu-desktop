@@ -114,6 +114,7 @@ type mediaServerUI struct {
 	addUser    string
 	addPass    string
 	addShare   string
+	addName    string
 	addDomain  string
 	addKind    string
 	addErr     string
@@ -345,6 +346,7 @@ func (a *app) openAddMediaServer(id string) {
 	a.media.addURL = ""
 	a.media.addUser = ""
 	a.media.addShare = ""
+	a.media.addName = ""
 	a.media.addDomain = ""
 	a.media.addKind = ""
 	if srv, ok := a.mediaServer(id); ok {
@@ -794,49 +796,64 @@ func (a *app) mediaServerDialog(c *ui.Context) {
 		}
 		ui.Text(c, title).FontSize(24).Bold()
 		if m.replaceID == "" {
-			current := "Emby / Jellyfin"
+			kind := 0
 			if smbAdd {
-				current = "SMB"
+				kind = 1
 			}
-			kindBtn := ui.ButtonBase(c.Key("server-kind")).FillWidth().Height(40).Padding(0, 12).Radius(9).
-				AlignItems(ui.Center).Justify(ui.SpaceBetween).Cursor(ui.CursorPointer).
-				Label("服务器类型").Tooltip("选择要添加的类型")
-			applyInnerSurface(kindBtn, p, 9)
-			kindBtn.Children(func() {
-				ui.Text(c, "类型").FontSize(13).TextColor(p.textMuted).PassThrough()
-				ui.Text(c, current).FontSize(14).Bold().PassThrough()
-			})
-			kindBtn.PopoverMenuButton(func(menu *ui.Menu) {
-				if menu.Item("Emby / Jellyfin").Chosen() {
+			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "类型").FontSize(13).TextColor(p.textMuted)
+				if slidingSegmented(c, "server-kind", &kind, "Emby / Jellyfin", "SMB").
+					Grow(1).Height(40).Label("服务器类型").Changed() {
+					smbAdd = kind == 1
 					m.addKind = ""
+					if smbAdd {
+						m.addKind = addKindSMB
+					}
 				}
-				if menu.Item("SMB").Chosen() {
-					m.addKind = addKindSMB
-				}
-			}, ui.PopoverMenuButtonOptions{At: ui.AnchorBottomStart, Self: ui.AnchorTopStart})
+			})
 		}
 		if smbAdd {
-			ui.Text(c, "填写局域网共享。密码保存在本机，只用于重新连接这台共享。").TextColor(p.textMuted)
-			submit := func() {
-				if !a.running(jobSMB) {
-					a.submitSMB()
-				}
+			panel.Padding(20).Gap(8)
+			field := func(label string, input func() ui.Element) {
+				ui.Field(c, label, func() {
+					if input().FillWidth().Submitted() {
+						a.submitSMB()
+					}
+				}).Width(0).MinWidth(0).Grow(1).Gap(4)
 			}
-			if ui.TextInput(c, &m.addURL).Label("地址").Placeholder("192.0.2.10").FillWidth().AutoFocus().Submitted() {
-				submit()
+			formHeight := winH - 202
+			if m.addErr != "" {
+				formHeight -= 24
 			}
-			if ui.TextInput(c, &m.addShare).Label("共享名").Placeholder("Videos").FillWidth().Submitted() {
-				submit()
-			}
-			if ui.TextInput(c, &m.addUser).Label("用户名").Placeholder("用户名").FillWidth().Submitted() {
-				submit()
-			}
-			if ui.TextInput(c, &m.addPass).Label("密码").Placeholder("没有密码可留空").Password().FillWidth().Submitted() {
-				submit()
-			}
-			if ui.TextInput(c, &m.addDomain).Label("域").Placeholder("可选").FillWidth().Submitted() {
-				submit()
-			}
+			ui.Scroll(c.Key("smb-add-fields")).FillWidth().MaxHeight(max(float32(120), formHeight)).
+				Gap(8).ScrollbarStyle(appScrollbar).Children(func() {
+				ui.Row(c).FillWidth().Gap(12).Children(func() {
+					field("SMB 地址", func() ui.Element {
+						return ui.TextInput(c, &m.addURL).Placeholder("IP 或主机名").AutoFocus()
+					})
+					field("共享名", func() ui.Element {
+						return ui.TextInput(c, &m.addShare).Placeholder("服务器上已共享的名称")
+					})
+				})
+				ui.Row(c).FillWidth().Gap(12).Children(func() {
+					field("用户名", func() ui.Element {
+						return ui.TextInput(c, &m.addUser).Placeholder("共享账号")
+					})
+					field("密码", func() ui.Element {
+						return ui.TextInput(c, &m.addPass).Placeholder("没有密码可留空").Password()
+					})
+				})
+				ui.Row(c).FillWidth().Gap(12).Children(func() {
+					field("显示名称（选填）", func() ui.Element {
+						return ui.TextInput(c, &m.addName).Placeholder("左侧名称，留空使用共享名")
+					})
+					field("登录域（选填）", func() ui.Element {
+						return ui.TextInput(c, &m.addDomain).Placeholder("例如 CORP")
+					})
+				})
+				ui.Text(c, `公司 Windows 账号若写作 CORP\alice，登录域填 CORP。Mac 本地账号留空。`).FontSize(12).TextColor(p.textMuted)
+				ui.Text(c, "密码仅保存在本机，用于重新连接。").FontSize(12).TextColor(p.textMuted)
+			})
 		} else {
 			ui.Text(c, "填写你自己的 Emby 或 Jellyfin 地址。密码只用于这次登录，不会写入磁盘；保存的是服务器返回的访问令牌。").
 				TextColor(p.textMuted)

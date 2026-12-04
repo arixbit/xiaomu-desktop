@@ -2,10 +2,14 @@ package smb
 
 import (
 	"context"
+	"errors"
 	"io"
+	"net"
 	"os"
 	"testing"
 	"time"
+
+	"github.com/hirochachacha/go-smb2/v2/x/protocol"
 )
 
 type memSession struct{ share *memShare }
@@ -155,5 +159,155 @@ func TestClientCloseDropsLateDial(t *testing.T) {
 	close(release)
 	if err := <-errc; err == nil || err.Error() != "SMB 已断开" {
 		t.Fatalf("late dial err = %v", err)
+	}
+}
+
+type trackedSession struct {
+	share  *trackedShare
+	closes int
+}
+
+func (s *trackedSession) Mount(context.Context, string) (Share, error) { return s.share, nil }
+func (s *trackedSession) Close() error {
+	s.closes++
+	return nil
+}
+
+type trackedShare struct {
+	memShare
+	readErrors map[string]error
+	file       *trackedFile
+	unmounts   int
+}
+
+func (s *trackedShare) ReadDir(ctx context.Context, dir string) ([]os.FileInfo, error) {
+	if err := s.readErrors[dir]; err != nil {
+		return nil, err
+	}
+	return s.memShare.ReadDir(ctx, dir)
+}
+
+func (s *trackedShare) Open(ctx context.Context, name string) (ShareFile, error) {
+	if s.file != nil {
+		return s.file, nil
+	}
+	return s.memShare.Open(ctx, name)
+}
+
+func (s *trackedShare) Unmount(context.Context) error {
+	s.unmounts++
+	return nil
+}
+
+type trackedFile struct {
+	memFile
+	readErr error
+}
+
+func (f *trackedFile) ReadAt(ctx context.Context, p []byte, off int64) (int, error) {
+	if f.readErr != nil {
+		return 0, f.readErr
+	}
+	return f.memFile.ReadAt(ctx, p, off)
+}
+
+func TestClientRetiresDisconnectedMountDuringWalk(t *testing.T) {
+	first := &trackedSession{share: &trackedShare{
+		memShare: memShare{dirs: map[string][]memItem{
+			"":  {{name: "A", dir: true}, {name: "B", dir: true}, {name: "C", dir: true}},
+			"A": {{name: "clip.mkv"}},
+		}},
+		readErrors: map[string]error{"B": os.ErrPermission, "C": &protocol.TransportError{Err: io.EOF}},
+	}}
+	second := &trackedSession{share: &trackedShare{}}
+	dials := 0
+	client := NewWithDial(Server{Address: "example.com", Share: "Videos"}, func(context.Context, Server) (Session, error) {
+		dials++
+		if dials == 1 {
+			return first, nil
+		}
+		return second, nil
+	})
+	t.Cleanup(func() { _ = client.Close() })
+
+	files, truncated, err := client.Walk(t.Context(), "")
+	if !errors.Is(err, io.EOF) || len(files) != 0 || truncated {
+		t.Fatalf("walk after disconnect = %v, truncated=%v, %v; want no partial index and transport error", files, truncated, err)
+	}
+	if first.closes != 1 || first.share.unmounts != 1 || dials != 1 {
+		t.Fatalf("failed mount closes=%d unmounts=%d dials=%d; want 1 each", first.closes, first.share.unmounts, dials)
+	}
+	entries, err := client.ReadDir(t.Context(), "")
+	if err != nil || len(entries) != 0 || dials != 2 {
+		t.Fatalf("next listing = %v, %v, dials=%d; want restored mount", entries, err, dials)
+	}
+}
+
+func TestClientKeepsOpenFilesAcrossMountReplacement(t *testing.T) {
+	first := &trackedSession{share: &trackedShare{
+		file: &trackedFile{memFile: memFile{data: []byte("first")}},
+	}}
+	second := &trackedSession{share: &trackedShare{}}
+	dials := 0
+	client := NewWithDial(Server{Address: "example.com", Share: "Videos"}, func(context.Context, Server) (Session, error) {
+		dials++
+		if dials == 1 {
+			return first, nil
+		}
+		return second, nil
+	})
+	t.Cleanup(func() { _ = client.Close() })
+
+	file, err := client.Open(t.Context(), "clip.mkv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = file.Close() })
+	if err := client.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Dial(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 1)
+	if n, err := file.ReadAt(buf, 0); n != 1 || err != nil || string(buf) != "f" || first.closes != 0 || first.share.unmounts != 0 {
+		t.Fatalf("old file read after replacement = %d, %v, %q, closes=%d, unmounts=%d", n, err, buf, first.closes, first.share.unmounts)
+	}
+
+	first.share.file.readErr = &protocol.TransportError{Err: net.ErrClosed}
+	if _, err := file.ReadAt(buf, 0); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("old file read = %v, want closed connection", err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.ReadDir(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if first.closes != 1 || first.share.unmounts != 1 || second.closes != 0 || dials != 2 {
+		t.Fatalf("stale generation cleanup: old closes=%d, old unmounts=%d, replacement closes=%d, dials=%d",
+			first.closes, first.share.unmounts, second.closes, dials)
+	}
+}
+
+func TestDisconnectedErrorExcludesRequestAndFileFailures(t *testing.T) {
+	for _, tc := range []struct {
+		err          error
+		disconnected bool
+	}{
+		{err: &protocol.TransportError{Err: io.EOF}, disconnected: true},
+		{err: net.ErrClosed, disconnected: true},
+		{err: &protocol.ResponseError{Code: 0xC000035C}, disconnected: true}, // STATUS_NETWORK_SESSION_EXPIRED
+		{err: &protocol.TransportError{Err: context.Canceled}},
+		{err: &protocol.TransportError{Err: context.DeadlineExceeded}},
+		{err: &protocol.TransportError{Err: os.ErrPermission}},
+		{err: &protocol.ResponseError{Code: 0xC0000128}}, // STATUS_FILE_CLOSED
+		{err: os.ErrNotExist},
+		{err: io.EOF},
+	} {
+		err := &os.PathError{Op: "read", Path: "clip.mkv", Err: tc.err}
+		if got := isDisconnected(err); got != tc.disconnected {
+			t.Errorf("isDisconnected(%v) = %v, want %v", err, got, tc.disconnected)
+		}
 	}
 }

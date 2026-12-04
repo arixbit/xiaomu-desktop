@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -32,6 +34,7 @@ type savedSMB struct {
 	ID       string `json:"id"`
 	Address  string `json:"address"`
 	Share    string `json:"share"`
+	Name     string `json:"name,omitempty"`
 	User     string `json:"user"`
 	Password string `json:"password"`
 	Domain   string `json:"domain,omitempty"`
@@ -41,9 +44,18 @@ func (s savedSMB) server() smb.Server {
 	return smb.Server{Address: s.Address, Share: s.Share, User: s.User, Password: s.Password, Domain: s.Domain}
 }
 
-func (s savedSMB) sameLogin(other smb.Server) bool {
-	cur := s.server()
-	return cur.Address == other.Address && cur.Share == other.Share && cur.User == other.User && cur.Password == other.Password && cur.Domain == other.Domain
+func sameSMBAddress(first, second string) bool {
+	withoutDefaultPort := func(address string) string {
+		if host, port, err := net.SplitHostPort(address); err == nil && port == "445" {
+			return host
+		}
+		return address
+	}
+	return strings.EqualFold(withoutDefaultPort(first), withoutDefaultPort(second))
+}
+
+func (s savedSMB) sameIdentity(other savedSMB) bool {
+	return sameSMBAddress(s.Address, other.Address) && s.Share == other.Share && s.User == other.User && s.Domain == other.Domain
 }
 
 type smbCrumb struct {
@@ -51,6 +63,16 @@ type smbCrumb struct {
 	Mode   string
 	Dir    string
 	Series string
+}
+
+type smbPlaybackState struct {
+	work          smb.Work
+	list          *ui.ListState
+	completedFrom time.Duration
+}
+
+type smbPosterTask struct {
+	cancel context.CancelFunc
 }
 
 type smbUI struct {
@@ -63,19 +85,19 @@ type smbUI struct {
 	scanCancel map[string]context.CancelFunc
 	dial       smb.DialFunc
 
-	activeID  string
-	stack     []smbCrumb
-	works     []smb.Work
-	entries   []smb.Entry
-	err       string
-	scanning  bool
-	truncated bool
-	indexes   map[string][]smb.FileRef
-	haveIndex map[string]bool
-	posters   map[string]string
-	posterGen map[string]uint64
-	grid      ui.GridState
-	selected  int
+	activeID    string
+	stack       []smbCrumb
+	works       []smb.Work
+	entries     []smb.Entry
+	err         string
+	scanning    bool
+	truncated   bool
+	indexes     map[string][]smb.FileRef
+	haveIndex   map[string]bool
+	posters     map[string]string
+	posterTasks map[string]*smbPosterTask
+	grid        ui.GridState
+	selected    int
 }
 
 func smbStorePath() (string, error) {
@@ -140,6 +162,7 @@ func readSMBServers(path string) ([]savedSMB, error) {
 	for _, s := range file.Servers {
 		s.Address = strings.TrimSpace(s.Address)
 		s.Share = strings.TrimSpace(s.Share)
+		s.Name = strings.TrimSpace(s.Name)
 		s.User = strings.TrimSpace(s.User)
 		s.Domain = strings.TrimSpace(s.Domain)
 		if s.ID == "" || s.Address == "" || s.Share == "" {
@@ -238,6 +261,10 @@ func (a *app) smbServers() []savedSMB {
 func (a *app) smbServer(id string) (savedSMB, bool) {
 	a.smb.mu.Lock()
 	defer a.smb.mu.Unlock()
+	return a.smbServerLocked(id)
+}
+
+func (a *app) smbServerLocked(id string) (savedSMB, bool) {
 	for _, s := range a.smb.servers {
 		if s.ID == id {
 			return s, true
@@ -246,13 +273,8 @@ func (a *app) smbServer(id string) (savedSMB, bool) {
 	return savedSMB{}, false
 }
 
-func (a *app) smbServerForHistory(e historyEntry) (savedSMB, bool) {
-	if e.SiteKey != "" && e.SiteKey != historyKindNAS {
-		if srv, ok := a.smbServer(e.SiteKey); ok {
-			return srv, true
-		}
-	}
-	addr, share := strings.TrimSpace(e.Line), strings.TrimSpace(e.NASShare)
+func smbHistoryTarget(e historyEntry) (addr, share string) {
+	addr, share = strings.TrimSpace(e.Line), strings.TrimSpace(e.NASShare)
 	if parsed, ok := smb.ParseSMBURL(e.ConfigURL); ok {
 		if addr == "" {
 			addr = parsed.Address
@@ -261,18 +283,37 @@ func (a *app) smbServerForHistory(e historyEntry) (savedSMB, bool) {
 			share = parsed.Share
 		}
 	}
+	return addr, share
+}
+
+func (a *app) smbServerForHistory(e historyEntry) (savedSMB, bool) {
+	addr, share := smbHistoryTarget(e)
+	if e.SiteKey != "" && e.SiteKey != historyKindNAS {
+		srv, ok := a.smbServer(e.SiteKey)
+		if !ok || addr != "" && !sameSMBAddress(srv.Address, addr) || share != "" && srv.Share != share {
+			return savedSMB{}, false
+		}
+		return srv, true
+	}
 	if addr == "" || share == "" {
 		return savedSMB{}, false
 	}
+	var match savedSMB
 	for _, srv := range a.smbServers() {
-		if strings.EqualFold(srv.Address, addr) && strings.EqualFold(srv.Share, share) {
-			return srv, true
+		if sameSMBAddress(srv.Address, addr) && srv.Share == share {
+			if match.ID != "" {
+				return savedSMB{}, false
+			}
+			match = srv
 		}
 	}
-	return savedSMB{}, false
+	return match, match.ID != ""
 }
 
 func smbLabel(servers []savedSMB, s savedSMB) string {
+	if s.Name != "" {
+		return s.Name
+	}
 	share := strings.TrimSpace(s.Share)
 	if share == "" {
 		share = "SMB"
@@ -300,17 +341,18 @@ func smbLabel(servers []savedSMB, s savedSMB) string {
 	return label + " · " + strings.TrimSpace(s.User)
 }
 
-func (a *app) smbClient(srv savedSMB) *smb.Client {
+func (a *app) smbClient(id string) (*smb.Client, error) {
 	a.smb.mu.Lock()
 	defer a.smb.mu.Unlock()
+	srv, ok := a.smbServerLocked(id)
+	if !ok {
+		return nil, fmt.Errorf("这台 SMB 已移除")
+	}
 	if a.smb.clients == nil {
 		a.smb.clients = map[string]*smb.Client{}
 	}
-	if c := a.smb.clients[srv.ID]; c != nil && srv.sameLogin(c.Server) {
-		return c
-	}
-	if old := a.smb.clients[srv.ID]; old != nil {
-		go old.Close()
+	if c := a.smb.clients[id]; c != nil {
+		return c, nil
 	}
 	var c *smb.Client
 	if a.smb.dial != nil {
@@ -318,39 +360,90 @@ func (a *app) smbClient(srv savedSMB) *smb.Client {
 	} else {
 		c = smb.New(srv.server())
 	}
-	a.smb.clients[srv.ID] = c
-	return c
+	a.smb.clients[id] = c
+	return c, nil
 }
 
-func (a *app) upsertSMB(s savedSMB) {
-	if s.ID == "" {
+func (a *app) commitSMBShare(s savedSMB, replaceID string) (savedSMB, error) {
+	servers := a.smbServers()
+	var previous savedSMB
+	if replaceID != "" {
+		i := slices.IndexFunc(servers, func(candidate savedSMB) bool { return candidate.ID == replaceID })
+		if i < 0 {
+			return savedSMB{}, fmt.Errorf("这台 SMB 已移除")
+		}
+		previous = servers[i]
+		if previous.sameIdentity(s) {
+			s.ID = previous.ID
+		} else {
+			s.ID = newLocalID()
+			if err := a.bindRetiringSMBHistory(previous, servers); err != nil {
+				return savedSMB{}, err
+			}
+		}
+		servers[i] = s
+	} else {
 		s.ID = newLocalID()
+		servers = append(servers, s)
+	}
+	if err := a.saveSMBServers(servers); err != nil {
+		return savedSMB{}, fmt.Errorf("保存 SMB 失败：%w", err)
 	}
 	a.smb.mu.Lock()
-	replaced := false
-	for i := range a.smb.servers {
-		if a.smb.servers[i].ID != s.ID {
-			continue
-		}
-		a.smb.servers[i] = s
-		replaced = true
-		break
-	}
-	if !replaced {
-		a.smb.servers = append(a.smb.servers, s)
-	}
-	if old := a.smb.clients[s.ID]; old != nil {
+	a.smb.servers = servers
+	if old := a.smb.clients[s.ID]; old != nil && old.Server != s.server() {
 		delete(a.smb.clients, s.ID)
 		go old.Close()
 	}
-	servers := slices.Clone(a.smb.servers)
 	a.smb.mu.Unlock()
-	if err := a.saveSMBServers(servers); err != nil {
-		a.status = "保存 SMB 失败：" + err.Error()
+	if previous.ID != "" && previous.ID != s.ID {
+		a.retireSMB(previous.ID)
 	}
+	return s, nil
 }
 
-func (a *app) removeSMB(id string) {
+// bindRetiringSMBHistory keeps legacy endpoint-only records with the old
+// share identity before a reconnect or removal can make them resolve elsewhere.
+func (a *app) bindRetiringSMBHistory(srv savedSMB, servers []savedSMB) error {
+	var count int
+	for _, candidate := range servers {
+		if sameSMBAddress(candidate.Address, srv.Address) && candidate.Share == srv.Share {
+			count++
+		}
+	}
+	h := a.history
+	h.entries = slices.Clone(h.entries)
+	boundID := srv.ID
+	changed := false
+	for i, entry := range h.entries {
+		if !entry.isNAS() || entry.SiteKey != "" && entry.SiteKey != historyKindNAS {
+			continue
+		}
+		addr, share := smbHistoryTarget(entry)
+		if !sameSMBAddress(srv.Address, addr) || srv.Share != share {
+			continue
+		}
+		if count > 1 && boundID == srv.ID {
+			// This legacy record had more than one possible account. Leave it
+			// unavailable even if only one account remains after the change.
+			boundID = newLocalID()
+		}
+		h.entries[i].SiteKey = boundID
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	h.byTitle, h.rowsCache, h.dirty = nil, nil, true
+	if err := h.flush(); err != nil {
+		return fmt.Errorf("保存 SMB 播放历史失败：%w", err)
+	}
+	a.history = h
+	return nil
+}
+
+func (a *app) retireSMB(id string) {
+	a.cancelSMBPosters(id)
 	a.smb.mu.Lock()
 	if cancel := a.smb.scanCancel[id]; cancel != nil {
 		cancel()
@@ -360,21 +453,10 @@ func (a *app) removeSMB(id string) {
 		a.smb.scanGen = map[string]uint64{}
 	}
 	a.smb.scanGen[id]++
-	var removed savedSMB
-	kept := a.smb.servers[:0]
-	for _, s := range a.smb.servers {
-		if s.ID == id {
-			removed = s
-			continue
-		}
-		kept = append(kept, s)
-	}
-	a.smb.servers = kept
 	if old := a.smb.clients[id]; old != nil {
 		delete(a.smb.clients, id)
 		go old.Close()
 	}
-	servers := slices.Clone(a.smb.servers)
 	a.smb.mu.Unlock()
 	if a.proxy != nil {
 		a.proxy.RevokeSMBServer(id)
@@ -387,15 +469,33 @@ func (a *app) removeSMB(id string) {
 	}
 	delete(a.smb.indexes, id)
 	delete(a.smb.haveIndex, id)
+	if a.smb.activeID == id {
+		a.closeSMBBrowse()
+	}
+}
+
+func (a *app) removeSMB(id string) {
+	servers := a.smbServers()
+	i := slices.IndexFunc(servers, func(srv savedSMB) bool { return srv.ID == id })
+	if i < 0 {
+		return
+	}
+	removed := servers[i]
+	if err := a.bindRetiringSMBHistory(removed, servers); err != nil {
+		a.status = err.Error()
+		return
+	}
+	servers = slices.Delete(servers, i, i+1)
 	if err := a.saveSMBServers(servers); err != nil {
 		a.status = "移除 SMB 失败：" + err.Error()
 		return
 	}
-	if a.smb.activeID == id {
-		a.closeSMBBrowse()
-		if a.route() == routeSMB {
-			a.switchTab(routeSources)
-		}
+	a.smb.mu.Lock()
+	a.smb.servers = servers
+	a.smb.mu.Unlock()
+	a.retireSMB(id)
+	if a.smb.activeID == "" && a.route() == routeSMB {
+		a.switchTab(routeSources)
 	}
 	name := removed.Share
 	if name == "" {
@@ -425,24 +525,47 @@ func (a *app) openAddSMB(id string) {
 	a.media.addURL = ""
 	a.media.addUser = ""
 	a.media.addShare = ""
+	a.media.addName = ""
 	a.media.addDomain = ""
 	a.media.addKind = addKindSMB
 	if srv, ok := a.smbServer(id); ok {
 		a.media.replaceID = srv.ID
 		a.media.addURL = srv.Address
 		a.media.addShare = srv.Share
+		a.media.addName = srv.Name
 		a.media.addUser = srv.User
 		a.media.addDomain = srv.Domain
 	}
 	a.media.addOpen = true
 }
 
+func normalizeSMBAddress(raw string) (string, error) {
+	address := strings.TrimSpace(raw)
+	if !strings.Contains(address, "://") {
+		return strings.TrimSuffix(address, "/"), nil
+	}
+	u, err := url.Parse(address)
+	if err != nil || !strings.EqualFold(u.Scheme, "smb") || u.Hostname() == "" ||
+		u.User != nil || u.ForceQuery || u.RawQuery != "" || u.Fragment != "" {
+		return "", fmt.Errorf("请填写主机名、IP 或 smb:// 开头的主机地址")
+	}
+	if u.Path != "" && u.Path != "/" {
+		return "", fmt.Errorf("SMB 地址只填主机，共享名单独填写")
+	}
+	return u.Host, nil
+}
+
 func (a *app) submitSMB() {
 	if a.running(jobSMB) {
 		return
 	}
+	address, err := normalizeSMBAddress(a.media.addURL)
+	if err != nil {
+		a.media.addErr = err.Error()
+		return
+	}
 	srv := smb.Server{
-		Address:  strings.TrimSpace(a.media.addURL),
+		Address:  address,
 		Share:    strings.TrimSpace(a.media.addShare),
 		User:     strings.TrimSpace(a.media.addUser),
 		Password: a.media.addPass,
@@ -454,11 +577,8 @@ func (a *app) submitSMB() {
 	}
 	replaceID := a.media.replaceID
 	saved := savedSMB{
-		ID: replaceID, Address: srv.Address, Share: srv.Share,
+		Address: srv.Address, Share: srv.Share, Name: strings.TrimSpace(a.media.addName),
 		User: srv.User, Password: srv.Password, Domain: srv.Domain,
-	}
-	if saved.ID == "" {
-		saved.ID = newLocalID()
 	}
 	dial := a.smb.dial
 	a.media.addErr = ""
@@ -479,17 +599,24 @@ func (a *app) submitSMB() {
 		}
 		_ = client.Close()
 		return jobResult{apply: func() {
+			committed, err := a.commitSMBShare(saved, replaceID)
+			if err != nil {
+				a.media.addErr = err.Error()
+				return
+			}
 			if a.media.addOpen && a.route() == routeHome {
 				a.switchTab(routeSources)
 			}
-			a.upsertSMB(saved)
 			a.media.addOpen = false
 			a.media.addPass = ""
 			a.media.addErr = ""
 			a.sourcesTab = 2
-			a.openSMB(saved.ID)
-			a.startSMBScan(saved.ID)
-			a.setNotice("已连接「" + saved.Share + "」")
+			hadIndex := a.smb.haveIndex[committed.ID]
+			a.openSMB(committed.ID)
+			if hadIndex {
+				a.startSMBScan(committed.ID)
+			}
+			a.setNotice("已连接「" + committed.Share + "」")
 		}}, nil
 	}, func(err error) {
 		a.media.addErr = strings.TrimPrefix(jobError("连接", err), "连接失败：")
@@ -576,8 +703,7 @@ func (a *app) openSMBSeries(work smb.Work) {
 
 func (a *app) loadSMBDir(dir string) {
 	id := a.smb.activeID
-	srv, ok := a.smbServer(id)
-	if !ok {
+	if id == "" {
 		return
 	}
 	dir = smb.Clean(dir)
@@ -587,7 +713,11 @@ func (a *app) loadSMBDir(dir string) {
 	a.smb.entries = nil
 	a.smb.err = ""
 	a.run(jobSMB, "", func(ctx context.Context) (jobResult, error) {
-		entries, err := a.smbClient(srv).ReadDir(ctx, dir)
+		client, err := a.smbClient(id)
+		if err != nil {
+			return jobResult{}, err
+		}
+		entries, err := client.ReadDir(ctx, dir)
 		if err != nil {
 			return jobResult{}, err
 		}
@@ -607,11 +737,10 @@ func (a *app) loadSMBDir(dir string) {
 }
 
 func (a *app) startSMBScan(id string) {
-	srv, ok := a.smbServer(id)
-	if !ok {
+	client, err := a.smbClient(id)
+	if err != nil {
 		return
 	}
-	client := a.smbClient(srv)
 	ctx, cancel := context.WithCancel(context.Background())
 	a.smb.mu.Lock()
 	if a.smb.scanGen == nil {
@@ -673,6 +802,23 @@ func (a *app) startSMBScan(id string) {
 	}
 }
 
+// cancelSMBPosters stops one share's requests, or all of them if id is empty.
+func (a *app) cancelSMBPosters(id string) {
+	a.smb.mu.Lock()
+	defer a.smb.mu.Unlock()
+	if id != "" {
+		if task := a.smb.posterTasks[id]; task != nil {
+			task.cancel()
+			delete(a.smb.posterTasks, id)
+		}
+		return
+	}
+	for _, task := range a.smb.posterTasks {
+		task.cancel()
+	}
+	clear(a.smb.posterTasks)
+}
+
 func (a *app) queueSMBPosters(id string, works []smb.Work) {
 	if a.preferences.DisableAutoLocalPoster {
 		return
@@ -684,22 +830,22 @@ func (a *app) queueSMBPosters(id string, works []smb.Work) {
 	if err != nil || searcher == nil {
 		return
 	}
+	ctx, cancel := context.WithCancel(context.Background())
+	task := &smbPosterTask{cancel: cancel}
 	a.smb.mu.Lock()
-	if a.smb.posterGen == nil {
-		a.smb.posterGen = map[string]uint64{}
+	if a.smb.posterTasks == nil {
+		a.smb.posterTasks = map[string]*smbPosterTask{}
 	}
-	a.smb.posterGen[id]++
-	gen := a.smb.posterGen[id]
+	if previous := a.smb.posterTasks[id]; previous != nil {
+		previous.cancel()
+	}
+	a.smb.posterTasks[id] = task
 	a.smb.mu.Unlock()
 	works = slices.Clone(works)
 	run := func() {
-		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		for _, work := range works {
-			a.smb.mu.Lock()
-			current := a.smb.posterGen[id] == gen && !a.closed
-			a.smb.mu.Unlock()
-			if !current {
+			if ctx.Err() != nil {
 				return
 			}
 			kind := tmdb.Movie
@@ -707,7 +853,7 @@ func (a *app) queueSMBPosters(id string, works []smb.Work) {
 				kind = tmdb.TV
 			}
 			poster, stop := lookupExactPoster(ctx, searcher, work.Title, work.Year, kind)
-			if stop {
+			if stop || ctx.Err() != nil {
 				return
 			}
 			if poster == "" {
@@ -717,7 +863,9 @@ func (a *app) queueSMBPosters(id string, works []smb.Work) {
 			apply := func() {
 				a.smb.mu.Lock()
 				defer a.smb.mu.Unlock()
-				if a.smb.posterGen[id] != gen {
+				// UI callbacks can drain after the worker finishes. Reject
+				// only those from a canceled or superseded lookup.
+				if a.smb.posterTasks[id] != task {
 					return
 				}
 				if a.smb.posters == nil {
@@ -794,14 +942,76 @@ func (a *app) ensureSMBProxy() (*proxy.Proxy, error) {
 }
 
 func (a *app) openSMBForProxy(ctx context.Context, id, path string) (proxy.SMBFile, error) {
-	srv, ok := a.smbServer(id)
-	if !ok {
-		return nil, fmt.Errorf("这台 SMB 已移除")
+	client, err := a.smbClient(id)
+	if err != nil {
+		return nil, err
 	}
-	return a.smbClient(srv).Open(ctx, path)
+	return client.Open(ctx, path)
+}
+
+func (a *app) hasSMBSeries() bool {
+	return a.playingSMB && len(a.smbPlayback.work.Episodes) > 0
+}
+
+func (a *app) currentSMBEpisodeIndex() int {
+	return slices.IndexFunc(a.smbPlayback.work.Episodes, func(ep smb.Episode) bool {
+		return ep.Path == a.playingSMBPath
+	})
+}
+
+func (a *app) adjacentSMBEpisodeIndex(offset int) (int, bool) {
+	current := a.currentSMBEpisodeIndex()
+	next := current + offset
+	return next, a.hasSMBSeries() && current >= 0 && next >= 0 && next < len(a.smbPlayback.work.Episodes)
+}
+
+func (a *app) indexedSMBSeries(id, path string) (smb.Work, int, bool) {
+	path = smb.Clean(path)
+	works := a.smb.works
+	if id != a.smb.activeID || works == nil {
+		works = smb.Group(a.smb.indexes[id])
+	}
+	for _, work := range works {
+		if index := slices.IndexFunc(work.Episodes, func(ep smb.Episode) bool { return ep.Path == path }); index >= 0 {
+			return work, index, true
+		}
+	}
+	return smb.Work{}, -1, false
+}
+
+func (a *app) playSMBEpisode(index int, automatic bool) {
+	work := a.smbPlayback.work
+	if a.player == nil || !a.hasSMBSeries() || index < 0 || index >= len(work.Episodes) ||
+		index == a.currentSMBEpisodeIndex() || a.running(jobPlay) {
+		return
+	}
+	srv, ok := a.smbServer(a.playingSMBServer)
+	if !ok {
+		a.status = "这台 SMB 已移除，重新添加后可继续播放"
+		return
+	}
+	a.openSMBEpisode(srv, work, work.Episodes[index], a.playingSMBPic, 0, automatic)
+}
+
+func (a *app) openSMBEpisode(srv savedSMB, work smb.Work, episode smb.Episode, pic string, at time.Duration, automatic bool) {
+	if pic == "" {
+		pic = a.smbPoster(srv.ID, work.Key)
+	}
+	a.openSMBFile(srv, episode.Path, work.Title, episode.Label, episode.Name, pic, at, work, automatic)
 }
 
 func (a *app) playSMBFile(srv savedSMB, path, title, episode, fileName, pic string, at time.Duration) {
+	if work, index, ok := a.indexedSMBSeries(srv.ID, path); ok {
+		a.openSMBEpisode(srv, work, work.Episodes[index], pic, at, false)
+		return
+	}
+	a.openSMBFile(srv, path, title, episode, fileName, pic, at, smb.Work{}, false)
+}
+
+func (a *app) openSMBFile(srv savedSMB, path, title, episode, fileName, pic string, at time.Duration, work smb.Work, automatic bool) {
+	if a.closed {
+		return
+	}
 	if fileName == "" {
 		fileName = smb.Base(path)
 	}
@@ -818,38 +1028,81 @@ func (a *app) playSMBFile(srv savedSMB, path, title, episode, fileName, pic stri
 	if episode == "" {
 		episode = "正片"
 	}
+	previous := a.player
+	if automatic {
+		if duration := previous.Duration(); duration > 0 {
+			a.smbPlayback.completedFrom = max(previous.Position(), time.Nanosecond)
+			a.noteSMBPlayback(duration.Seconds(), duration.Seconds(), time.Now())
+			a.flushHistory()
+		}
+		a.autoNextPending = true
+	}
+	stopAutoNext := func() {
+		if automatic && a.player == previous && a.autoNextPending && !a.running(jobPlay) {
+			a.autoNextPending, a.autoNextCanceled = false, true
+		}
+	}
 	a.run(jobPlay, "准备播放", func(ctx context.Context) (jobResult, error) {
-		f, err := a.smbClient(srv).Open(ctx, path)
+		client, err := a.smbClient(srv.ID)
 		if err != nil {
-			return jobResult{}, err
+			return jobResult{discard: stopAutoNext}, err
+		}
+		f, err := client.Open(ctx, path)
+		if err != nil {
+			return jobResult{discard: stopAutoNext}, err
 		}
 		_ = f.Close()
-		return jobResult{apply: func() {
+		return jobResult{discard: stopAutoNext, apply: func() {
+			current, ok := a.smbServer(srv.ID)
+			if !ok {
+				stopAutoNext()
+				a.status = "这台 SMB 已移除，重新添加后可继续播放"
+				return
+			}
+			srv = current
 			pxy, err := a.ensureSMBProxy()
 			if err != nil {
+				stopAutoNext()
 				a.status = "代理启动失败：" + err.Error()
 				return
 			}
 			token, err := pxy.IssueSMBFile(srv.ID, smb.Clean(path))
 			if err != nil {
+				stopAutoNext()
 				a.status = err.Error()
 				return
 			}
 			player, err := a.openMediaURL(pxy.WrapSMB(token))
 			if err != nil {
+				stopAutoNext()
 				pxy.RevokeSMBFile(token)
 				if a.status == "" {
 					a.status = "无法打开：" + err.Error()
 				}
 				return
 			}
-			if a.player != nil && a.playingSMB {
+			replacing := a.player != nil && a.playingSMB
+			sameSeries := replacing && srv.ID == a.playingSMBServer && work.Key != "" && work.Key == a.smbPlayback.work.Key
+			list := a.smbPlayback.list
+			panelOpen, panelTouched := a.panelOpen, a.panelTouched
+			panelSkipOpen, panelWasShown := a.panelSkipOpen, a.panelWasShown
+			if replacing && !a.autoNextPending && a.player.Ready() && a.player.Err() == nil && a.resumeAt == 0 {
 				a.history.noted = time.Time{}
 				a.recordHistory(a.player, time.Now())
 				a.flushHistory()
 			}
 			a.adoptPlayer(player)
+			a.history.noted = time.Time{}
+			a.playingLive, a.playingDirect = false, false
 			a.playingSMB = true
+			if len(work.Episodes) > 0 {
+				a.smbPlayback = smbPlaybackState{work: work, list: &ui.ListState{}}
+				if sameSeries {
+					a.smbPlayback.list = list
+					a.panelOpen, a.panelTouched = panelOpen, panelTouched
+					a.panelSkipOpen, a.panelWasShown = panelSkipOpen, panelWasShown
+				}
+			}
 			a.playingSMBToken = token
 			a.playingSMBServer = srv.ID
 			a.playingSMBPath = smb.Clean(path)
@@ -870,6 +1123,7 @@ func (a *app) playSMBFile(srv savedSMB, path, title, episode, fileName, pic stri
 			a.startDanmaku()
 		}}, nil
 	}, func(err error) {
+		stopAutoNext()
 		a.status = jobError("播放", err)
 	})
 }
@@ -884,7 +1138,14 @@ func (a *app) resumeSMB(e historyEntry) {
 	if !e.finished() && e.Position > 0 {
 		at = time.Duration(e.Position * float64(time.Second))
 	}
-	a.playSMBFile(srv, e.VideoID, e.Name, e.Episode, smb.Base(e.VideoID), e.Pic, at)
+	if work, index, ok := a.indexedSMBSeries(srv.ID, e.VideoID); ok {
+		if e.finished() && index+1 < len(work.Episodes) {
+			index++
+		}
+		a.openSMBEpisode(srv, work, work.Episodes[index], e.Pic, at, false)
+		return
+	}
+	a.openSMBFile(srv, e.VideoID, e.Name, e.Episode, smb.Base(e.VideoID), e.Pic, at, smb.Work{}, false)
 }
 
 func (a *app) clearPlayingSMB() {
@@ -898,6 +1159,7 @@ func (a *app) clearPlayingSMB() {
 	a.playingSMBEpisode = ""
 	a.playingSMBOrigin = ""
 	a.playingSMBPic = ""
+	a.smbPlayback = smbPlaybackState{}
 	if token != "" && a.proxy != nil {
 		a.proxy.RevokeSMBFile(token)
 	}
@@ -1050,7 +1312,7 @@ func (a *app) smbEpisodeView(c *ui.Context, key string) {
 				ui.Text(c, label).FontSize(14).SingleLine().Grow(1).MinWidth(0)
 			})
 			if row.Clicked() {
-				a.playSMBFile(a.mustSMB(), episode.Path, work.Title, episode.Label, episode.Name, a.smbPoster(a.smb.activeID, work.Key), a.smbResumeAt(episode.Path))
+				a.openSMBEpisode(a.mustSMB(), work, episode, "", a.smbResumeAt(episode.Path), false)
 			}
 		}
 	})

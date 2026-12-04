@@ -423,23 +423,15 @@ func (a *app) recordHistory(p mediaPlayer, now time.Time) {
 	case a.playingMedia && a.playingMediaItem != "":
 		a.noteMediaPlayback(position, duration, now)
 	case a.playingSMB && a.playingSMBPath != "":
-		a.history.noted = now
-		srv, _ := a.smbServer(a.playingSMBServer)
-		a.history.note(historyEntry{
-			Name:      a.playingSMBName,
-			Pic:       a.playingSMBPic,
-			ConfigURL: srv.server().URL(),
-			SiteKey:   a.playingSMBServer,
-			Kind:      historyKindNAS,
-			NASShare:  srv.Share,
-			Origin:    a.playingSMBOrigin,
-			VideoID:   a.playingSMBPath,
-			Line:      srv.Address,
-			Episode:   a.playingSMBEpisode,
-			Position:  position,
-			Duration:  duration,
-			Updated:   now,
-		})
+		// A failed automatic switch leaves the old player running. Keep its
+		// completion until playback actually moves back before the skip point.
+		if completedFrom := a.smbPlayback.completedFrom; completedFrom > 0 {
+			if time.Duration(position*float64(time.Second))+time.Second >= completedFrom {
+				return
+			}
+			a.smbPlayback.completedFrom = 0
+		}
+		a.noteSMBPlayback(position, duration, now)
 	case a.playingFile && a.playingFilePath != "":
 		a.history.noted = now
 		poster, seriesID := a.takePendingLocalPoster()
@@ -460,6 +452,26 @@ func (a *app) recordHistory(p mediaPlayer, now time.Time) {
 	if now.Sub(a.history.saved) >= historySaveGap {
 		a.flushHistory()
 	}
+}
+
+func (a *app) noteSMBPlayback(position, duration float64, now time.Time) {
+	a.history.noted = now
+	srv, _ := a.smbServer(a.playingSMBServer)
+	a.history.note(historyEntry{
+		Name:      a.playingSMBName,
+		Pic:       a.playingSMBPic,
+		ConfigURL: srv.server().URL(),
+		SiteKey:   a.playingSMBServer,
+		Kind:      historyKindNAS,
+		NASShare:  srv.Share,
+		Origin:    a.playingSMBOrigin,
+		VideoID:   a.playingSMBPath,
+		Line:      srv.Address,
+		Episode:   a.playingSMBEpisode,
+		Position:  position,
+		Duration:  duration,
+		Updated:   now,
+	})
 }
 
 func (a *app) noteMediaPlayback(position, duration float64, now time.Time) {

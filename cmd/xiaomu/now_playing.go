@@ -104,6 +104,13 @@ func (a *app) currentNowPlaying() mygo.NowPlayingInfo {
 		if _, ok := a.adjacentMediaEpisodeIndex(-1); ok {
 			commands |= mygo.MediaPrevious
 		}
+	} else if a.hasSMBSeries() {
+		if _, ok := a.adjacentSMBEpisodeIndex(1); ok {
+			commands |= mygo.MediaNext
+		}
+		if _, ok := a.adjacentSMBEpisodeIndex(-1); ok {
+			commands |= mygo.MediaPrevious
+		}
 	}
 	return mygo.NowPlayingInfo{
 		Title:    a.nowPlayingTitle(),
@@ -240,6 +247,12 @@ func (a *app) playNextMedia() {
 		}
 		return
 	}
+	if a.hasSMBSeries() {
+		if next, ok := a.adjacentSMBEpisodeIndex(1); ok {
+			a.playSMBEpisode(next, false)
+		}
+		return
+	}
 	if line, episode, ok := a.nextEpisode(); ok {
 		a.playEpisode(line, episode)
 	}
@@ -261,6 +274,12 @@ func (a *app) playPreviousMedia() {
 	if a.hasMediaSeries() {
 		if prev, ok := a.adjacentMediaEpisodeIndex(-1); ok {
 			a.playMediaEpisode(prev, false)
+		}
+		return
+	}
+	if a.hasSMBSeries() {
+		if prev, ok := a.adjacentSMBEpisodeIndex(-1); ok {
+			a.playSMBEpisode(prev, false)
 		}
 		return
 	}
