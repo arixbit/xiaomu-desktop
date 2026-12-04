@@ -118,7 +118,8 @@ func (posterRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 					cloned.Header.Set(key, value)
 				}
 			}
-			cloned = cloned.WithContext(context.WithValue(cloned.Context(), posterAuthKey{}, srv))
+			authCtx := context.WithValue(cloned.Context(), posterAuthKey{}, srv)
+			cloned = cloned.WithContext(httpx.WithoutTracing(authCtx))
 		}
 		stripMediaPosterQuery(cloned.URL)
 	}

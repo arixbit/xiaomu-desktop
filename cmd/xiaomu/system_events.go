@@ -619,7 +619,7 @@ func (a *app) handleDeepLink(raw string) {
 		a.withLibrary(func() {
 			a.leavePlayer()
 			a.browser.query = action.query
-			a.searchLibrary()
+			a.searchLibraryWithPrivate(false)
 		})
 	}
 }

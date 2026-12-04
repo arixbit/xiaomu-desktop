@@ -33,7 +33,7 @@ type titlePage struct {
 	name, pic        string
 	score            string            // Douban score, when the opener knew one
 	seeds            []library.Item    // sources known when the page opened
-	sourceScan       *libraryScan      // private title search for playback from history or following
+	sourceScan       *libraryScan      // this title's independent source lookup
 	failed           map[string]string // source → why it could not be read
 	auto             bool              // open the first source that reads
 	searchFallback   bool              // a saved source may have disappeared
@@ -90,7 +90,7 @@ func (a *app) showTitle(name, pic string, seeds []library.Item, searchFallback b
 	}
 	if len(seeds) == 0 || preferred.VideoID != "" && a.configAvailable(preferred.ConfigURL) && !knownPreferred {
 		a.title.searchFallback = false
-		a.startScan(&a.library.search, name, false)
+		a.startTitleSearch()
 		return
 	}
 	a.autoOpenTitle()
@@ -258,7 +258,8 @@ func (a *app) autoOpenTitle() {
 	}
 	// Library replies arrive out of order. Give the saved source its chance
 	// before auto-opening a quicker search response from another site.
-	if !preferredSeen && preferred.VideoID != "" && a.configAvailable(preferred.ConfigURL) && a.library.search.running && titleKey(a.library.search.query) == titleKey(t.name) {
+	search := a.titleSearch()
+	if !preferredSeen && preferred.VideoID != "" && a.configAvailable(preferred.ConfigURL) && search.running && titleKey(search.query) == titleKey(t.name) {
 		return
 	}
 	if len(untried) >= 2 && detailHedgeDelay > 0 {
@@ -271,8 +272,49 @@ func (a *app) autoOpenTitle() {
 	}
 	if t.searchFallback {
 		t.searchFallback = false
-		a.startScan(&a.library.search, t.name, false)
+		a.startTitleSearch()
 	}
+}
+
+func (a *app) startTitleSearch() {
+	if a.inStack(routeSearch) && a.title.sourceScan == nil {
+		a.title.sourceScan = &libraryScan{}
+	}
+	a.startScan(a.titleSearch(), a.title.name, false)
+}
+
+func (a *app) refreshTitleSearch(previousDocs map[string]*config.Config) {
+	t := a.title
+	if t == nil || t.sourceScan == nil {
+		return
+	}
+	root := a.library.root
+	if root == nil {
+		a.stopScan(t.sourceScan)
+		t.sourceScan = nil
+		return
+	}
+
+	// Retain known sources from depot lines while their documents load again.
+	// Keep the previous documents out of the refreshed scan's cache.
+	docs := a.library.reachableDocuments(previousDocs)
+
+	known := a.candidates()
+	t.seeds = known[:0]
+	for _, item := range known {
+		doc := docs[configURL(item.Entry)].doc
+		if doc == nil || item.Entry.Config == nil {
+			continue
+		}
+		key := item.Entry.Key()
+		entry, ok := findSite(doc, key, item.Entry.Site.Key)
+		if ok && entry.Key() == key {
+			entry.Line = item.Entry.Line
+			item.Entry = entry
+			t.seeds = append(t.seeds, item)
+		}
+	}
+	a.startScan(t.sourceScan, t.name, false)
 }
 
 // openItem reads a video's detail from its own site.
@@ -588,6 +630,10 @@ func (a *app) initialEpisodeChunk(title string, detail catalog.Detail, lineIdx i
 
 // showRelated replaces a title nobody has with the search that looked for it.
 func (a *app) showRelated() {
+	if a.inStack(routeSearch) {
+		a.pop()
+		return
+	}
 	a.browser.query = a.library.search.query
 	a.clearTitle()
 	a.nav[len(a.nav)-1] = routeSearch
@@ -1333,7 +1379,8 @@ func detailSourceFailBadge(msg string) string {
 func (a *app) detailSourceStrip(c *ui.Context, candidates []library.Item) {
 	t, search := a.title, &a.library.search
 	p := paletteFor(c)
-	searching := search.running && titleKey(search.query) == titleKey(t.name)
+	lookup := a.titleSearch()
+	searching := lookup.running && titleKey(lookup.query) == titleKey(t.name)
 	showRelated := titleKey(search.query) == titleKey(t.name) && len(search.groups) > 1 && len(candidates) > 0
 	ui.Column(c).FillWidth().Gap(9).Children(func() {
 		ui.Row(c).FillWidth().MinHeight(28).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
@@ -1354,12 +1401,12 @@ func (a *app) detailSourceStrip(c *ui.Context, candidates []library.Item) {
 				stopBtn.Background(stopBtn.AnimateColor("detail-search-bg", bg, animColor)).Border(1, p.accentBorder)
 				stopBtn.Children(func() {
 					loadingIndicator(c, 11, p.accent)
-					ui.Text(c, fmt.Sprintf("后台找源 %d/%d", search.progress.Completed, search.progress.Total)).
+					ui.Text(c, fmt.Sprintf("后台找源 %d/%d", lookup.progress.Completed, lookup.progress.Total)).
 						FontSize(12).FontFeatures("tnum").TextColor(p.accentLightText).SingleLine().ContentTransition(ctNumeric).PassThrough()
 					ui.Text(c, "· 停止").FontSize(11.5).TextColor(p.textMuted).SingleLine().PassThrough()
 				})
 				if applyPressPose(stopBtn).Clicked() {
-					a.stopScan(search)
+					a.stopScan(lookup)
 				}
 			case !a.inStack(routeSearch) && a.library.root != nil && titleKey(search.query) != titleKey(t.name):
 				findBtn := ui.ButtonBase(c.Key("detail-find-sources")).Height(28).Padding(0, 10).Gap(5).Radius(8).

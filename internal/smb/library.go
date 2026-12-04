@@ -3,6 +3,7 @@ package smb
 import (
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -596,4 +597,25 @@ func Group(files []FileRef) []Work {
 		return strings.ToLower(works[i].Title) < strings.ToLower(works[j].Title)
 	})
 	return works
+}
+
+// SearchWorks filters a grouped share by work title or original file name.
+// A matching episode returns its entire series so selection can show every episode.
+func SearchWorks(works []Work, term string) []Work {
+	term = strings.ToLower(strings.TrimSpace(term))
+	if term == "" {
+		return nil
+	}
+	matches := func(name string) bool {
+		return strings.Contains(strings.ToLower(name), term)
+	}
+	var found []Work
+	for _, work := range works {
+		if matches(work.Title) || matches(work.Name) || slices.ContainsFunc(work.Episodes, func(episode Episode) bool {
+			return matches(episode.Name)
+		}) {
+			found = append(found, work)
+		}
+	}
+	return found
 }

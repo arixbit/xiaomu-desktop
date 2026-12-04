@@ -16,6 +16,7 @@
 //
 // Login is POST /Users/AuthenticateByName with {"Username","Pw"} on both.
 // Library browsing is GET /Users/{id}/Views and GET /Users/{id}/Items.
+// Search uses Emby's GET /Users/{id}/Items and Jellyfin's GET /Items?UserId=.
 // Responses may be PascalCase (Emby, or Jellyfin with the PascalCase profile)
 // or camelCase; decoding accepts either.
 //
@@ -33,6 +34,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -113,7 +115,7 @@ type Item struct {
 	Playable          bool
 }
 
-// Page is one page of children.
+// Page is one page of items.
 type Page struct {
 	Items []Item
 	Total int
@@ -186,9 +188,8 @@ func (c *Client) checkRedirect(req *http.Request, via []*http.Request) error {
 		return errors.New("重定向到了不支持的地址")
 	}
 	if len(via) > 0 && via[0].URL != nil && !sameOrigin(via[0].URL, req.URL) {
-		// A 307/308 would resend the request body (the login password) to
-		// the other address. Refuse instead of following it.
-		if req.Body != nil && req.Body != http.NoBody {
+		// A redirect can resend a login body or disclose a search term in the URL or Referer.
+		if (req.Body != nil && req.Body != http.NoBody) || via[0].URL.Query().Has("SearchTerm") {
 			return errors.New("服务器把请求重定向到了其他地址")
 		}
 		req.Header.Del("Authorization")
@@ -394,12 +395,6 @@ func Children(ctx context.Context, s Session, parentID, sort string, start, limi
 	if err != nil {
 		return Page{}, err
 	}
-	if limit <= 0 || limit > 100 {
-		limit = pageLimit
-	}
-	if start < 0 {
-		start = 0
-	}
 	if sort != SortIndex {
 		sort = SortName
 	}
@@ -407,15 +402,54 @@ func Children(ctx context.Context, s Session, parentID, sort string, start, limi
 	q.Set("ParentId", parentID)
 	q.Set("SortBy", sort)
 	q.Set("SortOrder", "Ascending")
-	q.Set("StartIndex", strconv.Itoa(start))
-	q.Set("Limit", strconv.Itoa(limit))
 	q.Set("Recursive", "false")
 	q.Set("Fields", "ProductionYear,ChildCount")
 	q.Set("IncludeItemTypes", "Movie,Series,Season,Episode,Video,Folder,BoxSet,CollectionFolder")
+	return c.itemPage(ctx, s, "/Users/"+url.PathEscape(s.UserID)+"/Items", q, start, limit)
+}
+
+// Search lists one page of matching films and series for the signed-in user.
+// An empty parentID searches all of the user's libraries.
+func Search(ctx context.Context, s Session, parentID, term string, start, limit int) (Page, error) {
+	term = strings.TrimSpace(term)
+	if term == "" {
+		return Page{}, nil
+	}
+	if err := s.validate(); err != nil {
+		return Page{}, err
+	}
+	c, err := New(s.BaseURL)
+	if err != nil {
+		return Page{}, err
+	}
+	q := url.Values{
+		"SearchTerm":       {term},
+		"Recursive":        {"true"},
+		"Fields":           {"ProductionYear"},
+		"IncludeItemTypes": {"Movie,Series,Video"},
+	}
+	if parentID != "" {
+		q.Set("ParentId", parentID)
+	}
+	path := "/Users/" + url.PathEscape(s.UserID) + "/Items"
+	if s.Product == ProductJellyfin {
+		path = "/Items"
+		q.Set("UserId", s.UserID)
+	}
+	return c.itemPage(ctx, s, path, q, start, limit)
+}
+
+func (c *Client) itemPage(ctx context.Context, s Session, path string, q url.Values, start, limit int) (Page, error) {
+	if limit <= 0 || limit > 100 {
+		limit = pageLimit
+	}
+	start = max(start, 0)
+	q.Set("StartIndex", strconv.Itoa(start))
+	q.Set("Limit", strconv.Itoa(limit))
 	q.Set("EnableImageTypes", "Primary,Thumb,Backdrop")
 	q.Set("ImageTypeLimit", "1")
 	q.Set("EnableTotalRecordCount", "true")
-	items, total, count, err := c.items(ctx, s, "/Users/"+url.PathEscape(s.UserID)+"/Items", q)
+	items, total, count, err := c.items(ctx, s, path, q)
 	if err != nil {
 		return Page{}, err
 	}
@@ -885,6 +919,9 @@ func (c *Client) doFinal(ctx context.Context, s Session, method, path string, qu
 	if len(query) > 0 {
 		endpoint += "?" + query.Encode()
 	}
+	if s.AccessToken != "" {
+		ctx = httpx.WithoutTracing(ctx)
+	}
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, rdr)
 	if err != nil {
 		return "", err
@@ -905,10 +942,7 @@ func (c *Client) doFinal(ctx context.Context, s Session, method, path string, qu
 				return "", redirectErr
 			}
 		}
-		if errors.Is(err, context.Canceled) {
-			return "", context.Canceled
-		}
-		return "", errors.New("无法连接服务器")
+		return "", connectionError(err)
 	}
 	defer resp.Body.Close()
 	final := endpoint
@@ -917,7 +951,7 @@ func (c *Client) doFinal(ctx context.Context, s Session, method, path string, qu
 	}
 	data, exceeded, err := httpx.ReadLimit(resp.Body, resp.ContentLength, bodyLimit)
 	if err != nil {
-		return "", fmt.Errorf("无法连接服务器")
+		return "", connectionError(err)
 	}
 	if exceeded {
 		return "", errors.New("服务器响应过大")
@@ -935,6 +969,18 @@ func (c *Client) doFinal(ctx context.Context, s Session, method, path string, qu
 		return "", errors.New("无法解析服务器响应")
 	}
 	return final, nil
+}
+
+// connectionError preserves cancellation and timeouts without exposing the request URL.
+func connectionError(err error) error {
+	if errors.Is(err, context.Canceled) {
+		return context.Canceled
+	}
+	var networkError net.Error
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &networkError) && networkError.Timeout()) {
+		return context.DeadlineExceeded
+	}
+	return errors.New("无法连接服务器")
 }
 
 // decodeFlex lowercases object keys so PascalCase and camelCase bind to the

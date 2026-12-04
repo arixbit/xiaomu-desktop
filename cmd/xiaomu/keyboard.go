@@ -16,7 +16,7 @@ func (a *app) handleKeyboard(c *ui.Context) {
 		a.openLocalFileDialog()
 		return
 	}
-	if a.player == nil && a.library.root != nil && a.route() != routeMedia && c.Shortcut(ui.Cmd, ui.KeyK) && !c.ShortcutRepeated() {
+	if a.player == nil && a.showsLibrarySearch() && c.Shortcut(ui.Cmd, ui.KeyK) && !c.ShortcutRepeated() {
 		a.searchFocused = true
 		a.searchFocus.SelectAll(c)
 		return

@@ -58,6 +58,7 @@ const (
 	jobSourceProfile                    // enabling a saved source in source management
 	jobMediaEpisodes                    // listing a private media series while its video plays
 	jobSMB                              // connecting or listing one SMB share
+	jobPrivateSeries                    // loading episodes for a private search result
 	jobSlots
 )
 
@@ -84,7 +85,7 @@ func (a *app) busy() bool {
 	a.jobsMu.Lock()
 	defer a.jobsMu.Unlock()
 	for i := range a.jobs {
-		if jobSlot(i) == jobMediaEpisodes || jobSlot(i) == jobSMB || (jobSlot(i) >= jobLocalPoster && jobSlot(i) <= jobLocalPosterSearch) {
+		if jobSlot(i) == jobMediaEpisodes || jobSlot(i) == jobSMB || jobSlot(i) == jobPrivateSeries || (jobSlot(i) >= jobLocalPoster && jobSlot(i) <= jobLocalPosterSearch) {
 			continue
 		}
 		if a.jobs[i].cancel != nil {
@@ -256,6 +257,7 @@ func (a *app) closeSession(s source.Session) {
 
 func (a *app) close() {
 	a.closed = true
+	a.stopPrivateSearch()
 	a.cancelSMBPosters("")
 	a.cancelLibraryWork()
 	a.cancelSourceSpeedTest()
@@ -400,7 +402,8 @@ func (a *app) applyConfigFull(raw string, doc *config.Config, restoring, refresh
 		a.clearSiteHealth()
 		a.showFailedSites = false
 	}
-	a.applyLibraryConfigMode(raw, doc, nil, nil, nil, refreshing)
+	keepSearch := restoring && a.inStack(routeSearch)
+	a.applyLibraryConfigMode(raw, doc, nil, nil, nil, refreshing || keepSearch)
 	if !restoring {
 		if refreshing {
 			a.setNotice("影视配置已刷新")
@@ -434,6 +437,9 @@ func (a *app) applyLibraryConfig(raw string, doc *config.Config, cached map[stri
 func (a *app) applyLibraryConfigMode(raw string, doc *config.Config, cached map[string]*config.Config, liveChannels map[string][]iptv.Channel, liveEPG map[string]string, keepRoute bool) {
 	if !keepRoute {
 		a.cancelJob(jobSite)
+		a.cancelJob(jobPrivateSeries)
+		a.stopPrivateSearch()
+		a.privateSearch = privateSearchUI{}
 		a.closeSite()
 		a.clearTitle()
 		a.nav = nil
