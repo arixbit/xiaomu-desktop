@@ -35,6 +35,7 @@ const (
 	KindJSON     Kind = "json"     // type 1, JSON CMS
 	KindDRPY2    Kind = "drpy2"    // type 3, drpy2 engine plus a rule
 	KindFongMi   Kind = "fongmi"   // type 3, FongMi class spider
+	KindCatVod   Kind = "catvod"   // type 3, CatVodOpen __jsEvalReturn script
 	KindXBPQ     Kind = "xbpq"     // csp_XBPQ text rules interpreted natively
 	KindAList    Kind = "alist"    // csp_Alist / alist.js over standard AList HTTP API
 	KindPanShare Kind = "panshare" // csp_*Share plaintext cloud-drive share lists
@@ -311,8 +312,11 @@ func readDoc(ctx context.Context, pageURL string, fetch Fetcher) (*Config, error
 		return &Config{URL: base, Lives: lives}, nil
 	}
 	var head struct {
-		URLs   []Line          `json:"urls"`
-		Sites  json.RawMessage `json:"sites"`
+		URLs  []Line          `json:"urls"`
+		Sites json.RawMessage `json:"sites"`
+		Video struct {
+			Sites json.RawMessage `json:"sites"`
+		} `json:"video"`
 		Spider string          `json:"spider"`
 		Notice string          `json:"notice"`
 		Lives  json.RawMessage `json:"lives"`
@@ -320,7 +324,7 @@ func readDoc(ctx context.Context, pageURL string, fetch Fetcher) (*Config, error
 	if err := json.Unmarshal(clean, &head); err != nil {
 		return nil, fmt.Errorf("config: parse %s: HTTP %d%s: %w", pageURL, res.Status, contentTypeDetail(res.ContentType), err)
 	}
-	if isDepot(head.URLs, head.Sites) && (len(head.Lives) == 0 || string(head.Lives) == "null") {
+	if isDepot(head.URLs, head.Sites) && isEmptyRaw(head.Video.Sites) && (len(head.Lives) == 0 || string(head.Lives) == "null") {
 		for i := range head.URLs {
 			head.URLs[i].URL = urljoin.Join(base, strings.TrimSpace(head.URLs[i].URL))
 		}
@@ -333,7 +337,12 @@ func isDepot(urls []Line, sites json.RawMessage) bool {
 	if len(urls) == 0 {
 		return false
 	}
-	s := bytesTrim(sites)
+	return isEmptyRaw(sites)
+}
+
+// isEmptyRaw reports whether a raw JSON field is absent or null.
+func isEmptyRaw(raw json.RawMessage) bool {
+	s := bytesTrim(raw)
 	return len(s) == 0 || string(s) == "null"
 }
 
@@ -358,23 +367,34 @@ func pickLine(lines []Line, name string) (Line, error) {
 	return Line{}, fmt.Errorf("config: line %q not found (%s)", name, strings.Join(names, ", "))
 }
 
+type rawSite struct {
+	Key        string          `json:"key"`
+	Name       string          `json:"name"`
+	Type       int             `json:"type"`
+	API        string          `json:"api"`
+	Ext        json.RawMessage `json:"ext"`
+	Jar        string          `json:"jar"`
+	Searchable json.RawMessage `json:"searchable"`
+}
+
 func buildConfig(base string, clean []byte, spider, notice string) (*Config, error) {
 	var raw struct {
 		Parsers []Parser        `json:"parses"`
 		Flags   []string        `json:"flags"`
 		Lives   json.RawMessage `json:"lives"`
-		Sites   []struct {
-			Key        string          `json:"key"`
-			Name       string          `json:"name"`
-			Type       int             `json:"type"`
-			API        string          `json:"api"`
-			Ext        json.RawMessage `json:"ext"`
-			Jar        string          `json:"jar"`
-			Searchable json.RawMessage `json:"searchable"`
-		} `json:"sites"`
+		Sites   []rawSite       `json:"sites"`
+		Video   struct {
+			Sites []rawSite `json:"sites"`
+		} `json:"video"`
 	}
 	if err := json.Unmarshal(clean, &raw); err != nil {
 		return nil, fmt.Errorf("config: parse sites: %w", err)
+	}
+	// CatVodOpen configs nest sites under video.sites; fall back to it when
+	// the top level has none (absent, null or an empty array).
+	sites := raw.Sites
+	if len(sites) == 0 {
+		sites = raw.Video.Sites
 	}
 	cfg := &Config{
 		URL:     base,
@@ -390,7 +410,7 @@ func buildConfig(base string, clean []byte, spider, notice string) (*Config, err
 	if err != nil {
 		return nil, fmt.Errorf("config: 读取直播配置：%w", err)
 	}
-	for _, s := range raw.Sites {
+	for _, s := range sites {
 		api := resolveMaybe(base, s.API)
 		ext := extString(base, s.Ext)
 		jar := resolveSpider(base, s.Jar)
@@ -608,6 +628,9 @@ func hasPlaintextSiteURLExt(ext string) bool {
 func classifyJS(api, ext, source string) Kind {
 	if extOf(api) != ".js" && extOf(ext) != ".js" {
 		return KindUnknown
+	}
+	if strings.Contains(source, "__jsEvalReturn") {
+		return KindCatVod
 	}
 	if strings.Contains(source, "extends Spider") {
 		return KindFongMi
