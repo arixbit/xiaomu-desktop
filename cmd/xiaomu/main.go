@@ -627,12 +627,6 @@ func main() {
 		a.windowReady = true
 		a.dispatch = win.Update
 		a.watchUpdates()
-		if runtime.GOOS == "windows" {
-			// The content under the caption buttons always has a dark background.
-			win.SetWindowButtonsTheme(mygo.ThemeDark)
-			fitMainWindow(win)
-			win.OnUnmaximize(func() { win.Update(func() { fitMainWindow(win) }) })
-		}
 		a.initDiscovery()
 		a.restoreHistory()
 		a.restoreFavorites()
@@ -645,6 +639,14 @@ func main() {
 		a.restoreSourceMemory()
 		a.restorePanCredentials()
 		a.restoreMediaServers()
+		// MyGo can show the window on its first native query or update.
+		a.restoreSavedSource()
+		if runtime.GOOS == "windows" {
+			// The content under the caption buttons always has a dark background.
+			win.SetWindowButtonsTheme(mygo.ThemeDark)
+			fitMainWindow(win)
+			win.OnUnmaximize(func() { win.Update(func() { fitMainWindow(win) }) })
+		}
 		a.setFullScreen(win.IsFullScreen())
 		win.OnFileDrop(func(e *mygo.FileDropEvent) {
 			if e == nil || len(e.Paths) == 0 {
@@ -666,7 +668,6 @@ func main() {
 				}
 			})
 		})
-		a.restoreSavedSource()
 		// Library actions wait separately for the asynchronous restore.
 		a.drainPending()
 		win.OnClosed(a.close)

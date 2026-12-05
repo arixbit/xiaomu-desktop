@@ -66,6 +66,7 @@ type libraryScan struct {
 	cancel           context.CancelFunc
 	generation       uint64
 	running, stopped bool
+	skeletonSince    time.Time
 	progress         library.Event
 }
 
@@ -112,6 +113,7 @@ func (a *app) stopScan(s *libraryScan) {
 	}
 	s.generation++
 	s.running = false
+	s.skeletonSince = time.Time{}
 }
 
 // resetLibrary replaces the imported configuration; nil removes it.
@@ -824,14 +826,20 @@ func (a *app) feedView(c *ui.Context) {
 	})
 	if len(s.groups) == 0 {
 		if s.running {
-			emptyState(c, "正在汇集影片…", "可直接输入片名搜索，影片返回后会立即显示。")
+			if skeletonReady(c, &s.skeletonSince, true, skeletonShowDelay) {
+				posterGridSkeleton(c, "feed-skeleton", "正在汇集影片…", true)
+			} else {
+				ui.Box(c.Key("feed-wait")).Grow(1).FillWidth().Label("正在汇集影片…").PassThrough()
+			}
 		} else {
+			s.skeletonSince = time.Time{}
 			emptyStateWithAction(c, "暂时没有影片", "试试直接搜索片名，或重新加载片库。", "重新加载", func() {
 				a.reloadScan(s)
 			})
 		}
 		return
 	}
+	s.skeletonSince = time.Time{}
 	a.titleGrid(c, s)
 	if scrolledNearHomeListEnd(&s.scroll, &s.lastScrollY) && s.canAutoLoadMoreFeed() {
 		a.startScan(s, "", true)
@@ -859,16 +867,23 @@ func (a *app) searchView(c *ui.Context) {
 		})
 		if len(s.groups) == 0 {
 			if s.running {
-				emptyState(c, "正在搜索…", "找到的影片会立即显示。")
+				if skeletonReady(c, &s.skeletonSince, true, skeletonShowDelay) {
+					posterGridSkeleton(c, "search-skeleton", "正在搜索影片…", true)
+				} else {
+					ui.Box(c.Key("search-wait")).Grow(1).FillWidth().Label("正在搜索影片…").PassThrough()
+				}
 			} else if s.progress.Failed+s.progress.Cooling+s.progress.SkippedHealth > 0 {
+				s.skeletonSince = time.Time{}
 				emptyStateWithAction(c, "没有找到匹配的影片", "部分站点暂未响应，可重新加载全部站点，或换个关键词再搜。", "重试全部站点", func() {
 					a.reloadScan(s)
 				})
 			} else {
+				s.skeletonSince = time.Time{}
 				emptyState(c, "没有找到匹配的影片", "试试缩短或更换关键词再搜索。")
 			}
 			return
 		}
+		s.skeletonSince = time.Time{}
 		a.titleGrid(c, s)
 		if len(s.more) > 0 && !s.running {
 			if glassButton(c, "加载更多结果").Clicked() {

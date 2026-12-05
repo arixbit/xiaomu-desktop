@@ -1087,6 +1087,28 @@ func (a *app) detailResumeCTA(t *titlePage) (label, lineName string, ep catalog.
 	return "", "", catalog.Episode{}, 0, false
 }
 
+// detailLoading reports whether the currently open title is still waiting for
+// its initial detail metadata (either searching for candidate sources or
+// reading the first candidate). Once detail is loaded, switching sources keeps
+// the existing content visible instead of reverting to skeletons.
+func (a *app) detailLoading(t *titlePage) bool {
+	if t == nil || t.detail != nil {
+		return false
+	}
+	if a.running(jobTitle) {
+		return true
+	}
+	s := a.titleSearch()
+	return s != nil && s.running && titleKey(s.query) == titleKey(t.name)
+}
+
+func detailScoreBadge(c *ui.Context, p appPalette, score string) {
+	ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+		ui.Icon(c, iconStarFilled).Size(12, 12).TextColor(p.gold).PassThrough()
+		ui.Text(c, "豆瓣 "+score).FontSize(13).Bold().TextColor(p.gold).SingleLine()
+	})
+}
+
 // detailHero renders the poster and editorial metadata at the top of the detail page.
 func (a *app) detailHero(c *ui.Context, t *titlePage, posterSrc ui.ImageSource) {
 	p := paletteFor(c)
@@ -1101,7 +1123,27 @@ func (a *app) detailHero(c *ui.Context, t *titlePage, posterSrc ui.ImageSource) 
 		ui.Column(c).Grow(1).MinWidth(0).Gap(10).Children(func() {
 			ui.Text(c, t.name).FontSize(30).Bold()
 			if t.detail == nil {
-				ui.Row(c).Wrap().Gap(10).AlignItems(ui.Center).Children(func() {
+				loading := a.detailLoading(t)
+				if t.score != "" || loading {
+					ui.Row(c).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
+						if t.score != "" {
+							detailScoreBadge(c, p, t.score)
+							if loading {
+								ui.Text(c, "·").FontSize(13).TextColor(p.textFaint).SingleLine()
+							}
+						}
+						if loading {
+							detailHeroMetaSkeleton(c, p, t.score != "")
+						}
+					})
+				}
+				if loading {
+					detailHeroSynopsisSkeleton(c, p)
+				}
+				ui.Row(c).FillWidth().Wrap().Gap(10).AlignItems(ui.Center).Padding(2, 0, 0, 0).Children(func() {
+					if loading {
+						skeletonBlock(c, "detail-cta-skel", p, 116, 38, 9, true)
+					}
 					a.favoriteButton(c)
 				})
 				return
@@ -1172,10 +1214,7 @@ func (a *app) detailHeroMeta(c *ui.Context, t *titlePage) {
 	}
 	ui.Row(c).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 		if t.score != "" {
-			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, iconStarFilled).Size(12, 12).TextColor(p.gold).PassThrough()
-				ui.Text(c, "豆瓣 "+t.score).FontSize(13).Bold().TextColor(p.gold).SingleLine()
-			})
+			detailScoreBadge(c, p, t.score)
 		}
 		if len(parts) > 0 {
 			if t.score != "" {
@@ -1425,6 +1464,8 @@ func (a *app) detailSourceStrip(c *ui.Context, candidates []library.Item) {
 					}
 				}
 			})
+		} else if searching {
+			detailSourceChipsSkeleton(c, p)
 		}
 		if a.title != t {
 			return
@@ -1499,7 +1540,13 @@ func useEpisodeGrid(episodes []catalog.Episode) bool {
 
 func (a *app) detailPlaybackSection(c *ui.Context) {
 	t := a.title
-	if t == nil || t.detail == nil {
+	if t == nil {
+		return
+	}
+	if t.detail == nil {
+		if a.detailLoading(t) {
+			detailPlaybackSkeleton(c, detailEpisodeColumns(c))
+		}
 		return
 	}
 	p := paletteFor(c)

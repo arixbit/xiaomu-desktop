@@ -13,17 +13,18 @@ import (
 )
 
 type discoveryList struct {
-	feed        douban.Feed
-	loading     bool
-	loadingMore bool
-	moreFailed  bool
-	lastScrollY float32
-	message     string
-	selected    int
-	grid        ui.GridState
-	scroll      ui.ScrollState
-	cancel      context.CancelFunc
-	gen         uint64
+	feed          douban.Feed
+	loading       bool
+	loadingMore   bool
+	moreFailed    bool
+	skeletonSince time.Time
+	lastScrollY   float32
+	message       string
+	selected      int
+	grid          ui.GridState
+	scroll        ui.ScrollState
+	cancel        context.CancelFunc
+	gen           uint64
 }
 
 const discoveryAutoLoadMargin = 280
@@ -105,6 +106,7 @@ func (a *app) stopDiscovery() {
 		}
 		list.loading = false
 		list.loadingMore = false
+		list.skeletonSince = time.Time{}
 	}
 }
 
@@ -125,6 +127,7 @@ func (a *app) loadDiscoveryTab(force bool) {
 	list.gen++
 	gen := list.gen
 	list.loading, list.loadingMore, list.moreFailed, list.message, list.selected = true, false, false, "", -1
+	list.skeletonSince = time.Time{}
 	if force {
 		list.scroll.Y = 0
 	}
@@ -286,6 +289,13 @@ var homeTabs = []homeTabSpec{
 	{"sites", "最近更新"},
 }
 
+// restoringLibraryConfig reports whether the app is asynchronously restoring a
+// saved VOD configuration without a local disk snapshot, so homeView avoids
+// flashing the welcome or add-source card before the config returns.
+func (a *app) restoringLibraryConfig() bool {
+	return a.library.root == nil && a.browser.configURL != "" && a.running(jobConfig) && !a.browser.importOpen
+}
+
 // homeView is the first page: the welcome before a source is imported, then
 // the H1 focus split (continue watching + followed series) and the Douban
 // discovery lists / latest site updates.
@@ -294,7 +304,8 @@ func (a *app) homeView(c *ui.Context) {
 	favEntries := a.favorites.entries
 	hasCW := len(cwEntries) > 0
 	hasFav := len(favEntries) > 0
-	if a.library.root == nil && !hasCW && !hasFav {
+	restoring := a.restoringLibraryConfig()
+	if a.library.root == nil && !restoring && !hasCW && !hasFav {
 		a.welcomeView(c)
 		return
 	}
@@ -407,6 +418,15 @@ func (a *app) homeView(c *ui.Context) {
 			})
 		}
 		if a.library.root == nil {
+			if restoring {
+				ui.Column(c.Key("home-restore")).FillWidth().Gap(12).Children(func() {
+					horizontalTabsSkeleton(c, "home-restore-tabs-skel", []float32{54, 54, 54, 54, 54, 54, 68, 56})
+					ui.Column(c.Key("home-restore-host")).FillWidth().Height(recommendationHeight).MinHeight(recommendationHeight).Clip().Children(func() {
+						posterGridSkeleton(c, "home-restore-skeleton", "正在恢复片源…", true)
+					})
+				})
+				return
+			}
 			ui.Box(c).FillWidth().Padding(0, scrollGutter, 0, 0).Children(func() {
 				card := ui.Column(c).FillWidth().Padding(20).Gap(12).Radius(14)
 				applyPane(card, p, p.paneMat)
@@ -490,14 +510,20 @@ func (a *app) discoveryView(c *ui.Context) {
 	}
 	if len(list.feed.Subjects) == 0 {
 		if list.loading {
-			emptyState(c, "正在加载豆瓣榜单…", "也可以直接搜索片名。")
+			if skeletonReady(c, &list.skeletonSince, true, skeletonShowDelay) {
+				posterGridSkeleton(c, "discovery-skeleton-"+string(kind), "正在加载豆瓣榜单…", true)
+			} else {
+				ui.Box(c.Key("discovery-wait-" + string(kind))).Grow(1).FillWidth().Label("正在加载豆瓣榜单…").PassThrough()
+			}
 		} else {
+			list.skeletonSince = time.Time{}
 			emptyStateWithAction(c, "暂无豆瓣榜单", "可查看片库最近更新，或直接搜索片名。", "看最近更新", func() {
 				a.discovery.tab = "sites"
 			})
 		}
 		return
 	}
+	list.skeletonSince = time.Time{}
 	list.grid.Selected = &list.selected
 	list.grid.Key = func(i int) any { return list.feed.Subjects[i].ID }
 	list.grid.Label = func(i int) string { return "查找影片 " + list.feed.Subjects[i].Title }

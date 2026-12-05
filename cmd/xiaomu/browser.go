@@ -27,14 +27,16 @@ type browser struct {
 	importErr                string
 	importJobGen             uint64
 
-	site       library.Entry
-	session    source.Session
-	categories []catalog.Category
-	category   string
-	page       int
-	results    catalog.Page
-	selected   int
-	grid       ui.GridState
+	site          library.Entry
+	session       source.Session
+	categories    []catalog.Category
+	category      string
+	page          int
+	results       catalog.Page
+	siteErr       string
+	skeletonSince time.Time
+	selected      int
+	grid          ui.GridState
 }
 
 // jobSlot names a kind of foreground work. A new job replaces the one in its
@@ -483,7 +485,11 @@ func (a *app) openSite(entry library.Entry) {
 		a.status = unsupported(entry.Site.Kind)
 		return
 	}
-	assets := strings.TrimSpace(a.browser.assets)
+	a.closeSite()
+	b := &a.browser
+	b.site = entry
+	a.push(routeSite)
+	assets := strings.TrimSpace(b.assets)
 	a.run(jobSite, "打开站点", func(ctx context.Context) (jobResult, error) {
 		session, categories, err := source.Open(ctx, entry.Site, assets)
 		if err != nil {
@@ -496,24 +502,25 @@ func (a *app) openSite(entry library.Entry) {
 		}
 		return jobResult{discard: session.Close, apply: func() {
 			a.markSiteHealthy(entry.Key())
-			a.closeSite()
-			b := &a.browser
-			b.session, b.categories, b.site = session, categories, entry
+			b.session, b.categories = session, categories
 			b.results = first
 			if len(categories) > 0 {
 				b.category = string(categories[0].ID)
 				if firstErr == nil {
 					b.page = 1
+				} else {
+					b.siteErr = firstErr.Error()
 				}
 			}
-			a.push(routeSite)
 			if firstErr != nil {
 				a.status = "站点已打开，读取首个分类失败：" + firstErr.Error()
 			}
 		}}, nil
 	}, func(err error) {
 		a.markSiteFailed(entry.Key())
-		a.status = jobError("打开站点", err)
+		msg := jobError("打开站点", err)
+		b.siteErr = msg
+		a.status = msg
 	})
 }
 
@@ -523,12 +530,20 @@ func (a *app) closeSite() {
 	a.closeSession(b.session)
 	b.session, b.categories, b.site = nil, nil, library.Entry{}
 	b.category, b.page, b.results, b.selected = "", 0, catalog.Page{}, -1
+	b.siteErr = ""
+	b.skeletonSince = time.Time{}
 }
 
 func (a *app) loadPage(category string, page int) {
-	session := a.browser.session
+	b := &a.browser
+	session := b.session
 	if session == nil {
 		return
+	}
+	b.siteErr = ""
+	b.skeletonSince = time.Time{}
+	if category != b.category {
+		b.category, b.page, b.results, b.selected = category, 0, catalog.Page{}, -1
 	}
 	a.run(jobSite, "读取影片", func(ctx context.Context) (jobResult, error) {
 		result, err := session.Category(ctx, category, page)
@@ -536,13 +551,19 @@ func (a *app) loadPage(category string, page int) {
 			return jobResult{}, err
 		}
 		return jobResult{apply: func() {
-			b := &a.browser
 			b.category, b.page, b.results, b.selected = category, page, result, -1
+			b.skeletonSince = time.Time{}
 			if len(result.Videos) == 0 {
 				a.setNotice(fmt.Sprintf("第 %d 页 · 0 部影片，可换分类或换站点", page))
 			}
 		}}, nil
-	}, nil)
+	}, func(err error) {
+		msg := jobError("读取影片", err)
+		if b.page == 0 {
+			b.siteErr = msg
+		}
+		a.status = msg
+	})
 }
 
 func unsupported(kind config.Kind) string {
@@ -695,28 +716,63 @@ func (a *app) siteView(c *ui.Context) {
 					}
 				}
 			})
+		} else if a.running(jobSite) {
+			horizontalTabsSkeleton(c, "site-cat-skel", []float32{42, 54, 48, 60, 48})
 		}
+		loading := a.running(jobSite)
 		ui.Row(c).FillWidth().Padding(0, scrollGutter, 0, 0).Gap(10).AlignItems(ui.Center).Children(func() {
 			state := "选择分类，浏览这个站点的影片。"
-			if a.running(jobSite) {
+			switch {
+			case loading && b.session == nil:
+				state = "正在打开站点…"
+			case loading:
 				state = "正在读取…"
-			} else if b.page > 0 {
+			case b.page > 0:
 				state = fmt.Sprintf("第 %d 页", b.page)
 			}
 			ui.Text(c, state).FontSize(12.5).FontFeatures("tnum").TextColor(p.textMuted).Grow(1).ContentTransition(ctNumeric)
 			if b.page > 0 {
-				if glassButton(c, "上一页").Padding(5, 12).Disabled(b.page <= 1).Clicked() {
+				if glassButton(c, "上一页").Padding(5, 12).Disabled(b.page <= 1 || loading).Clicked() {
 					a.loadPage(b.category, b.page-1)
 				}
-				if glassButton(c, "下一页").Padding(5, 12).Disabled(!b.results.HasNext).Clicked() {
+				if glassButton(c, "下一页").Padding(5, 12).Disabled(!b.results.HasNext || loading).Clicked() {
 					a.loadPage(b.category, b.page+1)
 				}
 			}
 		})
+		loading = a.running(jobSite)
 		if len(b.results.Videos) == 0 {
-			emptyState(c, "这里还没有影片", "可以选择其他分类，或回到片源换一个站点。")
+			if loading {
+				if b.session == nil {
+					posterGridSkeleton(c, "site-skeleton", "正在读取站点影片…", false)
+				} else if skeletonReady(c, &b.skeletonSince, true, skeletonShowDelay) {
+					posterGridSkeleton(c, "site-skeleton", "正在读取影片…", false)
+				} else {
+					ui.Box(c.Key("site-wait")).Grow(1).FillWidth().Label("正在读取影片…").PassThrough()
+				}
+				return
+			}
+			b.skeletonSince = time.Time{}
+			retry := func() {
+				if b.session == nil {
+					a.openSite(b.site)
+					return
+				}
+				a.loadPage(b.category, 1)
+			}
+			switch {
+			case b.siteErr != "":
+				emptyStateWithAction(c, "站点暂时无法读取", b.siteErr, "重试", retry)
+			case b.session == nil:
+				emptyStateWithAction(c, "未打开站点", "可重试打开这个站点，或返回片源选择其他站点。", "重试", retry)
+			case b.page == 0 && len(b.categories) > 0:
+				emptyStateWithAction(c, "影片尚未加载", "可重试读取当前分类，或选择其他分类。", "重试", retry)
+			default:
+				emptyState(c, "这里还没有影片", "可以选择其他分类，或回到片源换一个站点。")
+			}
 			return
 		}
+		b.skeletonSince = time.Time{}
 		b.grid.Selected = &b.selected
 		b.grid.Label = func(i int) string { return videoTitle(b.results.Videos[i]) }
 		b.grid.Key = func(i int) any { return string(b.results.Videos[i].ID) }
