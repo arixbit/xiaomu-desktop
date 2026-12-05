@@ -15,6 +15,8 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+const liveChannelTwoColumnsAt = 660
+
 type liveFilterCache struct {
 	ptr        *iptv.Channel
 	length     int
@@ -70,6 +72,7 @@ type liveBrowser struct {
 	playingStream            int
 	attempts                 int
 	started                  time.Time
+	skeletonSince            time.Time
 }
 
 func channelsPtr(channels []iptv.Channel) *iptv.Channel {
@@ -306,6 +309,7 @@ func (a *app) setActiveLiveEPGCache(key, epgURL string) {
 func (a *app) applyLivePlaylist(index int, channels []iptv.Channel, epgURL string) {
 	a.live.channels, a.live.selectedSource = channels, index
 	a.live.group, a.live.query = "", ""
+	a.live.skeletonSince = time.Time{}
 	a.live.channelList, a.live.panelChannelList = ui.ListState{}, ui.ListState{}
 	if epgURL == "" && index >= 0 && index < len(a.live.sources) {
 		epgURL = a.live.sources[index].EPG
@@ -644,7 +648,7 @@ func liveGroupRow(c *ui.Context, key, label, a11yLabel string, count int, select
 	applyPressPose(row)
 	row.Children(func() {
 		if selected {
-			ui.Box(c.Key("lgrp-ind-"+key)).Absolute().Left(4).Top(8).Bottom(8).Width(3).Radius(2).
+			ui.Box(c.Key("lgrp-ind-" + key)).Absolute().Left(4).Top(8).Bottom(8).Width(3).Radius(2).
 				Background(p.accent).Transition(transMatchIndicator(liveGroupIndicatorMatch{}, true)).PassThrough()
 		}
 		if icon != nil {
@@ -745,10 +749,20 @@ func (a *app) liveChannelCard(c *ui.Context, index int) {
 	})
 }
 
+func (a *app) liveLoadingPlaceholder(c *ui.Context) {
+	if skeletonReady(c, &a.live.skeletonSince, true, skeletonShowDelay) {
+		liveChannelListSkeleton(c, "live-skeleton", "正在加载频道…")
+	} else {
+		ui.Box(c.Key("live-wait")).Grow(1).FillWidth().Label("正在加载频道…").PassThrough()
+	}
+}
+
 func (a *app) liveView(c *ui.Context) {
 	live := &a.live
 	p := paletteFor(c)
-	if len(live.sources) == 0 {
+	restoring := len(live.sources) == 0 && a.running(jobLive) && live.url != "" && !live.importOpen
+	if len(live.sources) == 0 && !restoring {
+		live.skeletonSince = time.Time{}
 		emptyStateWithAction(c, "添加直播源，开始看电视", "支持 M3U、TXT 频道表，以及影视配置中附带的直播。", "添加直播源", func() {
 			a.openLiveDialog()
 		})
@@ -758,7 +772,8 @@ func (a *app) liveView(c *ui.Context) {
 		showSources := len(live.sources) > 1
 		showSearch := len(live.channels) > 20 || live.query != ""
 		showCount := len(live.channels) > 0 && !showSearch
-		if showSources || showSearch || showCount {
+		showLoading := !showSources && len(live.channels) == 0 && a.running(jobLive)
+		if showSources || showSearch || showCount || showLoading {
 			ui.Column(c).FillWidth().Padding(0, scrollGutter, 0, 0).Gap(0).Children(func() {
 				ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 					if showSources {
@@ -793,23 +808,25 @@ func (a *app) liveView(c *ui.Context) {
 							countText = fmt.Sprintf("共 %d 个频道 · %d 个直播来源", len(live.channels), len(live.sources))
 						}
 						ui.Text(c, countText).FontSize(listSummaryFontSize).FontFeatures("tnum").TextColor(p.textFaint).SingleLine().ContentTransition(ctNumeric)
+					} else if showLoading {
+						ui.Text(c, "正在读取频道…").FontSize(listSummaryFontSize).TextColor(p.textFaint).SingleLine()
 					}
 				})
 			})
 		}
 		if len(live.channels) == 0 {
 			if a.running(jobLive) {
-				emptyState(c, "正在加载频道…", "频道读取后会显示在这里。")
+				a.liveLoadingPlaceholder(c)
 			} else {
+				live.skeletonSince = time.Time{}
 				emptyStateWithAction(c, "这个直播来源没有频道", "可切换上方其他直播来源，或更换直播源地址。", "更换直播源", func() {
 					a.openLiveDialog()
 				})
 			}
 			return
 		}
-		ui.Box(c).FillWidth().Padding(0, scrollGutter, 0, 0).Children(func() {
-			a.liveLastResumeBar(c)
-		})
+		live.skeletonSince = time.Time{}
+		a.liveLastResumeBar(c)
 		groups := live.groups()
 		hasFavs := len(live.state.favorites) > 0
 		if !hasFavs && live.group == liveGroupFavorites {
@@ -865,7 +882,7 @@ func (a *app) liveView(c *ui.Context) {
 				listWidth = max(0, contentWidth-164-16)
 			}
 			cols := 1
-			if listWidth >= 660 {
+			if listWidth >= liveChannelTwoColumnsAt {
 				cols = 2
 			}
 			if live.channelListCols != cols {

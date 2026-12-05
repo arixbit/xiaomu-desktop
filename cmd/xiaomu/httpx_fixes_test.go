@@ -59,6 +59,9 @@ func TestDepotFailedDocsCooldownAndReloadRecovery(t *testing.T) {
 	if badHits.Load() != 1 {
 		t.Fatalf("second scan re-fetched cooling depot line: badHits = %d, want 1", badHits.Load())
 	}
+	if a.library.search.unavailableSites() != 1 {
+		t.Fatalf("cooling depot line should still be retryable: %+v", a.library.search.progress)
+	}
 
 	// Canceled errors must not poison failedDocs.
 	a.appendLibraryEvent(&a.library.search, library.Event{

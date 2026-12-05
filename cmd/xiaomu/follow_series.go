@@ -437,6 +437,7 @@ func (a *app) openFollowing(e favoriteEntry) {
 	}
 	root, cached, skipDocs, assets, sniff := a.library.root, maps.Clone(a.library.cached), a.activeFailedDocs(), strings.TrimSpace(a.browser.assets), a.sniffPage
 	a.cancelJob(jobTitle)
+	deadline := time.Now().Add(routeWalkLimit)
 	a.run(jobPlay, "打开追剧", func(ctx context.Context) (jobResult, error) {
 		item, session, detail, err := followingDetail(ctx, e, root, cached, skipDocs, assets, nil)
 		if err != nil {
@@ -454,7 +455,7 @@ func (a *app) openFollowing(e favoriteEntry) {
 			return jobResult{}, err
 		}
 		t := &titlePage{name: e.Name, pic: e.Pic, item: item, session: session, detail: &detail, line: line, routeNote: noteSwitchedLine(detail, from, line), routeExhausted: exhausted}
-		return a.savedEpisodeResult(t, play, episode, at), nil
+		return a.savedEpisodeResult(t, play, episode, at, deadline), nil
 	}, nil)
 }
 

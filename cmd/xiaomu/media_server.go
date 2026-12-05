@@ -120,16 +120,17 @@ type mediaServerUI struct {
 	addErr     string
 	replaceID  string
 
-	activeID    string
-	stack       []mediaCrumb
-	items       []mediaserver.Item
-	next        int
-	requested   bool
-	err         string
-	selected    int
-	grid        ui.GridState
-	scroll      ui.ScrollState
-	layoutItems int
+	activeID      string
+	stack         []mediaCrumb
+	items         []mediaserver.Item
+	next          int
+	requested     bool
+	err           string
+	skeletonSince time.Time
+	selected      int
+	grid          ui.GridState
+	scroll        ui.ScrollState
+	layoutItems   int
 }
 
 func mediaServersPath() (string, error) {
@@ -438,6 +439,7 @@ func (a *app) closeMediaBrowse() {
 	a.media.next = 0
 	a.media.requested = false
 	a.media.err = ""
+	a.media.skeletonSince = time.Time{}
 }
 
 func (a *app) mediaBackTo(index int) bool {
@@ -453,6 +455,7 @@ func (a *app) mediaBackTo(index int) bool {
 func (a *app) loadMediaBrowse() {
 	m := &a.media
 	m.items, m.next, m.layoutItems, m.selected = nil, 0, 0, -1
+	m.skeletonSince = time.Time{}
 	m.scroll.Y = 0
 	m.grid.ScrollTo(0, ui.Start)
 	a.readMediaPage()
@@ -927,12 +930,14 @@ func (a *app) mediaLibraryView(c *ui.Context) {
 		}
 		if len(items) == 0 {
 			if loading {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					loadingIndicator(c, 14, p.textMuted)
-					ui.Text(c, "正在读取媒体库…").FontSize(13).TextColor(p.textMuted)
-				})
+				if skeletonReady(c, &m.skeletonSince, true, skeletonShowDelay) {
+					posterGridSkeleton(c, "media-skeleton", "正在读取媒体库…", false)
+				} else {
+					ui.Box(c.Key("media-wait")).Grow(1).FillWidth().Label("正在读取媒体库…").PassThrough()
+				}
 				return
 			}
+			m.skeletonSince = time.Time{}
 			if m.err != "" {
 				emptyStateWithAction(c, "没有读到内容", m.err, "重试", a.readMediaPage)
 			} else if len(m.stack) <= 1 {
@@ -942,6 +947,7 @@ func (a *app) mediaLibraryView(c *ui.Context) {
 			}
 			return
 		}
+		m.skeletonSince = time.Time{}
 		m.grid.Selected = &m.selected
 		m.grid.Label = func(i int) string {
 			if i < 0 || i >= len(items) {

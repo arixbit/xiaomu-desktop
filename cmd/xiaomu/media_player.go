@@ -228,6 +228,22 @@ func (m *mpvMediaPlayer) Ready() bool {
 	}
 }
 
+func (m *mpvMediaPlayer) firstFrameReady() bool {
+	if m.p.FramesRendered() > 0 {
+		return true
+	}
+	snap := m.p.Snapshot()
+	if snap.VideoWidth > 0 || len(snap.Tracks) == 0 {
+		return false
+	}
+	for _, track := range snap.Tracks {
+		if track.Type == mpvplayer.TrackVideo && track.Selected {
+			return false
+		}
+	}
+	return true // Audio-only media has no video frame to wait for.
+}
+
 func (m *mpvMediaPlayer) Buffering() bool {
 	return m.p.Snapshot().State == mpvplayer.StateBuffering
 }

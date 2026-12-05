@@ -72,6 +72,111 @@ func TestWholeLibrarySearchStopsPendingPrivateQueries(t *testing.T) {
 	}
 }
 
+func TestWholeLibrarySearchRetriesFailedDomainsWithoutLosingResults(t *testing.T) {
+	var siteCalls, privateCalls, healthyPrivateCalls atomic.Int32
+	siteStarted, finishSite := make(chan struct{}), make(chan struct{})
+	privateStarted, finishPrivate := make(chan struct{}), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/site":
+			fmt.Fprint(w, `{"pagecount":1,"list":[{"vod_id":"site","vod_name":"站点电影"}]}`)
+		case r.URL.Path == "/site-offline":
+			if siteCalls.Add(1) == 1 {
+				http.Error(w, "fixture failure", http.StatusForbidden)
+				return
+			}
+			close(siteStarted)
+			select {
+			case <-r.Context().Done():
+				return
+			case <-finishSite:
+			}
+			fmt.Fprint(w, `{"pagecount":1,"list":[{"vod_id":"recovered","vod_name":"站点已恢复"}]}`)
+		case strings.HasPrefix(r.URL.Path, "/private-offline/"):
+			if privateCalls.Add(1) == 1 {
+				http.Error(w, "fixture failure", http.StatusUnauthorized)
+				return
+			}
+			close(privateStarted)
+			select {
+			case <-r.Context().Done():
+				return
+			case <-finishPrivate:
+			}
+			writePrivateSearchFixture(w, "私人库已恢复")
+		default:
+			healthyPrivateCalls.Add(1)
+			writePrivateSearchFixture(w, "私人库电影")
+		}
+	}))
+	t.Cleanup(server.Close)
+	doc := &config.Config{URL: server.URL, Sites: []config.Site{
+		{Key: "site", Name: "正常站点", Kind: config.KindJSON, Type: 1, API: server.URL + "/site"},
+		{Key: "fail", Name: "离线站点", Kind: config.KindJSON, Type: 1, API: server.URL + "/site-offline"},
+	}}
+	a := newSuggestionTestApp(t, doc)
+	a.media.servers = []savedMediaServer{privateSearchFixtureServer(server.URL, "private"), privateSearchFixtureServer(server.URL, "private-offline")}
+	a.browser.query = "电影"
+	a.searchLibrary()
+	updates := make(chan func(), 16)
+	a.dispatch = func(fn func()) { updates <- fn }
+	tt := ui.NewTester(a.view, 1120, 760)
+	visible := func(label string) bool { _, ok := tt.Find(label); return ok }
+	if !visible("站点电影 · 正常站点") || !visible("私人库电影 · private · Emby") {
+		t.Fatalf("search must show the healthy results: %v", tt.Texts())
+	}
+	if visible("private-offline · Emby：登录已失效，请重新登录") {
+		t.Fatal("private error details must start collapsed")
+	}
+	if err := tt.Click("查看私人库错误详情"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(tt.Texts(), " "), "private-offline · Emby：") {
+		t.Fatalf("private error details did not expand: %v", tt.Texts())
+	}
+	if err := tt.Click("重试全部站点"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("重试私人库"); err != nil {
+		t.Fatal(err)
+	}
+	wait := time.After(5 * time.Second)
+	for _, started := range []chan struct{}{siteStarted, privateStarted} {
+		select {
+		case <-started:
+		case <-wait:
+			t.Fatal("the failed domains were not retried independently")
+		}
+	}
+	if !visible("站点电影 · 正常站点") || !visible("私人库电影 · private · Emby") {
+		t.Fatalf("retry hid the healthy cards: %v", tt.Texts())
+	}
+	if poster, ok := tt.Find("站点电影 · 正常站点"); ok {
+		tt.ClickAt(poster.X+poster.W/2, poster.Y+poster.H/2)
+	}
+	if a.route() != routeDetail {
+		t.Fatalf("the retained site card did not open during retry: %v", tt.Texts())
+	}
+	if err := tt.Click("返回"); err != nil {
+		t.Fatal(err)
+	}
+	close(finishSite)
+	close(finishPrivate)
+	for a.library.search.running || a.privateSearch.pending > 0 {
+		select {
+		case apply := <-updates:
+			apply()
+		case <-wait:
+			t.Fatal("the recovered responses did not reach the search page")
+		}
+	}
+	tt.Frame()
+	if len(a.library.search.groups) != 2 || len(a.privateSearch.results) != 2 || healthyPrivateCalls.Load() != 1 ||
+		visible("重试全部站点") || visible("重试私人库") {
+		t.Fatalf("retry did not merge the recovered results exactly once: healthy private requests=%d, texts=%v", healthyPrivateCalls.Load(), tt.Texts())
+	}
+}
+
 func TestWholeLibrarySearchStopSurvivesConfigRefresh(t *testing.T) {
 	_, doc := suggestionTestServer(t)
 	a := newSuggestionTestApp(t, doc)
@@ -93,6 +198,12 @@ func TestWholeLibrarySearchStopSurvivesConfigRefresh(t *testing.T) {
 	tt.Frame()
 	if !strings.Contains(strings.Join(tt.Texts(), " "), "已停止搜索") {
 		t.Fatal("the search must still show its stopped state after refreshing")
+	}
+	if err := tt.Click("继续搜索"); err != nil {
+		t.Fatal(err)
+	}
+	if s := &a.library.search; s.stopped || len(s.items) != 1 || len(s.groups) != 1 {
+		t.Fatalf("resuming a refreshed search must not duplicate its retained results: %d items, %s", len(s.items), s.summary())
 	}
 }
 

@@ -1221,18 +1221,29 @@ func TestLiveRemovedChannelFromLoadedSourceAndMissingPendingResume(t *testing.T)
 
 func TestSearchWithOnlyExcludedSitesDoesNotRecommendRetry(t *testing.T) {
 	a := &app{nav: []routeKind{routeHome, routeSearch}}
+	a.library.root = &config.Config{URL: "https://example.com/config.json"}
 	a.library.search.query = "冷门影片"
-	a.library.search.progress = library.Event{Completed: 2, Total: 2, Skipped: 4, SkippedHealth: 0}
+	a.library.search.progress = library.Event{Skipped: 4}
 	tt := ui.NewTester(a.view, 1120, 760)
-	if tt.HasText("重试全部站点") || strings.Contains(a.library.search.summary(), "暂不可用") {
+	if !tt.HasText("没有可搜索的来源") || tt.HasText("重试全部站点") || strings.Contains(a.library.search.summary(), "暂不可用") {
 		t.Fatalf("intentional exclusions triggered useless retry UI: summary=%q texts=%v", a.library.search.summary(), tt.Texts())
 	}
 
 	// Retryable health-skipped sites DO offer retry.
 	a.library.search.progress.SkippedHealth = 1
 	tt.Frame()
-	if !tt.HasText("重试全部站点") || !strings.Contains(a.library.search.summary(), "1 个站点暂不可用") {
+	if !tt.HasText("暂未找到匹配的影片") || !tt.HasText("重试全部站点") || !strings.Contains(a.library.search.summary(), "1 个站点暂不可用") {
 		t.Fatalf("health-skipped sites did not offer retry: summary=%q texts=%v", a.library.search.summary(), tt.Texts())
+	}
+	a.library.search.progress = library.Event{Completed: 2, Total: 2}
+	tt.Frame()
+	if !tt.HasText("没有找到匹配的影片") || tt.HasText("重试全部站点") {
+		t.Fatalf("completed search did not report a true miss: %v", tt.Texts())
+	}
+	a.library.search.stopped = true
+	tt.Frame()
+	if !tt.HasText("停止前未找到影片") || !tt.HasText("继续搜索") || tt.HasText("没有找到匹配的影片") {
+		t.Fatalf("stopped search looked like a true miss: %v", tt.Texts())
 	}
 }
 

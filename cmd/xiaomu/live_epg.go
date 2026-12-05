@@ -589,7 +589,7 @@ func (a *app) liveLastResumeBar(c *ui.Context) {
 			sub = "正在播出：" + cur.Title
 		}
 	}
-	bar := ui.Row(c).Key("live-last-resume").FillWidth().Padding(10, 14).Gap(10).AlignItems(ui.Center).
+	bar := ui.Row(c).Key("live-last-resume").FillWidth().Margin(0, scrollGutter, 0, 0).Padding(10, 14).Gap(10).AlignItems(ui.Center).
 		Transition(transInlineReveal)
 	applySurface(bar, p, 11).Children(func() {
 		ui.Box(c.Key("live-resume-dot")).Size(7, 7).Radius(4).Background(p.accent).PassThrough()

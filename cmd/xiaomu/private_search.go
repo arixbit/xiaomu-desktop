@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,15 +33,21 @@ type privateSearchResult struct {
 	item   mediaserver.Item
 }
 
+type privateSearchIssue struct {
+	source privateSearchSource
+	text   string
+}
+
 type privateSearchUI struct {
-	term      string
-	cancel    context.CancelFunc
-	pending   int
-	issues    []string
-	results   []privateSearchResult
-	series    privateSearchResult
-	episodes  []mediaserver.Item
-	seriesErr string
+	term       string
+	cancel     context.CancelFunc
+	pending    int
+	issues     []privateSearchIssue
+	showIssues bool
+	results    []privateSearchResult
+	series     privateSearchResult
+	episodes   []mediaserver.Item
+	seriesErr  string
 }
 
 func (a *app) stopPrivateSearch() {
@@ -87,13 +95,31 @@ func (a *app) startPrivateSearch(term string) {
 		return
 	}
 	a.pendingLibrary = nil
-	a.stopPrivateSearch()
 	a.cancelJob(jobPlay)
-	targets := a.privateSearchTargets()
-	s.term, s.pending = term, len(targets)
-	s.results, s.issues = nil, nil
+	s.term = term
+	s.results, s.showIssues = nil, false
+	a.runPrivateSearch(term, a.privateSearchTargets())
+}
+
+func (a *app) retryPrivateSearch() {
+	s := &a.privateSearch
+	targets := slices.DeleteFunc(a.privateSearchTargets(), func(target privateSearchTarget) bool {
+		return !slices.ContainsFunc(s.issues, func(issue privateSearchIssue) bool {
+			return target.source.mediaID == issue.source.mediaID && target.source.smbID == issue.source.smbID
+		})
+	})
+	a.runPrivateSearch(s.term, targets)
+}
+
+func (a *app) runPrivateSearch(term string, targets []privateSearchTarget) {
+	if a.closed || term == "" {
+		return
+	}
+	a.stopPrivateSearch()
+	s := &a.privateSearch
+	s.pending, s.issues = len(targets), nil
+	retained := a.retainPrivateSearchResults()
 	if len(targets) == 0 {
-		s.issues = []string{"没有可用的私人库"}
 		return
 	}
 
@@ -109,14 +135,22 @@ func (a *app) startPrivateSearch(term string) {
 				if ctx.Err() != nil || a.closed {
 					return
 				}
-				// Private results are first in the whole-library grid. Keep a
-				// keyboard selection on its source card as those results arrive.
-				if a.inStack(routeSearch) && a.library.search.selected >= len(s.results) {
-					a.library.search.selected += len(results)
-				}
-				s.results = append(s.results, results...)
-				if issue != "" {
-					s.issues = append(s.issues, target.source.label+"："+issue)
+				if target.source.current(a) {
+					// Keep a keyboard selection on its site card as private results arrive.
+					previous := len(s.results)
+					for _, result := range results {
+						if at, ok := retained[result.key()]; ok {
+							s.results[at] = result
+							continue
+						}
+						s.results = append(s.results, result)
+					}
+					if a.inStack(routeSearch) && a.library.search.selected >= previous {
+						a.library.search.selected += len(s.results) - previous
+					}
+					if issue != "" {
+						s.issues = append(s.issues, privateSearchIssue{source: target.source, text: target.source.label + "：" + issue})
+					}
 				}
 				if done {
 					s.pending--
@@ -157,6 +191,33 @@ func (a *app) startPrivateSearch(term string) {
 			}
 		}()
 	}
+}
+
+// A retry can replay successful pages. Keep those cards only while their
+// original share or media account is still current.
+func (a *app) retainPrivateSearchResults() map[[4]string]int {
+	s := &a.privateSearch
+	if len(s.results) == 0 {
+		return nil
+	}
+	retained := make(map[[4]string]int, len(s.results))
+	kept := s.results[:0]
+	selected := a.library.search.selected
+	for i, result := range s.results {
+		if !result.source.current(a) {
+			if i == selected {
+				a.library.search.selected = -1
+			} else if i < selected {
+				a.library.search.selected--
+			}
+			continue
+		}
+		retained[result.key()] = len(kept)
+		kept = append(kept, result)
+	}
+	clear(s.results[len(kept):])
+	s.results = kept
+	return retained
 }
 
 func (t privateSearchTarget) search(ctx context.Context, term string, publish func([]privateSearchResult)) string {
@@ -221,6 +282,15 @@ func privateMediaSearchError(err error, fallback string) string {
 func (s privateSearchSource) mediaAccount(a *app) (savedMediaServer, bool) {
 	srv, ok := a.mediaServer(s.mediaID)
 	return srv, ok && srv.historyKey() == s.serverKey && srv.UserID == s.userID && srv.BaseURL == s.baseURL
+}
+
+func (s privateSearchSource) current(a *app) bool {
+	if s.smbID != "" {
+		_, ok := a.smbServer(s.smbID)
+		return ok
+	}
+	_, ok := s.mediaAccount(a)
+	return ok
 }
 
 func (r privateSearchResult) title() string {
@@ -313,11 +383,27 @@ func (a *app) privateSearchProgress(c *ui.Context, showPending bool) {
 			ui.Text(c, "正在搜索私人库…").FontSize(13).TextColor(p.textMuted)
 		})
 	}
-	if len(s.issues) != 0 {
+	if len(s.issues) == 0 {
+		return
+	}
+	ui.Row(c).FillWidth().Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+		ui.Text(c, fmt.Sprintf("%d 个私人库未能完整搜索", len(s.issues))).FontSize(13).TextColor(p.textMuted)
+		if !a.library.search.stopped && glassButton(c, "重试私人库").Disabled(s.pending > 0).Clicked() {
+			a.retryPrivateSearch()
+		}
+		label, description := "查看详情", "查看私人库错误详情"
+		if s.showIssues {
+			label, description = "收起详情", "收起私人库错误详情"
+		}
+		if ghostButton(c, label).Label(description).Clicked() {
+			s.showIssues = !s.showIssues
+		}
+	})
+	if s.showIssues && len(s.issues) != 0 {
 		ui.Scroll(c.Key("private-search-issues")).FillWidth().Height(float32(min(3, len(s.issues)) * 23)).
 			ScrollbarStyle(appScrollbar).Children(func() {
 			for i, issue := range s.issues {
-				ui.Text(c.Key(i), issue).Height(23).FontSize(13).TextColor(p.textMuted).SingleLine().Tooltip(issue)
+				ui.Text(c.Key(i), issue.text).Height(23).FontSize(13).TextColor(p.textMuted).SingleLine().Tooltip(issue.text)
 			}
 		})
 	}

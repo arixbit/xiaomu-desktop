@@ -103,14 +103,18 @@ func TestJustPlayWalksDeadLinesButExplicitClicksDoNot(t *testing.T) {
 }
 
 func TestWalkSwitchesToAnotherSource(t *testing.T) {
-	testWalkSwitchesSource(t, false)
+	testWalkSwitchesSource(t, false, false)
 }
 
 func TestWalkTriesBackupOnSecondSource(t *testing.T) {
-	testWalkSwitchesSource(t, true)
+	testWalkSwitchesSource(t, true, false)
 }
 
-func testWalkSwitchesSource(t *testing.T, withFailedLine bool) {
+func TestWalkSwitchesSourceWithAnExistingPlayer(t *testing.T) {
+	testWalkSwitchesSource(t, false, true)
+}
+
+func testWalkSwitchesSource(t *testing.T, withFailedLine, withOldPlayer bool) {
 	t.Helper()
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -134,9 +138,11 @@ func testWalkSwitchesSource(t *testing.T, withFailedLine bool) {
 		Key: "b", Name: "来源乙", Type: 1, Kind: config.KindJSON, API: srv.URL + "/api",
 	}}}
 	a := newPlayerTestApp(t)
-	a.player.Close()
-	a.player = nil
-	a.playingSource, a.playingEpisode = "", ""
+	if !withOldPlayer {
+		a.player.Close()
+		a.player = nil
+		a.playingSource, a.playingEpisode = "", ""
+	}
 	a.nav = []routeKind{routeHome, routeDetail}
 	a.library.root = doc
 	a.title.failed = map[string]string{}
@@ -183,6 +189,43 @@ func testWalkSwitchesSource(t *testing.T, withFailedLine bool) {
 	}
 	if a.playbackPosition() != 12*time.Second {
 		t.Fatalf("source walk lost position: %s", a.playbackPosition())
+	}
+}
+
+func TestAutomaticPlaybackSharesResolveDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		remaining time.Duration
+		wantCalls int
+	}{
+		{name: "both lines share the same deadline", remaining: 5 * time.Second, wantCalls: 2},
+		{name: "no network work after deadline", remaining: -time.Second, wantCalls: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newPlayerTestApp(t)
+			a.title.detail.Sources = append(a.title.detail.Sources, catalog.Source{
+				Name: "备用", Episodes: []catalog.Episode{{Name: "02", ID: "backup"}},
+			})
+			a.beginRouteWalk()
+			deadline := time.Now().Add(tc.remaining)
+			a.routeWalk.deadline = deadline
+			var calls int
+			a.title.session = &recoverySession{play: func(ctx context.Context, line string, _ catalog.Episode) (catalog.Playback, error) {
+				calls++
+				actual, ok := ctx.Deadline()
+				if !ok || !actual.Equal(deadline) {
+					t.Errorf("%s resolve deadline = %v, want %v", line, actual, deadline)
+				}
+				return catalog.Playback{}, errors.New("测试线路故障")
+			}}
+			a.loadEpisode("线路", a.title.detail.Sources[0].Episodes[1], 0, false)
+			if calls != tc.wantCalls || a.routeWalk.on || a.playFailure == nil {
+				t.Fatalf("resolve calls=%d, automatic=%v, failure=%v, want %d calls and terminal failure", calls, a.routeWalk.on, a.playFailure, tc.wantCalls)
+			}
+			if tc.wantCalls == 0 && !errors.Is(a.playFailure.err, errRouteWalkTimeout) {
+				t.Fatalf("expired deadline produced %v, want %v", a.playFailure.err, errRouteWalkTimeout)
+			}
+		})
 	}
 }
 
@@ -262,6 +305,7 @@ func TestResumeWalksPastUnplayableLine(t *testing.T) {
 		t.Fatalf("resume position = %s", a.resumeAt)
 	}
 	tt := ui.NewTester(a.view, 1120, 760)
+	tt.Frame()
 	if !tt.HasText("已换到能播的线路：备用") {
 		t.Fatalf("missing switch confirmation: %v", tt.Texts())
 	}

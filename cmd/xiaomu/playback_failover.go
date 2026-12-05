@@ -18,16 +18,23 @@ import (
 // may try after the first one fails. Explicit episode clicks never walk.
 const routeWalkMax = 3
 
+// Allow a full 30-second startup wait and leave time for a backup. All
+// automatic attempts, including resolving their URLs, share this budget.
+const routeWalkLimit = 60 * time.Second
+
+var errRouteWalkTimeout = fmt.Errorf("自动尝试播放超过 %d 秒，可重试或换一条线路", routeWalkLimit/time.Second)
+
 // routeWalk follows a play request that means "play this episode", not
 // "play this exact line". It tries the next matching line, then another
 // known source, and stops at the first open that succeeds.
 type routeWalk struct {
-	on      bool
-	hops    int
-	tried   map[string]struct{}
-	line    string
-	episode catalog.Episode
-	at      time.Duration
+	on       bool
+	hops     int
+	tried    map[string]struct{}
+	deadline time.Time
+	line     string
+	episode  catalog.Episode
+	at       time.Duration
 }
 
 func routeTryKey(item library.Item, line string) string {
@@ -43,14 +50,14 @@ func (a *app) stopRouteWalk() {
 }
 
 func (a *app) beginRouteWalk() {
-	a.routeWalk = routeWalk{on: true, tried: map[string]struct{}{}}
+	a.routeWalk = routeWalk{on: true, tried: map[string]struct{}{}, deadline: time.Now().Add(routeWalkLimit)}
 	a.playbackStarted = false
 }
 
 // armRouteWalk continues a walk that already rejected some lines while
 // resolving a saved episode. The opened line is remembered so a later
 // startup error does not retry it.
-func (a *app) armRouteWalk(item library.Item, line string, episode catalog.Episode, at time.Duration, exhausted []string) {
+func (a *app) armRouteWalk(item library.Item, line string, episode catalog.Episode, at time.Duration, exhausted []string, deadline time.Time) {
 	tried := make(map[string]struct{}, len(exhausted)+1)
 	for _, name := range exhausted {
 		tried[routeTryKey(item, name)] = struct{}{}
@@ -58,7 +65,7 @@ func (a *app) armRouteWalk(item library.Item, line string, episode catalog.Episo
 	if line != "" {
 		tried[routeTryKey(item, line)] = struct{}{}
 	}
-	a.routeWalk = routeWalk{on: true, tried: tried, line: line, episode: episode, at: at}
+	a.routeWalk = routeWalk{on: true, tried: tried, deadline: deadline, line: line, episode: episode, at: at}
 	a.playbackStarted = false
 }
 
@@ -76,11 +83,16 @@ func (a *app) rememberWalkEpisode(line string, episode catalog.Episode, at time.
 }
 
 func (w *routeWalk) canAdvance(cause error) bool {
-	if !w.on || w.hops >= routeWalkMax || cause == nil || errors.Is(cause, context.Canceled) {
+	if !w.on || w.hops >= routeWalkMax || cause == nil || errors.Is(cause, context.Canceled) ||
+		errors.Is(cause, errRouteWalkTimeout) || w.expired(time.Now()) {
 		return false
 	}
 	_, needAuth := pan.AuthRequiredProvider(cause)
 	return !needAuth
+}
+
+func (w *routeWalk) expired(now time.Time) bool {
+	return w.on && !now.Before(w.deadline)
 }
 
 // advanceRouteWalk starts the next matching line or source.
@@ -132,7 +144,8 @@ func (a *app) advanceRouteWalk(failedLine string, episode catalog.Episode, at ti
 }
 
 func (a *app) continueRouteWalk(cause error) bool {
-	return a.advanceRouteWalk(a.routeWalk.line, a.routeWalk.episode, a.routeWalk.at, cause)
+	w := &a.routeWalk
+	return w.on && a.hopOrFail(w.line, w.episode, w.at, cause, cause, false)
 }
 
 func (a *app) announceRouteHop(label string, source bool) {
@@ -270,15 +283,6 @@ func noteSwitchedLine(detail catalog.Detail, from string, line int) string {
 	return "已换到能播的线路：" + name
 }
 
-func (a *app) notePlaybackStarted(p mediaPlayer) {
-	if p == nil || p.Err() != nil {
-		return
-	}
-	if p.Ready() && p.Playing() && !p.Buffering() {
-		a.playbackStarted = true
-	}
-}
-
 // hopOrFail either starts another route or records shown on the failure card.
 // cause is the raw error used to decide whether another route is safe.
 func (a *app) hopOrFail(line string, episode catalog.Episode, at time.Duration, cause, shown error, retried bool) bool {
@@ -288,8 +292,11 @@ func (a *app) hopOrFail(line string, episode catalog.Episode, at time.Duration, 
 	if shown == nil {
 		shown = cause
 	}
+	if errors.Is(cause, context.DeadlineExceeded) && a.routeWalk.expired(time.Now()) {
+		shown = errRouteWalkTimeout
+	}
 	if a.routeWalk.hops > 0 && shown != nil {
-		shown = fmt.Errorf("已自动换过 %d 条线路，%s", a.routeWalk.hops, shown.Error())
+		shown = fmt.Errorf("已自动换过 %d 条线路，%w", a.routeWalk.hops, shown)
 	}
 	a.playFailure = &episodeFailure{line: line, episode: episode, at: at, err: shown, retried: retried}
 	a.stopRouteWalk()

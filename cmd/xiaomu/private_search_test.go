@@ -102,7 +102,7 @@ func TestPrivateSearchProgressAndStaleResults(t *testing.T) {
 	}
 	s := &a.privateSearch
 	applyUntil(func() bool { return s.pending == 1 })
-	if len(s.results) != 1 || s.results[0].title() != "新词 · 快库" || len(s.issues) != 1 || !strings.HasPrefix(s.issues[0], "offline · Emby：") {
+	if len(s.results) != 1 || s.results[0].title() != "新词 · 快库" || len(s.issues) != 1 || !strings.HasPrefix(s.issues[0].text, "offline · Emby：") {
 		t.Fatal("fast matches and the failed source should appear while the slow source is pending")
 	}
 	staleResult()

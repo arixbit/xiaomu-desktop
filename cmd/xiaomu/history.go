@@ -663,6 +663,7 @@ func (a *app) resume(e historyEntry) {
 	assets := strings.TrimSpace(a.browser.assets)
 	sniff := a.sniffPage
 	a.cancelJob(jobTitle)
+	deadline := time.Now().Add(routeWalkLimit)
 	a.run(jobPlay, "继续播放", func(ctx context.Context) (jobResult, error) {
 		// Match the saved episode by name or number, never by another site's
 		// list position. A missing episode or failed resolution falls back.
@@ -705,7 +706,7 @@ func (a *app) resume(e historyEntry) {
 				return jobResult{}, false
 			}
 			t := &titlePage{name: e.Name, pic: e.Pic, item: item, session: session, detail: &detail, line: line, routeNote: noteSwitchedLine(detail, from, line), routeExhausted: exhausted}
-			return a.savedEpisodeResult(t, play, episode, at), true
+			return a.savedEpisodeResult(t, play, episode, at, deadline), true
 		}
 		if !e.finished() {
 			if result, ok := tryPreferred(e.Episode, time.Duration(e.Position*float64(time.Second))); ok {
@@ -749,7 +750,7 @@ func (a *app) resume(e historyEntry) {
 			return jobResult{}, err
 		}
 		t := &titlePage{name: e.Name, pic: e.Pic, item: item, session: session, detail: &detail, line: line, routeNote: noteSwitchedLine(detail, from, line), routeExhausted: exhausted}
-		return a.savedEpisodeResult(t, play, episode, at), nil
+		return a.savedEpisodeResult(t, play, episode, at, deadline), nil
 	}, nil)
 }
 

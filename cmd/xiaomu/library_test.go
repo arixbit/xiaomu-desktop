@@ -298,16 +298,14 @@ func TestLibraryReloadRetriesFailedSourcesAndRefreshesResults(t *testing.T) {
 	}
 	recovered.Store(true)
 	tt := ui.NewTester(a.view, 960, 640)
-	if err := tt.Click("重新加载"); err != nil {
+	if err := tt.Click("重试全部站点"); err != nil {
 		t.Fatal(err)
 	}
 	if len(search.items) != 2 || good.Load() != 2 || flaky.Load() != 2 || search.progress.Cooling != 0 {
 		t.Fatalf("manual reload: good=%d flaky=%d progress=%+v", good.Load(), flaky.Load(), search.progress)
 	}
-	for _, item := range search.items {
-		if !strings.HasSuffix(item.Video.Name, "-2") {
-			t.Fatalf("reload kept old results: %+v", item.Video)
-		}
+	if !strings.HasSuffix(search.items[0].Video.Name, "-1") || !strings.HasSuffix(search.items[1].Video.Name, "-2") {
+		t.Fatalf("retry should retain the first result and append the recovered site: %+v", search.items)
 	}
 }
 

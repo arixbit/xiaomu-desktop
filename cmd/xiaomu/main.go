@@ -161,6 +161,7 @@ type app struct {
 	localPlaylistIdx  int
 	playingSource     string
 	playingEpisode    string
+	episodeOpening    *episodeOpening
 	playingSourceIdx  int
 	playingEpisodeIdx int
 	playingStreams    []catalog.Stream
@@ -237,6 +238,7 @@ func (a *app) play() {
 }
 
 func (a *app) closeCurrentPlayer() {
+	a.episodeOpening = nil
 	a.resetSeekPreview()
 	a.stopDanmaku()
 	a.cancelJob(jobSubtitle)
@@ -640,12 +642,6 @@ func main() {
 		a.windowReady = true
 		a.dispatch = win.Update
 		a.watchUpdates()
-		if runtime.GOOS == "windows" {
-			// The content under the caption buttons always has a dark background.
-			win.SetWindowButtonsTheme(mygo.ThemeDark)
-			fitMainWindow(win)
-			win.OnUnmaximize(func() { win.Update(func() { fitMainWindow(win) }) })
-		}
 		a.initDiscovery()
 		a.restoreHistory()
 		a.restoreFavorites()
@@ -659,6 +655,14 @@ func main() {
 		a.restorePanCredentials()
 		a.restoreMediaServers()
 		a.restoreSMB()
+		// MyGo can show the window on its first native query or update.
+		a.restoreSavedSource()
+		if runtime.GOOS == "windows" {
+			// The content under the caption buttons always has a dark background.
+			win.SetWindowButtonsTheme(mygo.ThemeDark)
+			fitMainWindow(win)
+			win.OnUnmaximize(func() { win.Update(func() { fitMainWindow(win) }) })
+		}
 		a.setFullScreen(win.IsFullScreen())
 		win.OnFileDrop(func(e *mygo.FileDropEvent) {
 			if e == nil || len(e.Paths) == 0 {
@@ -680,7 +684,6 @@ func main() {
 				}
 			})
 		})
-		a.restoreSavedSource()
 		// Library actions wait separately for the asynchronous restore.
 		a.drainPending()
 		win.OnClosed(a.close)
