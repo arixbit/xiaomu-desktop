@@ -161,6 +161,7 @@ type app struct {
 	localPlaylistIdx  int
 	playingSource     string
 	playingEpisode    string
+	episodeOpening    *episodeOpening
 	playingSourceIdx  int
 	playingEpisodeIdx int
 	playingStreams    []catalog.Stream
@@ -237,6 +238,7 @@ func (a *app) play() {
 }
 
 func (a *app) closeCurrentPlayer() {
+	a.episodeOpening = nil
 	a.resetSeekPreview()
 	a.stopDanmaku()
 	a.cancelJob(jobSubtitle)

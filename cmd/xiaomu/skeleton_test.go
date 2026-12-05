@@ -559,6 +559,8 @@ func TestFeedAndSearchSkeletonKeepScanBarAndClearOnFirstResult(t *testing.T) {
 
 		// Search finishes with 0 matches: exits skeleton to empty state.
 		a.library.search.running = false
+		a.library.search.progress.Total = 1
+		a.library.search.progress.Completed = 1
 		tt.Frame()
 		if !tt.HasText("没有找到匹配的影片") {
 			t.Fatalf("search empty state missing after 0-result completion: %v", tt.Texts())

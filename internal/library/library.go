@@ -166,6 +166,9 @@ func Scan(ctx context.Context, root *config.Config, options Options, emit func(E
 			}
 			seenDocs[child.URL] = true
 			if options.Cached[child.URL] == nil && options.SkipDocs[child.URL] {
+				if options.Query != "" {
+					progress.Cooling++
+				}
 				continue
 			}
 			queue = append(queue, task{url: child.URL, line: child.Name, depth: depth + 1})

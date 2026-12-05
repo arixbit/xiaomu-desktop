@@ -94,9 +94,14 @@ func TestPrivateSearchSMBUI(t *testing.T) {
 	click("片名")
 	tt.Type("月影")
 	click("提交全库搜索")
+	if !tt.HasText("1 个私人库未能完整搜索") || strings.Contains(strings.Join(tt.Texts(), " "), "待索引共享：尚未建立索引") {
+		t.Fatalf("the unavailable share should have a collapsed summary: %v", tt.Texts())
+	}
+	click("查看私人库错误详情")
 	if a.route() != routeSearch || !strings.Contains(strings.Join(tt.Texts(), " "), "待索引共享：尚未建立索引") || dials != 0 {
 		t.Fatalf("search must use local indexes and explain unavailable shares: %v", tt.Texts())
 	}
+	click("收起私人库错误详情")
 	for _, match := range a.privateSearch.results {
 		labels[match.source.smbID] = match.source.label
 	}

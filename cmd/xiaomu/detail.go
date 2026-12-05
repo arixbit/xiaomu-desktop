@@ -100,6 +100,7 @@ func (a *app) showTitle(name, pic string, seeds []library.Item, searchFallback b
 func (a *app) clearTitle() {
 	a.cancelJob(jobTitle)
 	a.cancelJob(jobPlay)
+	a.episodeOpening = nil
 	if a.title != nil {
 		if s := a.title.sourceScan; s != nil {
 			a.stopScan(s)
@@ -722,8 +723,9 @@ func (a *app) loadEpisode(line string, episode catalog.Episode, at time.Duration
 	}
 	a.playbackWait = playbackWait{}
 	a.beginSourceAttempt(t.item, line, episode.Name)
+	opening := a.beginEpisodeOpening("", line, episode.Name)
 	resolver := resolve.Resolver{Sniff: a.sniffPage, Parsers: entryParsers(t.item.Entry)}
-	a.run(jobPlay, label, func(ctx context.Context) (jobResult, error) {
+	a.runUntil(jobPlay, label, a.routeWalk.deadline, func(ctx context.Context) (jobResult, error) {
 		selected := episode
 		var refreshed []catalog.Source
 		var lineIndex int
@@ -764,6 +766,7 @@ func (a *app) loadEpisode(line string, episode catalog.Episode, at time.Duration
 		if a.title != t {
 			return
 		}
+		a.episodeOpening = nil
 		a.failSourceAttempt()
 		a.failureUI.retrying = false
 		a.failureUI.retryJobGen = 0
@@ -799,6 +802,7 @@ func (a *app) loadEpisode(line string, episode catalog.Episode, at time.Duration
 			return
 		}
 	})
+	opening.jobGen = a.jobGen(jobPlay)
 	if a.failureUI.retrying {
 		if a.running(jobPlay) {
 			a.failureUI.retryJobGen = a.jobGen(jobPlay)
@@ -854,14 +858,14 @@ func (a *app) resumeAfterPanLogin(line string, episode catalog.Episode, at time.
 }
 
 // startEpisode opens resolved media as an episode of the title on show.
-func (a *app) startEpisode(play catalog.Playback, line string, episode catalog.Episode, at time.Duration) {
-	a.startEpisodeInternal(play, line, episode, at, false)
+func (a *app) startEpisode(play catalog.Playback, line string, episode catalog.Episode, at time.Duration) *episodeOpening {
+	return a.startEpisodeInternal(play, line, episode, at, false)
 }
 
-func (a *app) startEpisodeInternal(play catalog.Playback, line string, episode catalog.Episode, at time.Duration, retried bool) {
+func (a *app) startEpisodeInternal(play catalog.Playback, line string, episode catalog.Episode, at time.Duration, retried bool) *episodeOpening {
 	t := a.title
 	if t == nil {
-		return
+		return nil
 	}
 	wasReplacing := a.player != nil
 	prevLine := a.playingSource
@@ -871,6 +875,7 @@ func (a *app) startEpisodeInternal(play catalog.Playback, line string, episode c
 	a.sourceAttempt.line, a.sourceAttempt.episode = line, episode.Name
 	a.flushHistory()
 	if !a.openEpisodeMedia(play) {
+		a.episodeOpening = nil
 		a.failSourceAttempt()
 		a.failureUI.retrying = false
 		a.failureUI.retryJobGen = 0
@@ -882,15 +887,14 @@ func (a *app) startEpisodeInternal(play catalog.Playback, line string, episode c
 			cause = "无法打开播放地址"
 		}
 		openErr := errors.New(cause)
-		if a.hopOrFail(line, episode, at, openErr, openErr, retried) {
-			return
-		}
-		return
+		a.hopOrFail(line, episode, at, openErr, openErr, retried)
+		return nil
 	}
-	a.notePlayingEpisode(line, episode, at)
+	opening := a.notePlayingEpisode(line, episode, at)
 	if wasReplacing && prevLine != "" && prevLine != line {
-		a.showPlayerOSD("已切换：" + line)
+		opening.confirmation = "已切换：" + line
 	}
+	return opening
 }
 
 func selectPlaybackStream(play catalog.Playback) (catalog.Stream, int, bool) {
@@ -940,9 +944,11 @@ func (a *app) openEpisodeMedia(play catalog.Playback) bool {
 	return true
 }
 
-func (a *app) notePlayingEpisode(line string, episode catalog.Episode, at time.Duration) {
+func (a *app) notePlayingEpisode(line string, episode catalog.Episode, at time.Duration) *episodeOpening {
 	t := a.title
 	a.playingSource, a.playingEpisode, a.resumeAt = line, episode.Name, at
+	opening := a.beginEpisodeOpening("", line, episode.Name)
+	opening.player = a.player
 	a.playbackStarted = false
 	a.rememberWalkEpisode(line, episode, at)
 	a.playingSourceIdx, a.playingEpisodeIdx = -1, -1
@@ -952,6 +958,7 @@ func (a *app) notePlayingEpisode(line string, episode catalog.Episode, at time.D
 	a.revealContinueWatching(t.name)
 	a.updateFollowedTitle()
 	a.startDanmaku()
+	return opening
 }
 
 var spacedDashEpisode = regexp.MustCompile(`(?:\s+[-–—]\s*)0*([0-9]{1,3})(?:\s*[\[\(【（]|$)`)
@@ -1204,6 +1211,9 @@ func (a *app) detailHero(c *ui.Context, t *titlePage, posterSrc ui.ImageSource) 
 					shown := ctaLabel
 					if playingNow {
 						shown = "正在打开…"
+						if opening := a.pendingEpisodeOpening(); opening != nil {
+							shown = opening.message()
+						}
 					}
 					cta := ui.ButtonBase(c.Key("detail-play-cta")).Height(38).Padding(0, 18).Gap(8).Radius(9).
 						AlignItems(ui.Center).Cursor(ui.CursorPointer).Disabled(playingNow).Label(shown)

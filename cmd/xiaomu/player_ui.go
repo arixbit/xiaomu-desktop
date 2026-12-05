@@ -360,6 +360,13 @@ func (a *app) playerScreen(c *ui.Context) {
 	}
 	a.trackPlayback(c, p)
 	a.checkPlayback(c, p)
+	// Recovery can start another episode's player before this frame continues.
+	p = a.player
+	if p == nil {
+		a.shell(c)
+		return
+	}
+	a.finishEpisodeOpening(p)
 	a.checkSleepTimer(c, p)
 	a.advanceEpisode(p, c.Now())
 	if !a.episodeEnd.since.IsZero() {
@@ -733,7 +740,8 @@ func (a *app) playerHeader(c *ui.Context, hasEpisodes, compact bool, floatingRec
 	name := "直链播放"
 	if !a.playingDirect && a.title != nil {
 		name = a.title.name
-		if a.playingEpisode != "" {
+		opening := a.pendingEpisodeOpening()
+		if a.playingEpisode != "" && (opening == nil || opening.player == nil) {
 			name += " · " + a.playingEpisode
 		}
 	}
@@ -925,6 +933,7 @@ func (a *app) playerState(c *ui.Context, p mediaPlayer, availW, availH, safeTop,
 	a.syncToastState(c, a.busy())
 	message := ""
 	dismissible := false
+	opening := a.pendingEpisodeOpening()
 	switch {
 	case a.hasPlayerFailureOverlay(p):
 		var err error
@@ -935,6 +944,8 @@ func (a *app) playerState(c *ui.Context, p mediaPlayer, availW, availH, safeTop,
 		}
 		a.playerFailureOverlay(c, p, err, availW, availH, safeTop, safeBottom, safeLeft, safeRight)
 		return
+	case opening != nil:
+		message = opening.message()
 	case a.running(jobPlay):
 		message = a.status
 	case p.Err() != nil:
@@ -954,7 +965,7 @@ func (a *app) playerState(c *ui.Context, p mediaPlayer, availW, availH, safeTop,
 		return
 	}
 	top := float32(84)
-	loadingState := a.running(jobPlay) || (!p.Ready() && p.Err() == nil) || p.Buffering()
+	loadingState := opening != nil || a.running(jobPlay) || (!p.Ready() && p.Err() == nil) || p.Buffering()
 	ui.Row(c).Key("player-state-pill").Absolute().Top(top).Left(24).Right(24).Center().Transition(transOSD).Children(func() {
 		ui.Row(c).Padding(9, 14).Gap(10).Radius(14).MaxWidth(640).AlignItems(ui.Center).
 			Material(glass.Glass{Style: glass.Regular}).TextColor(playerText).Children(func() {
@@ -1554,6 +1565,8 @@ func (a *app) panelEpisodes(c *ui.Context, panelBounds ui.Rect, panelW, panelH, 
 	compact := panelContentH <= 285
 	medium := !compact && panelContentH <= 420
 	inlinePickerRow := panelContentH <= 620
+	opening := a.pendingEpisodeOpening()
+	starting := opening != nil && opening.player != nil
 
 	detail := a.title.detail
 	if a.panelChoice != nil {
@@ -1729,7 +1742,7 @@ func (a *app) panelEpisodes(c *ui.Context, panelBounds ui.Rect, panelW, panelH, 
 			selectedLine = 0
 		}
 		selected := detail.Sources[selectedLine]
-		solePlaying := len(selected.Episodes) == 1 && a.panelChoice == nil &&
+		solePlaying := len(selected.Episodes) == 1 && a.panelChoice == nil && !starting &&
 			selected.Name == a.playingSource && selected.Episodes[0].Name == a.playingEpisode
 		if len(selected.Episodes) == 0 || solePlaying {
 			return
@@ -1744,7 +1757,8 @@ func (a *app) panelEpisodes(c *ui.Context, panelBounds ui.Rect, panelW, panelH, 
 		}
 		ui.Grid(c.Key("panel-episode-grid")).FillWidth().Columns(cols).Gap(epGap).Padding(2, padRight, 2, padLeft).Children(func() {
 			for i, episode := range selected.Episodes {
-				active := a.panelChoice == nil && selected.Name == a.playingSource && episode.Name == a.playingEpisode
+				active := a.panelChoice == nil && !starting && selected.Name == a.playingSource && episode.Name == a.playingEpisode
+				pending := opening != nil && selected.Name == opening.line && episode.Name == opening.episode
 				epLabel := episodeButtonLabel(episode.Name)
 				btnKey := fmt.Sprintf("player-episode-%d", i)
 				btn := ui.ButtonBase(c.Key(btnKey)).
@@ -1758,6 +1772,9 @@ func (a *app) panelEpisodes(c *ui.Context, panelBounds ui.Rect, panelW, panelH, 
 					bg = playerEpisodeActive
 					border = playerEpisodeActiveBorder
 					fg = ui.RGB(255, 255, 255)
+				} else if pending {
+					border = playerCoralBorder
+					btn.Tooltip(opening.message())
 				} else if hovered {
 					bg = ui.RGBA(255, 255, 255, 0.13)
 					border = ui.RGBA(255, 255, 255, 0.20)
@@ -1816,7 +1833,7 @@ func (a *app) panelEpisodes(c *ui.Context, panelBounds ui.Rect, panelW, panelH, 
 			})
 			if detail != nil && len(detail.Sources) > 0 {
 				selected := detail.Sources[min(max(selectedLine, 0), len(detail.Sources)-1)]
-				solePlaying := len(selected.Episodes) == 1 && a.panelChoice == nil &&
+				solePlaying := len(selected.Episodes) == 1 && a.panelChoice == nil && !starting &&
 					selected.Name == a.playingSource && selected.Episodes[0].Name == a.playingEpisode
 				if len(selected.Episodes) > 0 && !solePlaying {
 					ui.Box(c).FillWidth().Padding(0, pad).Shrink(0).Children(func() {

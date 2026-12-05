@@ -145,6 +145,9 @@ func (a *app) cancelJobIfGen(slot jobSlot, gen uint64) {
 
 func (a *app) cancelJobs() {
 	a.pendingLibrary = nil
+	if a.running(jobPlay) {
+		a.stopRouteWalk()
+	}
 	for slot := range a.jobs {
 		a.cancelJob(jobSlot(slot))
 	}
@@ -155,6 +158,11 @@ func (a *app) cancelJobs() {
 // nil, receives the error on the UI thread instead of the status line, for
 // pages that show it in place.
 func (a *app) run(slot jobSlot, label string, work func(context.Context) (jobResult, error), fail func(error)) {
+	a.runUntil(slot, label, time.Time{}, work, fail)
+}
+
+// runUntil also observes an optional deadline shared with later jobs.
+func (a *app) runUntil(slot jobSlot, label string, deadline time.Time, work func(context.Context) (jobResult, error), fail func(error)) {
 	if a.closed {
 		return
 	}
@@ -168,7 +176,12 @@ func (a *app) run(slot jobSlot, label string, work func(context.Context) (jobRes
 		j.cancel = nil
 	}
 	j.gen++
-	ctx, cancel := context.WithTimeout(context.Background(), jobTimeout(slot))
+	now := time.Now()
+	expired := !deadline.IsZero() && !now.Before(deadline)
+	if limit := now.Add(jobTimeout(slot)); deadline.IsZero() || deadline.After(limit) {
+		deadline = limit
+	}
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	j.cancel = cancel
 	j.label = label
 	gen := j.gen
@@ -178,7 +191,13 @@ func (a *app) run(slot jobSlot, label string, work func(context.Context) (jobRes
 	}
 	dispatch := a.dispatch
 	execute := func() {
-		result, err := work(ctx)
+		var result jobResult
+		var err error
+		if expired {
+			err = context.DeadlineExceeded
+		} else {
+			result, err = work(ctx)
+		}
 		finish := func() {
 			if ctx.Err() != nil {
 				err = ctx.Err()

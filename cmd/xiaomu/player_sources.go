@@ -14,7 +14,7 @@ import (
 
 // A saved entry opens its recorded episode first. Discover the other sites
 // independently so the viewer can switch without leaving playback.
-func (a *app) savedEpisodeResult(t *titlePage, play catalog.Playback, episode catalog.Episode, at time.Duration) jobResult {
+func (a *app) savedEpisodeResult(t *titlePage, play catalog.Playback, episode catalog.Episode, at time.Duration, deadline time.Time) jobResult {
 	return jobResult{discard: t.session.Close, apply: func() {
 		a.clearTitle()
 		a.title = t
@@ -27,10 +27,9 @@ func (a *app) savedEpisodeResult(t *titlePage, play catalog.Playback, episode ca
 		note := t.routeNote
 		exhausted := t.routeExhausted
 		t.routeNote, t.routeExhausted = "", nil
-		a.armRouteWalk(t.item, lineName, episode, at, exhausted)
-		a.startEpisode(play, lineName, episode, at)
-		if note != "" && a.player != nil && a.playFailure == nil && a.playingSource == lineName {
-			a.showPlayerOSD(note)
+		a.armRouteWalk(t.item, lineName, episode, at, exhausted, deadline)
+		if opening := a.startEpisode(play, lineName, episode, at); note != "" && opening != nil {
+			opening.confirmation = note
 		}
 		if a.player == nil && a.route() != routeDetail && !(a.routeWalk.on && a.running(jobPlay)) {
 			a.clearTitle()
@@ -41,6 +40,72 @@ func (a *app) savedEpisodeResult(t *titlePage, play catalog.Playback, episode ca
 			a.startScan(t.sourceScan, t.name, false)
 		}
 	}}
+}
+
+// episodeOpening follows the requested target independently of the media
+// currently on screen. The resolver uses its job generation, and startup
+// uses the identity of the newly adopted player.
+type episodeOpening struct {
+	title        *titlePage
+	sourceLabel  string
+	line         string
+	episode      string
+	jobGen       uint64
+	player       mediaPlayer
+	confirmation string
+}
+
+func (a *app) beginEpisodeOpening(sourceLabel, line, episode string) *episodeOpening {
+	opening := &episodeOpening{title: a.title, sourceLabel: sourceLabel, line: line, episode: episode}
+	a.episodeOpening = opening
+	return opening
+}
+
+func (a *app) pendingEpisodeOpening() *episodeOpening {
+	opening := a.episodeOpening
+	if opening == nil || opening.title != a.title {
+		return nil
+	}
+	if opening.player != nil {
+		if opening.player == a.player {
+			return opening
+		}
+	} else if a.running(jobPlay) && opening.jobGen == a.jobGen(jobPlay) {
+		return opening
+	}
+	return nil
+}
+
+func (o *episodeOpening) message() string {
+	if o.line == "" && o.episode == "" {
+		return "正在读取来源：" + o.sourceLabel
+	}
+	parts := make([]string, 0, 3)
+	for _, label := range []string{o.sourceLabel, o.line, o.episode} {
+		if label != "" {
+			parts = append(parts, label)
+		}
+	}
+	return "正在打开：" + strings.Join(parts, " · ")
+}
+
+func (a *app) finishEpisodeOpening(p mediaPlayer) {
+	opening := a.episodeOpening
+	if opening == nil || opening.player != p || p != a.player || opening.title != a.title {
+		return
+	}
+	if a.playFailure != nil || p.Err() != nil {
+		a.episodeOpening = nil
+		return
+	}
+	if !p.Ready() || p.Buffering() || a.resumeAt > 0 || a.resumeIssued {
+		return
+	}
+	if mpv, ok := p.(*mpvMediaPlayer); ok && !mpv.firstFrameReady() {
+		return
+	}
+	a.episodeOpening = nil
+	a.showPlayerOSD(opening.confirmation)
 }
 
 func (a *app) titleSearch() *libraryScan {
@@ -116,8 +181,9 @@ func (a *app) switchSourceInternal(item library.Item, isRetry bool) {
 	}
 	choice := &playerSourceChoice{item: item, message: msg}
 	a.panelChoice = choice
+	opening := a.beginEpisodeOpening(item.Entry.Label(), "", "")
 	assets := strings.TrimSpace(a.browser.assets)
-	a.run(jobPlay, "读取来源", func(ctx context.Context) (jobResult, error) {
+	a.runUntil(jobPlay, "读取来源", a.routeWalk.deadline, func(ctx context.Context) (jobResult, error) {
 		start := time.Now()
 		session, detail, err := openItem(ctx, item, assets)
 		elapsed := time.Since(start)
@@ -129,6 +195,7 @@ func (a *app) switchSourceInternal(item library.Item, isRetry bool) {
 				session.Close()
 				return
 			}
+			a.episodeOpening = nil
 			choice.session, choice.detail = session, &detail
 			choice.failed = false
 			a.recordLatency(item.Entry.Key(), elapsed)
@@ -153,8 +220,17 @@ func (a *app) switchSourceInternal(item library.Item, isRetry bool) {
 				return
 			}
 			curLine, _, requested, at, ok := a.recoveryEpisode()
-			if !ok && a.routeWalk.on && (a.routeWalk.episode.Name != "" || a.routeWalk.episode.ID != "") {
-				requested, at, curLine, ok = a.routeWalk.episode, a.routeWalk.at, t.line, true
+			if a.routeWalk.on && (a.routeWalk.episode.Name != "" || a.routeWalk.episode.ID != "") {
+				requested, at, ok = a.routeWalk.episode, a.routeWalk.at, true
+				curLine = t.line
+				if t.detail != nil {
+					for i, line := range t.detail.Sources {
+						if line.Name == a.routeWalk.line {
+							curLine = i
+							break
+						}
+					}
+				}
 			}
 			if ok {
 				line, ep, found := rememberedEpisode(detail, detail.Sources[a.panelSource].Name, requested.Name)
@@ -182,6 +258,7 @@ func (a *app) switchSourceInternal(item library.Item, isRetry bool) {
 		if a.panelChoice != choice {
 			return
 		}
+		a.episodeOpening = nil
 		a.failureUI.retrying = false
 		a.failureUI.retryJobGen = 0
 		a.failureUI.copySeq++
@@ -201,6 +278,7 @@ func (a *app) switchSourceInternal(item library.Item, isRetry bool) {
 			a.showPlayerOSD("切换来源失败，继续播放原视频")
 		}
 	})
+	opening.jobGen = a.jobGen(jobPlay)
 }
 
 func (a *app) selectPanelLine(detail *catalog.Detail, line int) {
@@ -254,6 +332,7 @@ func (a *app) playPanelEpisodeInternal(line int, episode catalog.Episode, at tim
 	resolver := resolve.Resolver{Sniff: a.sniffPage, Parsers: entryParsers(choice.item.Entry)}
 	choice.line = name
 	choice.episode = episode
+	opening := a.beginEpisodeOpening(choice.item.Entry.Label(), name, episode.Name)
 	if !isRetry {
 		choice.failed = false
 		choice.retried = false
@@ -264,6 +343,7 @@ func (a *app) playPanelEpisodeInternal(line int, episode catalog.Episode, at tim
 		if a.panelChoice != choice {
 			return
 		}
+		a.episodeOpening = nil
 		a.failureUI.retrying = false
 		a.failureUI.retryJobGen = 0
 		a.failureUI.copySeq++
@@ -295,7 +375,7 @@ func (a *app) playPanelEpisodeInternal(line int, episode catalog.Episode, at tim
 			_ = a.sourceMemory.record(a.title.name, choice.item, name, time.Since(start), false, time.Now())
 		}
 	}
-	a.run(jobPlay, "切换来源", func(ctx context.Context) (jobResult, error) {
+	a.runUntil(jobPlay, "切换来源", a.routeWalk.deadline, func(ctx context.Context) (jobResult, error) {
 		play, err := resolvePlay(ctx, choice.session, resolver, name, episode)
 		if err != nil {
 			return jobResult{}, err
@@ -319,20 +399,14 @@ func (a *app) playPanelEpisodeInternal(line int, episode catalog.Episode, at tim
 			a.panelSource = line
 			a.beginSourceAttempt(t.item, name, episode.Name)
 			a.sourceAttempt.started = start
-			a.notePlayingEpisode(name, episode, at)
-			switched := t.item.Entry.Label()
-			if name != "" {
-				if switched != "" {
-					switched += " · " + name
-				} else {
-					switched = name
-				}
-			}
-			if switched != "" {
-				a.showPlayerOSD("已切换：" + switched)
+			started := a.notePlayingEpisode(name, episode, at)
+			started.sourceLabel = opening.sourceLabel
+			if switched := formatRouteLabel(t.item.Entry, name, true); switched != "" {
+				started.confirmation = "已切换：" + switched
 			}
 		}}, nil
 	}, func(err error) {
 		fail(err, jobError("解析分集", err))
 	})
+	opening.jobGen = a.jobGen(jobPlay)
 }

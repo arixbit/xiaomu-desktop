@@ -63,6 +63,7 @@ type libraryScan struct {
 	lastScrollY      float32
 	feedMoreFailed   bool
 	appendingFeed    bool
+	retryingSearch   bool
 	cancel           context.CancelFunc
 	generation       uint64
 	running, stopped bool
@@ -114,6 +115,7 @@ func (a *app) stopScan(s *libraryScan) {
 	}
 	s.generation++
 	s.running = false
+	s.retryingSearch = false
 	s.skeletonSince = time.Time{}
 }
 
@@ -304,10 +306,23 @@ func (a *app) searchLibraryWithPrivate(includePrivate bool) {
 }
 
 func (a *app) startScan(s *libraryScan, query string, more bool) {
-	a.startScanWithSkip(s, query, more, true)
+	mode := scanFresh
+	if more {
+		mode = scanMore
+	}
+	a.runLibraryScan(s, query, mode)
 }
 
-func (a *app) startScanWithSkip(s *libraryScan, query string, more, skipFailed bool) {
+type scanMode uint8
+
+const (
+	scanFresh scanMode = iota
+	scanMore
+	scanReload
+	scanRetry
+)
+
+func (a *app) runLibraryScan(s *libraryScan, query string, mode scanMode) {
 	l := &a.library
 	if l.root == nil || a.closed {
 		return
@@ -319,6 +334,8 @@ func (a *app) startScanWithSkip(s *libraryScan, query string, more, skipFailed b
 	if l.searchCache == nil {
 		l.searchCache = &library.SearchCache{}
 	}
+	more := mode == scanMore
+	skipFailed := mode == scanFresh || more
 	var skip map[string]bool
 	if skipFailed && strings.TrimSpace(query) != "" {
 		skip = a.siteHealth.snapshotKeys()
@@ -357,6 +374,14 @@ func (a *app) startScanWithSkip(s *libraryScan, query string, more, skipFailed b
 		if len(options.More) == 0 {
 			return
 		}
+	} else if mode == scanRetry {
+		// A stopped search restored after a config refresh only has its items.
+		if s.seen == nil && len(s.items) > 0 {
+			s.seen = make(map[itemID]struct{}, len(s.items))
+			for _, item := range s.items {
+				s.seen[itemID{entryKey: item.Entry.Key(), videoID: item.Video.ID}] = struct{}{}
+			}
+		}
 	} else {
 		// A refresh owns this buffer; group/detail snapshots own their copies.
 		// Clear references before reuse, and release capacity on a new query.
@@ -386,9 +411,13 @@ func (a *app) startScanWithSkip(s *libraryScan, query string, more, skipFailed b
 			s.hot = a.hotTitles()
 		}
 	}
-	s.more, s.progress = nil, library.Event{}
+	if mode != scanRetry {
+		s.more = nil
+	}
+	s.progress = library.Event{}
 	s.feedMoreFailed = false
 	s.appendingFeed = more && s == &l.feed
+	s.retryingSearch = mode == scanRetry
 	s.query, s.running, s.stopped = query, true, false
 	ctx, cancel := context.WithCancel(a.libraryContext())
 	s.cancel = cancel
@@ -421,6 +450,7 @@ func (a *app) startScanWithSkip(s *libraryScan, query string, more, skipFailed b
 				a.applyLibraryEvents(s, events)
 				if done {
 					s.running, s.cancel, s.stopped = false, nil, err != nil
+					s.retryingSearch = false
 					if s == &l.feed {
 						l.stoppedResults = nil
 					}
@@ -461,7 +491,23 @@ func (a *app) startScanWithSkip(s *libraryScan, query string, more, skipFailed b
 // reloadScan repeats a pass, asking again the sites that failed before.
 func (a *app) reloadScan(s *libraryScan) {
 	a.library.searchCache = &library.SearchCache{}
-	a.startScanWithSkip(s, s.query, false, false)
+	a.runLibraryScan(s, s.query, scanReload)
+}
+
+func (a *app) retrySearchSites() {
+	a.library.searchCache = &library.SearchCache{}
+	s := &a.library.search
+	a.runLibraryScan(s, s.query, scanRetry)
+}
+
+func (a *app) resumeLibrarySearch() {
+	a.library.search.stopped = false
+	if a.library.root != nil {
+		a.retrySearchSites()
+	}
+	if term := a.privateSearch.term; term != "" {
+		a.runPrivateSearch(term, a.privateSearchTargets())
+	}
 }
 
 func (a *app) applyLibraryEvents(s *libraryScan, events []library.Event) {
@@ -489,8 +535,18 @@ func (a *app) applyLibraryEvents(s *libraryScan, events []library.Event) {
 		}
 	}
 	if changed {
+		privateCount := len(a.privateSearch.results)
+		var selectedTitle string
+		if s == &a.library.search && s.selected >= privateCount && s.selected < privateCount+len(s.groups) {
+			selectedTitle = titleKey(s.groups[s.selected-privateCount].name)
+		}
 		keys := a.rankLibraryItems(s)
 		s.rebuildGroups(keys)
+		if selectedTitle != "" {
+			if i, ok := s.groupIndex[selectedTitle]; ok {
+				s.selected = privateCount + i
+			}
+		}
 		// Release scratch string references while retaining slice capacity.
 		clear(s.keysBuf)
 		s.keysBuf = s.keysBuf[:0]
@@ -660,7 +716,18 @@ func (a *app) appendLibraryEvent(s *libraryScan, event library.Event) bool {
 	if result.Next != nil && s == &l.feed {
 		s.more = append(s.more, *result.Next)
 	} else if s.query != "" && result.Page.HasNext {
-		s.more = append(s.more, library.Target{Entry: result.Target.Entry, Page: result.Target.Page + 1})
+		next := library.Target{Entry: result.Target.Entry, Page: result.Target.Page + 1}
+		if s.retryingSearch {
+			for i, target := range s.more {
+				if target.Entry.Key() == entryKey {
+					if target.Page < next.Page {
+						s.more[i] = next
+					}
+					return docAdded
+				}
+			}
+		}
+		s.more = append(s.more, next)
 	}
 	return docAdded
 }
@@ -788,6 +855,10 @@ func libraryItemRankWithKey(item library.Item, name, query string, hot map[strin
 	return 2
 }
 
+func (s *libraryScan) unavailableSites() int {
+	return s.progress.Failed + s.progress.Cooling + s.progress.SkippedHealth
+}
+
 func (s *libraryScan) summary() string {
 	verb := "推荐"
 	subject := ""
@@ -805,6 +876,8 @@ func (s *libraryScan) summary() string {
 		}
 	case s.stopped:
 		state = fmt.Sprintf("已停止%s%s，保留已找到的影片", verb, subject)
+	case s.query != "" && s.unavailableSites() > 0:
+		state = fmt.Sprintf("%s%s结果不完整", verb, subject)
 	default:
 		state = fmt.Sprintf("%s%s完成", verb, subject)
 	}
@@ -813,7 +886,7 @@ func (s *libraryScan) summary() string {
 		countLabel = fmt.Sprintf("%d 部影片", len(s.groups))
 	}
 	text := state + " · " + countLabel
-	if unavailable := s.progress.Failed + s.progress.Cooling + s.progress.SkippedHealth; unavailable > 0 {
+	if unavailable := s.unavailableSites(); unavailable > 0 {
 		text += fmt.Sprintf(" · %d 个站点暂不可用", unavailable)
 	}
 	return text
@@ -824,7 +897,8 @@ func (s *libraryScan) summary() string {
 func (a *app) scanBar(c *ui.Context, s *libraryScan) {
 	isSearch := s == &a.library.search
 	privateOnly := isSearch && a.library.root == nil
-	working := s.running || isSearch && a.privateSearch.pending > 0
+	private := &a.privateSearch
+	working := s.running || isSearch && private.pending > 0
 	p := paletteFor(c)
 	bar := ui.Row(c).Key("scan-bar").FillWidth().Height(40).Padding(0, 12).Gap(10).AlignItems(ui.Center)
 	applySurface(bar, p, 10).Children(func() {
@@ -833,11 +907,20 @@ func (a *app) scanBar(c *ui.Context, s *libraryScan) {
 		}
 		summary := s.summary()
 		switch {
+		case isSearch && s.stopped:
+			summary = "已停止搜索"
+			if len(s.groups)+len(private.results) > 0 {
+				summary += "，保留已找到的影片"
+			}
 		case privateOnly && working:
 			summary = "正在搜索私人库…"
+		case privateOnly && len(private.issues) > 0:
+			summary = fmt.Sprintf("私人库 · 结果不完整 · 已找到 %d 部影片", len(private.results))
 		case privateOnly:
-			summary = "已停止搜索，保留已找到的影片"
-		case isSearch && a.privateSearch.term != "":
+			summary = fmt.Sprintf("私人库 · 搜索完成 · 已找到 %d 部影片", len(private.results))
+		case isSearch && !s.running && s.progress.Total == 0 && s.unavailableSites() == 0:
+			summary = "片源中暂无可搜索的站点"
+		case isSearch && private.term != "":
 			summary = "片源 · " + summary
 		}
 		ui.Text(c, summary).FontSize(listSummaryFontSize).FontFeatures("tnum").TextColor(p.textMuted).
@@ -857,8 +940,19 @@ func (a *app) scanBar(c *ui.Context, s *libraryScan) {
 				}
 				s.stopped = true
 			}
-		} else if !privateOnly && glassButton(c, "重新加载").Height(26).Padding(0, 12).Radius(7).FontSize(12).Shrink(0).Clicked() {
-			a.reloadScan(s)
+		}
+		var action string
+		var run func()
+		switch {
+		case isSearch && s.stopped:
+			action, run = "继续搜索", a.resumeLibrarySearch
+		case isSearch && !privateOnly && !s.running && s.unavailableSites() > 0:
+			action, run = "重试全部站点", a.retrySearchSites
+		case !working && !privateOnly && (!isSearch || s.progress.Total > 0):
+			action, run = "重新加载", func() { a.reloadScan(s) }
+		}
+		if action != "" && glassButton(c, action).Height(26).Padding(0, 12).Radius(7).FontSize(12).Shrink(0).Clicked() {
+			run()
 		}
 	})
 }
@@ -999,7 +1093,7 @@ func (a *app) searchView(c *ui.Context) {
 	s, private := &a.library.search, &a.privateSearch
 	ui.Column(c).Fill().Gap(12).Children(func() {
 		hasSources := a.library.root != nil
-		if hasSources || private.pending > 0 || s.stopped {
+		if hasSources || private.term != "" || s.stopped {
 			ui.Box(c).FillWidth().Padding(0, scrollGutter, 0, 0).Children(func() {
 				a.scanBar(c, s)
 			})
@@ -1012,14 +1106,18 @@ func (a *app) searchView(c *ui.Context) {
 				} else {
 					ui.Box(c.Key("search-wait")).Grow(1).FillWidth().Label("正在搜索影片…").PassThrough()
 				}
-			} else if s.progress.Failed+s.progress.Cooling+s.progress.SkippedHealth > 0 {
-				s.skeletonSince = time.Time{}
-				emptyStateWithAction(c, "没有找到匹配的影片", "部分站点暂未响应，可重新加载全部站点，或换个关键词再搜。", "重试全部站点", func() {
-					a.reloadScan(s)
-				})
 			} else {
 				s.skeletonSince = time.Time{}
-				emptyState(c, "没有找到匹配的影片", "试试缩短或更换关键词再搜索。")
+				switch {
+				case s.stopped:
+					emptyState(c, "停止前未找到影片", "可继续搜索，或更换关键词。")
+				case s.unavailableSites() > 0 || len(private.issues) > 0:
+					emptyState(c, "暂未找到匹配的影片", "有来源未能完成搜索，可重试或换个关键词。")
+				case s.progress.Total == 0 && (private.term == "" || !a.hasPrivateLibrary()):
+					emptyState(c, "没有可搜索的来源", "可在片源管理添加支持搜索的影视站点或私人库。")
+				default:
+					emptyState(c, "没有找到匹配的影片", "试试缩短或更换关键词再搜索。")
+				}
 			}
 			return
 		}
