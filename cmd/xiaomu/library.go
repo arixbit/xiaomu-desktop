@@ -75,16 +75,17 @@ const docFailTTL = 10 * time.Minute
 // UI state is updated only through dispatch. The feed and the search run
 // side by side, so going back from a search never reloads the home page.
 type libraryBrowser struct {
-	root         *config.Config
-	cached       map[string]*config.Config
-	failedDocs   map[string]time.Time
-	liveChannels map[string][]iptv.Channel
-	liveEPG      map[string]string
-	searchCache  *library.SearchCache
-	documents    []libraryDocument
-	feed, search libraryScan
-	ctx          context.Context
-	cancel       context.CancelFunc
+	root           *config.Config
+	cached         map[string]*config.Config
+	failedDocs     map[string]time.Time
+	liveChannels   map[string][]iptv.Channel
+	liveEPG        map[string]string
+	searchCache    *library.SearchCache
+	documents      []libraryDocument
+	stoppedResults []library.Item // candidates awaiting validation against refreshed documents
+	feed, search   libraryScan
+	ctx            context.Context
+	cancel         context.CancelFunc
 }
 
 // libraryContext returns a shared parent context for every background and
@@ -128,33 +129,91 @@ func (a *app) resetLibraryWithCache(doc *config.Config, cached map[string]*confi
 	l := &a.library
 	a.stopScan(&l.feed)
 	a.stopScan(&l.search)
+	search := libraryScan{generation: l.search.generation, selected: -1}
+	var stoppedResults []library.Item
+	if a.inStack(routeSearch) {
+		search.query, search.stopped = l.search.query, l.search.stopped
+		if search.stopped && doc != nil {
+			search.grid, search.selected = l.search.grid, l.search.selected
+			stoppedResults = l.stoppedResults
+			if stoppedResults == nil {
+				stoppedResults = l.search.items
+			}
+		}
+	}
+	previousDocs := l.cached
 	docs := maps.Clone(cached)
 	if docs == nil {
 		docs = map[string]*config.Config{}
 	}
 	*l = libraryBrowser{
-		root:         doc,
-		cached:       docs,
-		liveChannels: cloneLiveChannelsMap(liveChannels),
-		liveEPG:      cloneStringMap(liveEPG),
-		feed:         libraryScan{generation: l.feed.generation, selected: -1},
-		search:       libraryScan{generation: l.search.generation, selected: -1},
+		root:           doc,
+		cached:         docs,
+		liveChannels:   cloneLiveChannelsMap(liveChannels),
+		liveEPG:        cloneStringMap(liveEPG),
+		feed:           libraryScan{generation: l.feed.generation, selected: -1},
+		search:         search,
+		stoppedResults: stoppedResults,
 	}
-	// A background config refresh can finish after a saved episode starts.
-	// Replace its source results while leaving the active stream alone.
-	if t := a.title; t != nil && t.sourceScan != nil {
-		if doc == nil {
-			a.stopScan(t.sourceScan)
-			t.sourceScan = nil
-		} else {
-			t.seeds = []library.Item{t.item}
-			a.startScan(t.sourceScan, t.name, false)
-		}
+	a.restoreStoppedSearchResults()
+	if doc != nil && len(doc.Lines) == 0 {
+		l.stoppedResults = nil
 	}
+	a.refreshTitleSearch(previousDocs)
 	if doc != nil {
+		if l.search.query != "" && !l.search.stopped {
+			a.startScan(&l.search, l.search.query, false)
+		}
 		a.startScan(&l.feed, "", false)
 		a.loadDiscoveryTab(false)
 		a.refreshFollowing()
+	}
+}
+
+func (l *libraryBrowser) reachableDocuments(previous map[string]*config.Config) map[string]libraryDocument {
+	docs := map[string]libraryDocument{l.root.URL: {doc: l.root, line: l.root.Line}}
+	for remaining := slices.Clone(l.root.Lines); len(remaining) > 0; remaining = remaining[1:] {
+		line := remaining[0]
+		doc := l.cached[line.URL]
+		if doc == nil {
+			doc = previous[line.URL]
+		}
+		if doc != nil && docs[doc.URL].doc == nil {
+			docs[doc.URL] = libraryDocument{doc: doc, line: line.Name}
+			remaining = append(remaining, doc.Lines...)
+		}
+	}
+	return docs
+}
+
+func (a *app) restoreStoppedSearchResults() {
+	l := &a.library
+	if len(l.stoppedResults) == 0 {
+		return
+	}
+	entries := make(map[string]library.Entry)
+	for _, document := range l.reachableDocuments(nil) {
+		for _, site := range document.doc.Sites {
+			if site.Kind.Unsupported() || !site.SearchEnabled() {
+				continue
+			}
+			entry := library.Entry{Config: document.doc, Site: site, Line: document.line}
+			entries[entry.Key()] = entry
+		}
+	}
+	s := &l.search
+	clear(s.items)
+	s.items = s.items[:0]
+	for _, item := range l.stoppedResults {
+		entry, ok := entries[entryKey(item.Entry)]
+		if ok && entry.Site.Type == item.Entry.Site.Type && entry.Site.Kind == item.Entry.Site.Kind {
+			item.Entry = entry
+			s.items = append(s.items, item)
+		}
+	}
+	s.rebuildGroups(nil)
+	if s.selected >= len(a.privateSearch.results) {
+		s.selected = -1
 	}
 }
 
@@ -204,7 +263,12 @@ func (a *app) recordLibraryDocOutcome(docURL string, doc *config.Config, err err
 
 // searchLibrary shows the results for the toolbar's text above the tab.
 func (a *app) searchLibrary() {
-	if a.library.root == nil {
+	a.searchLibraryWithPrivate(true)
+}
+
+func (a *app) searchLibraryWithPrivate(includePrivate bool) {
+	hasSources, hasPrivate := a.library.root != nil, includePrivate && a.hasPrivateLibrary()
+	if !hasSources && !hasPrivate {
 		a.setNotice("请先添加片源，再搜索片名")
 		return
 	}
@@ -213,8 +277,11 @@ func (a *app) searchLibrary() {
 		a.setNotice("请输入片名")
 		return
 	}
-	if err := a.searchHistory.record(query); err != nil {
-		a.status = "搜索记录保存失败：" + err.Error()
+	a.pendingLibrary = nil
+	if hasSources {
+		if err := a.searchHistory.record(query); err != nil {
+			a.status = "搜索记录保存失败：" + err.Error()
+		}
 	}
 	a.focusSearchGrid = true
 	a.cancelJob(jobTitle)
@@ -222,7 +289,18 @@ func (a *app) searchLibrary() {
 		a.pop()
 	}
 	a.push(routeSearch)
-	a.startScan(&a.library.search, query, false)
+	a.browser.query = query
+	if hasSources {
+		a.startScan(&a.library.search, query, false)
+	} else {
+		a.library.search.query = query
+		a.library.search.stopped = false
+		a.library.search.selected = -1
+		a.library.search.grid.ScrollTo(0, ui.Start)
+	}
+	if hasPrivate {
+		a.startPrivateSearch(query)
+	}
 }
 
 func (a *app) startScan(s *libraryScan, query string, more bool) {
@@ -235,6 +313,9 @@ func (a *app) startScanWithSkip(s *libraryScan, query string, more, skipFailed b
 		return
 	}
 	a.stopScan(s)
+	if s == &l.search {
+		l.stoppedResults = nil
+	}
 	if l.searchCache == nil {
 		l.searchCache = &library.SearchCache{}
 	}
@@ -340,6 +421,9 @@ func (a *app) startScanWithSkip(s *libraryScan, query string, more, skipFailed b
 				a.applyLibraryEvents(s, events)
 				if done {
 					s.running, s.cancel, s.stopped = false, nil, err != nil
+					if s == &l.feed {
+						l.stoppedResults = nil
+					}
 					a.autoOpenTitle()
 				}
 			})
@@ -398,26 +482,32 @@ func (a *app) applyLibraryEvents(s *libraryScan, events []library.Event) {
 		}
 		changed = changed || (event.Result != nil && event.Err == nil)
 	}
-	if docsChanged && a.persist && a.library.root != nil && a.browser.configURL != "" {
-		_ = a.saveConfigCache()
+	if docsChanged {
+		a.restoreStoppedSearchResults()
+		if a.persist && a.library.root != nil && a.browser.configURL != "" {
+			_ = a.saveConfigCache()
+		}
 	}
 	if changed {
 		keys := a.rankLibraryItems(s)
-		s.groups, s.groupIndex = groupTitlesWithKeys(s.items, keys)
-		s.groupIndexLen = len(s.items)
-		if len(s.items) > 0 {
-			s.groupIndexHead = &s.items[0]
-		} else {
-			s.groupIndexHead = nil
-		}
+		s.rebuildGroups(keys)
 		// Release scratch string references while retaining slice capacity.
 		clear(s.keysBuf)
 		s.keysBuf = s.keysBuf[:0]
 		clear(s.keysOutBuf)
 		s.keysOutBuf = s.keysOutBuf[:0]
-		if s == &a.library.search {
+		if s == a.titleSearch() {
 			a.autoOpenTitle()
 		}
+	}
+}
+
+func (s *libraryScan) rebuildGroups(keys []string) {
+	s.groups, s.groupIndex = groupTitlesWithKeys(s.items, keys)
+	s.groupIndexLen = len(s.items)
+	s.groupIndexHead = nil
+	if len(s.items) > 0 {
+		s.groupIndexHead = &s.items[0]
 	}
 }
 
@@ -732,13 +822,25 @@ func (s *libraryScan) summary() string {
 // scanBar is a single-line compact matte status strip showing scan progress
 // and stop/reload actions without crowding the poster grid below.
 func (a *app) scanBar(c *ui.Context, s *libraryScan) {
+	isSearch := s == &a.library.search
+	privateOnly := isSearch && a.library.root == nil
+	working := s.running || isSearch && a.privateSearch.pending > 0
 	p := paletteFor(c)
 	bar := ui.Row(c).Key("scan-bar").FillWidth().Height(40).Padding(0, 12).Gap(10).AlignItems(ui.Center)
 	applySurface(bar, p, 10).Children(func() {
-		if s.running {
+		if s.running || privateOnly && working {
 			loadingIndicator(c.Key("scan-spinner"), 13, p.accent)
 		}
-		ui.Text(c, s.summary()).FontSize(listSummaryFontSize).FontFeatures("tnum").TextColor(p.textMuted).
+		summary := s.summary()
+		switch {
+		case privateOnly && working:
+			summary = "正在搜索私人库…"
+		case privateOnly:
+			summary = "已停止搜索，保留已找到的影片"
+		case isSearch && a.privateSearch.term != "":
+			summary = "片源 · " + summary
+		}
+		ui.Text(c, summary).FontSize(listSummaryFontSize).FontFeatures("tnum").TextColor(p.textMuted).
 			SingleLine().Grow(1).MinWidth(0).ContentTransition(ctNumeric)
 		if s.running {
 			value := -1.0
@@ -746,11 +848,16 @@ func (a *app) scanBar(c *ui.Context, s *libraryScan) {
 				value = float64(s.progress.Completed) / float64(s.progress.Total)
 			}
 			ui.Progress(c, value).Width(120).Height(3.5).Shrink(0).Label("进度")
-			if glassButton(c, "停止").Height(26).Padding(0, 12).Radius(7).FontSize(12).Shrink(0).Clicked() {
+		}
+		if working {
+			if glassButton(c.Key("stop-scan"), "停止").Height(26).Padding(0, 12).Radius(7).FontSize(12).Shrink(0).Clicked() {
 				a.stopScan(s)
+				if isSearch {
+					a.stopPrivateSearch()
+				}
 				s.stopped = true
 			}
-		} else if glassButton(c, "重新加载").Height(26).Padding(0, 12).Radius(7).FontSize(12).Shrink(0).Clicked() {
+		} else if !privateOnly && glassButton(c, "重新加载").Height(26).Padding(0, 12).Radius(7).FontSize(12).Shrink(0).Clicked() {
 			a.reloadScan(s)
 		}
 	})
@@ -783,10 +890,34 @@ func (a *app) hotTitles() map[string]bool {
 // titleGrid shows a pass's titles; choosing one opens it with its sources.
 func (a *app) titleGrid(c *ui.Context, s *libraryScan) {
 	groups := s.groups
+	var private []privateSearchResult
+	if s == &a.library.search {
+		private = a.privateSearch.results
+	}
+	count := len(private) + len(groups)
 	query := titleKey(s.query)
 	s.grid.Selected = &s.selected
-	s.grid.Label = func(i int) string { return groups[i].name + " · " + groups[i].origin() }
-	s.grid.Key = func(i int) any { return itemKey(groups[i].items[0]) }
+	s.grid.Label = func(i int) string {
+		if i < len(private) {
+			return private[i].label()
+		}
+		group := groups[i-len(private)]
+		return group.name + " · " + group.origin()
+	}
+	s.grid.Key = func(i int) any {
+		if i < len(private) {
+			return private[i].key()
+		}
+		return itemKey(groups[i-len(private)].items[0])
+	}
+	open := func(i int) {
+		if i < len(private) {
+			a.openPrivateSearchResult(private[i])
+			return
+		}
+		group := groups[i-len(private)]
+		a.openTitle(group.name, group.items[0].Video.Pic, group.items)
+	}
 	// A search just ran from the toolbar: ask for the focus on its results,
 	// so the arrows move through them and Enter opens one without a click.
 	// The request is applied after the build, which is what keeps it.
@@ -794,11 +925,16 @@ func (a *app) titleGrid(c *ui.Context, s *libraryScan) {
 		s.grid.Handle.Focus()
 		a.focusSearchGrid = false
 	}
-	grid := ui.GridView(c, &s.grid, len(groups), 152, 252, func(i int) {
-		group := groups[i]
-		card := a.videoCard(c, group.items[0].Video, group.origin(), query != "" && titleKey(group.name) == query)
+	grid := ui.GridView(c.Key("title-grid"), &s.grid, count, 152, 252, func(i int) {
+		var card ui.Element
+		if i < len(private) {
+			card = a.privateSearchCard(c, private[i])
+		} else {
+			group := groups[i-len(private)]
+			card = a.videoCard(c, group.items[0].Video, group.origin(), query != "" && titleKey(group.name) == query)
+		}
 		if card.Clicked() {
-			a.openTitle(group.name, group.items[0].Video.Pic, group.items)
+			open(i)
 		}
 	}).Gap(14).Padding(0, scrollGutter, 0, 0).ScrollbarStyle(appScrollbar).Grow(1).FillWidth()
 	if s == &a.library.feed {
@@ -811,10 +947,10 @@ func (a *app) titleGrid(c *ui.Context, s *libraryScan) {
 		})
 	}
 	// Arrows move the choice without opening it; a click or Enter opens it.
-	if grid.Submitted() && s.selected >= 0 && s.selected < len(groups) {
-		group := groups[s.selected]
+	if grid.Submitted() && s.selected >= 0 && s.selected < count {
+		i := s.selected
 		s.selected = -1
-		a.openTitle(group.name, group.items[0].Video.Pic, group.items)
+		open(i)
 	}
 }
 
@@ -860,13 +996,17 @@ func (s *libraryScan) canAutoLoadMoreFeed() bool {
 }
 
 func (a *app) searchView(c *ui.Context) {
-	s := &a.library.search
+	s, private := &a.library.search, &a.privateSearch
 	ui.Column(c).Fill().Gap(12).Children(func() {
-		ui.Box(c).FillWidth().Padding(0, scrollGutter, 0, 0).Children(func() {
-			a.scanBar(c, s)
-		})
-		if len(s.groups) == 0 {
-			if s.running {
+		hasSources := a.library.root != nil
+		if hasSources || private.pending > 0 || s.stopped {
+			ui.Box(c).FillWidth().Padding(0, scrollGutter, 0, 0).Children(func() {
+				a.scanBar(c, s)
+			})
+		}
+		a.privateSearchProgress(c, hasSources)
+		if len(s.groups)+len(private.results) == 0 {
+			if s.running || private.pending > 0 {
 				if skeletonReady(c, &s.skeletonSince, true, skeletonShowDelay) {
 					posterGridSkeleton(c, "search-skeleton", "正在搜索影片…", true)
 				} else {

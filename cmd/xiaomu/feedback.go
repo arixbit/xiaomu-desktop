@@ -339,6 +339,14 @@ func (a *app) upNextTarget(p mediaPlayer) (nextName string, playNext func(), rem
 		_, label := mediaHistoryTitle(a.mediaPlayback.episodes[next])
 		return label, func() { a.playMediaEpisode(next, true) }, rem, true
 	}
+	if a.hasSMBSeries() {
+		next, ok := a.adjacentSMBEpisodeIndex(1)
+		if !ok {
+			return "", nil, 0, false
+		}
+		label := a.smbPlayback.work.Episodes[next].Label
+		return label, func() { a.playSMBEpisode(next, true) }, rem, true
+	}
 	lineName, nextEp, ok := a.nextEpisode()
 	if !ok || (a.panelChoice != nil && a.panelOpen) {
 		return "", nil, 0, false

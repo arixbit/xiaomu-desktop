@@ -15,7 +15,7 @@ const continueWatchingLimit = 6
 func continueWatchingEntries(history []historyEntry) []historyEntry {
 	entries := make([]historyEntry, 0, continueWatchingLimit)
 	for _, e := range history {
-		if e.isNAS() || e.HomeHidden || e.finished() || e.dedupKey() == "" {
+		if e.HomeHidden || e.finished() || e.dedupKey() == "" {
 			continue
 		}
 		entries = append(entries, e)
@@ -32,9 +32,13 @@ func continueWatchingEntries(history []historyEntry) []historyEntry {
 func (a *app) continueWatching() []historyEntry {
 	visible := make([]historyEntry, 0, len(a.history.entries))
 	for _, e := range a.history.entries {
-		if a.mediaEntryCurrent(e) {
-			visible = append(visible, e)
+		if !a.mediaEntryCurrent(e) {
+			continue
 		}
+		if e.isNAS() && !a.historyAvailable(e) {
+			continue
+		}
+		visible = append(visible, e)
 	}
 	return continueWatchingEntries(visible)
 }
@@ -65,7 +69,7 @@ func (a *app) revealContinueWatchingKey(key string) {
 }
 
 func (a *app) openHistoryDetail(e historyEntry) {
-	if e.isLocal() || e.isMedia() {
+	if e.isLocal() || e.isMedia() || e.isNAS() {
 		return
 	}
 	a.openFavorite(favoriteEntry{
@@ -284,7 +288,7 @@ func (a *app) homeContinueWatchingSection(c *ui.Context, entries []historyEntry)
 									Label("匹配封面 " + e.Name).Tooltip(hint)
 								if match.Clicked() {
 									if !a.localPosterOnlineAvailable() {
-									a.openLocalPosterSettingsFor(e.VideoID)
+										a.openLocalPosterSettingsFor(e.VideoID)
 									} else {
 										a.openLocalPosterDialog(e)
 									}

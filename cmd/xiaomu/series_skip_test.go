@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/arixbit/xiaomu-desktop/internal/catalog"
+	"github.com/arixbit/xiaomu-desktop/internal/smb"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -286,5 +287,64 @@ func TestLocalPlaylistSeriesSkipOpeningEndingAndPersistence(t *testing.T) {
 	}
 	if got := a.seriesSkips.get(key); got.Enabled || got.Opening != 15 || got.Ending != 10 {
 		t.Fatalf("disabling local skip erased durations: %+v", got)
+	}
+}
+
+func TestSMBSeriesPlayerPanelAndSkipScope(t *testing.T) {
+	a := newKeyboardTestApp(t)
+	a.seriesSkips.path = filepath.Join(t.TempDir(), "series-skips.json")
+	a.playingSMB = true
+	a.playingSMBServer = "share-a"
+	a.playingSMBPath = `电视剧\01.mkv`
+	a.playingName = "目录剧集 · 第1集"
+	a.smbPlayback.work = smb.Work{
+		Key: "folder:电视剧", Title: "目录剧集", Kind: smb.KindSeries,
+		Episodes: []smb.Episode{
+			{Label: "第1集", Path: `电视剧\01.mkv`},
+			{Label: "第2集", Path: `电视剧\02.mkv`},
+		},
+	}
+	a.player.Pause()
+	tt := ui.NewTester(a.view, 1120, 760)
+	if err := tt.Click("选集"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(300 * time.Millisecond)
+	for _, label := range []string{"目录剧集 · 第1集", "正在播放 第1集", "播放 第2集", "上一集", "下一集", "片头片尾", "自动下一集"} {
+		if !tt.HasText(label) {
+			t.Errorf("SMB player missing %q", label)
+		}
+	}
+	if a.hasEpisodes() {
+		t.Fatal("an earlier site title still owned SMB playback")
+	}
+	a.player.Seek(12 * time.Second)
+	tt.Frame()
+	if err := tt.Click("片头到这"); err != nil {
+		t.Fatal(err)
+	}
+	a.player.Seek(50 * time.Second)
+	tt.Frame()
+	if err := tt.Click("片尾从这"); err != nil {
+		t.Fatal(err)
+	}
+	want := seriesSkipRule{Enabled: true, Opening: 12, Ending: 10}
+	key, _ := a.activeSkipKey()
+	saved, err := readSeriesSkips(a.seriesSkips.path)
+	if err != nil || saved[key] != want || a.seriesSkips.get(a.title.name).Enabled {
+		t.Fatalf("SMB skip settings did not persist in their own scope: %v, %v", saved, err)
+	}
+	a.playingSMBPath = a.smbPlayback.work.Episodes[1].Path
+	if nextKey, _ := a.activeSkipKey(); nextKey != key {
+		t.Fatal("episodes in one SMB work must share their skip settings")
+	}
+	a.playingSMBServer = "share-b"
+	if otherKey, _ := a.activeSkipKey(); otherKey == key || a.seriesSkips.get(otherKey).Enabled {
+		t.Fatal("the same work on another SMB share inherited skip settings")
+	}
+	a.playingSMBServer = "share-a"
+	a.smbPlayback.work.Key = "folder:其他目录\\电视剧"
+	if otherKey, _ := a.activeSkipKey(); otherKey == key || a.seriesSkips.get(otherKey).Enabled {
+		t.Fatal("another SMB work with the same title inherited skip settings")
 	}
 }

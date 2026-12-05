@@ -309,7 +309,7 @@ func TestRecordHistoryNotesOftenAndSavesNowAndThen(t *testing.T) {
 	}
 }
 
-func TestReadHistoryIgnoresLegacyNASEntries(t *testing.T) {
+func TestReadHistoryKeepsSMBEntries(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "history.json")
 	raw := `[
 		{"name":"局域网电影.mp4","config_url":"smb://192.0.2.10/Movies","site_key":"nas","kind":"nas","nas_share":"Movies","origin":"内网盘","video_id":"movie.mp4","line":"192.0.2.10","episode":"正片","position":120,"duration":600},
@@ -321,18 +321,22 @@ func TestReadHistoryIgnoresLegacyNASEntries(t *testing.T) {
 	}
 	got, err := readHistory(path)
 	if err != nil {
-		t.Fatalf("readHistory failed on legacy NAS records: %v", err)
+		t.Fatalf("readHistory failed on SMB records: %v", err)
 	}
-	if len(got) != 1 || got[0].Name != "站点片" {
-		t.Fatalf("readHistory = %+v, want only site entry", got)
+	if len(got) != 3 || got[2].Name != "站点片" || !got[0].isNAS() || !got[1].isNAS() {
+		t.Fatalf("readHistory = %+v, want both SMB entries and the site entry", got)
 	}
 	a := &app{}
-	nasEntry := historyEntry{Name: "局域网电影.mp4", ConfigURL: "smb://192.0.2.10/Movies", Kind: historyKindNAS}
-	if a.historyAvailable(nasEntry) {
-		t.Fatal("legacy NAS entry should not be available")
+	defer a.close()
+	if a.historyAvailable(got[0]) {
+		t.Fatal("SMB entry should stay unavailable until that share is saved")
 	}
-	if entries := continueWatchingEntries([]historyEntry{nasEntry, got[0]}); len(entries) != 1 || entries[0].Name != "站点片" {
-		t.Fatalf("continueWatchingEntries included legacy NAS entry: %+v", entries)
+	a.history.entries = got
+	if entries := a.continueWatching(); len(entries) != 1 || entries[0].Name != "站点片" {
+		t.Fatalf("continue watching = %+v, want only the site until the share exists", entries)
+	}
+	if entries := continueWatchingEntries(got); len(entries) != 3 {
+		t.Fatalf("continueWatchingEntries = %+v, want SMB entries kept", entries)
 	}
 }
 

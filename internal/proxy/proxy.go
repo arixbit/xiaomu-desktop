@@ -51,6 +51,8 @@ type Proxy struct {
 	boundOrigin string
 	sessions    map[string]*proxySession
 	playlists   map[string]cachedPlaylist
+	smbTokens   map[string]smbBinding
+	smbOpener   SMBOpener
 	client      *http.Client
 	readTimeout time.Duration
 
@@ -187,6 +189,7 @@ func (p *Proxy) Header(name string) string {
 
 // Close stops the listener and releases upstream connections from this playback.
 func (p *Proxy) Close() error {
+	p.RevokeSMBServerAll()
 	p.mu.Lock()
 	p.playlists = nil
 	p.mu.Unlock()
@@ -268,6 +271,10 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w = countingWriter{ResponseWriter: w, served: &p.served}
 	if strings.HasPrefix(r.URL.Path, "/s/") {
 		p.serveSession(w, r)
+		return
+	}
+	if r.URL.Path == "/smb" {
+		p.serveSMB(w, r)
 		return
 	}
 	if r.URL.Path != "/u" {
