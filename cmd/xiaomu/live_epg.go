@@ -234,31 +234,27 @@ func (a *app) resumeLastLiveChannel() {
 	// If the channel lives in another source, load that source and resume on arrival.
 	for i, src := range a.live.sources {
 		if liveSourceMatches(src, last) {
-			a.live.pendingResume = last.ChannelName
-			a.live.pendingResumeStream = last.StreamIndex
-			a.loadLiveSource(i)
+			a.prepareExternalPlayback()
+			playGen := a.jobGen(jobPlay)
+			a.loadLiveSourceThen(i, func() {
+				if playGen != a.jobGen(jobPlay) {
+					return
+				}
+				idx := a.findLiveChannelByName(last.ChannelName)
+				if idx < 0 {
+					a.setNotice("该直播源中已找不到频道：" + last.ChannelName)
+					return
+				}
+				streamIdx := last.StreamIndex
+				if streamIdx < 0 || streamIdx >= len(a.live.channels[idx].Streams) {
+					streamIdx = 0
+				}
+				a.playLiveChannel(idx, streamIdx)
+			})
 			return
 		}
 	}
 	a.setNotice("当前直播源中未找到上次观看的频道：" + last.ChannelName)
-}
-
-func (a *app) tryPendingLiveResume() {
-	name := a.live.pendingResume
-	if name == "" {
-		return
-	}
-	streamIdx := a.live.pendingResumeStream
-	a.live.pendingResume = ""
-	a.live.pendingResumeStream = 0
-	if idx := a.findLiveChannelByName(name); idx >= 0 {
-		if streamIdx < 0 || streamIdx >= len(a.live.channels[idx].Streams) {
-			streamIdx = 0
-		}
-		a.playLiveChannel(idx, streamIdx)
-	} else {
-		a.setNotice("该直播源中已找不到频道：" + name)
-	}
 }
 
 // --- Channel Logo Rendering ---
@@ -480,6 +476,7 @@ func (a *app) playCatchupProgram(channelIndex, streamIndex int, prog iptv.Progra
 		a.setNotice("该频道暂不支持回看或节目已超出回看天数")
 		return false
 	}
+	a.prepareExternalPlayback()
 	headers := ch.Streams[streamIndex].Headers
 	a.live.playingChannel, a.live.playingStream = channelIndex, streamIndex
 	a.live.started = time.Now()

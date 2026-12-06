@@ -160,21 +160,25 @@ func (a *app) restoreMediaServers() {
 	a.syncMediaPosterAuth()
 }
 
-func (a *app) saveMediaServers() error {
-	a.syncMediaPosterAuth()
-	if a.media.path == "" && !a.persist {
-		return nil
-	}
-	path := a.media.path
-	if path == "" {
-		var err error
-		path, err = mediaServersPath()
-		if err != nil {
+func (a *app) commitMediaServers(servers []savedMediaServer) error {
+	if a.media.path != "" || a.persist {
+		path := a.media.path
+		if path == "" {
+			var err error
+			path, err = mediaServersPath()
+			if err != nil {
+				return err
+			}
+		}
+		if err := writeMediaServers(path, servers); err != nil {
 			return err
 		}
 		a.media.path = path
 	}
-	return writeMediaServers(path, a.media.servers)
+	a.media.servers = servers
+	a.media.gen++
+	a.syncMediaPosterAuth()
+	return nil
 }
 
 func readMediaServers(path string) ([]savedMediaServer, error) {
@@ -282,7 +286,7 @@ func (a *app) mediaEntryCurrent(e historyEntry) bool {
 	return ok
 }
 
-func (a *app) upsertMediaServer(s savedMediaServer) {
+func (a *app) upsertMediaServer(s savedMediaServer) error {
 	if s.ID == "" {
 		s.ID = newLocalID()
 	}
@@ -295,33 +299,21 @@ func (a *app) upsertMediaServer(s savedMediaServer) {
 		if s.DeviceID == "" {
 			s.DeviceID = a.media.servers[i].DeviceID
 		}
-		a.media.servers[i] = s
-		a.media.gen++
-		if err := a.saveMediaServers(); err != nil {
-			a.status = "保存媒体服务器失败：" + err.Error()
-		}
-		return
+		servers := slices.Clone(a.media.servers)
+		servers[i] = s
+		return a.commitMediaServers(servers)
 	}
-	a.media.servers = append(a.media.servers, s)
-	a.media.gen++
-	if err := a.saveMediaServers(); err != nil {
-		a.status = "保存媒体服务器失败：" + err.Error()
-	}
+	return a.commitMediaServers(append(slices.Clone(a.media.servers), s))
 }
 
 func (a *app) removeMediaServer(id string) {
-	var removed savedMediaServer
-	kept := a.media.servers[:0]
-	for _, s := range a.media.servers {
-		if s.ID == id {
-			removed = s
-			continue
-		}
-		kept = append(kept, s)
+	i := slices.IndexFunc(a.media.servers, func(s savedMediaServer) bool { return s.ID == id })
+	if i < 0 {
+		return
 	}
-	a.media.servers = kept
-	a.media.gen++
-	if err := a.saveMediaServers(); err != nil {
+	removed := a.media.servers[i]
+	servers := slices.Delete(slices.Clone(a.media.servers), i, i+1)
+	if err := a.commitMediaServers(servers); err != nil {
 		a.status = "移除服务器失败：" + err.Error()
 		return
 	}
@@ -341,6 +333,7 @@ func (a *app) removeMediaServer(id string) {
 }
 
 func (a *app) openAddMediaServer(id string) {
+	a.cancelJob(jobMediaConnect)
 	a.media.addErr = ""
 	a.media.addPass = ""
 	a.media.replaceID = ""
@@ -359,7 +352,7 @@ func (a *app) openAddMediaServer(id string) {
 }
 
 func (a *app) submitMediaServer() {
-	if a.running(jobSite) {
+	if !a.media.addOpen || a.running(jobMediaConnect) {
 		return
 	}
 	user := strings.TrimSpace(a.media.addUser)
@@ -383,7 +376,7 @@ func (a *app) submitMediaServer() {
 		deviceID = prev.DeviceID
 	}
 	a.media.addErr = ""
-	a.run(jobSite, "连接媒体服务器", func(ctx context.Context) (jobResult, error) {
+	a.run(jobMediaConnect, "连接媒体服务器", func(ctx context.Context) (jobResult, error) {
 		sess, err := mediaserver.Connect(ctx, raw, user, pass, deviceID)
 		if err != nil {
 			return jobResult{}, err
@@ -400,10 +393,16 @@ func (a *app) submitMediaServer() {
 			DeviceID:    sess.DeviceID,
 		}
 		return jobResult{apply: func() {
-			if a.media.addOpen && a.route() == routeHome {
+			if !a.media.addOpen {
+				return
+			}
+			if err := a.upsertMediaServer(saved); err != nil {
+				a.media.addErr = "保存媒体服务器失败：" + err.Error()
+				return
+			}
+			if a.route() == routeHome {
 				a.switchTab(routeSources)
 			}
-			a.upsertMediaServer(saved)
 			a.media.addOpen = false
 			a.media.addPass = ""
 			a.media.addErr = ""
@@ -432,7 +431,7 @@ func (a *app) openMediaServer(id string) {
 }
 
 func (a *app) closeMediaBrowse() {
-	a.cancelJob(jobSite)
+	a.cancelJob(jobMediaBrowse)
 	a.media.activeID = ""
 	a.media.stack = nil
 	a.media.items = nil
@@ -465,7 +464,7 @@ func (a *app) readMediaPage() {
 	m := &a.media
 	srv, ok := a.mediaServer(a.media.activeID)
 	if !ok || len(m.stack) == 0 {
-		a.cancelJob(jobSite)
+		a.cancelJob(jobMediaBrowse)
 		m.requested, m.err = false, "这台服务器已移除"
 		return
 	}
@@ -476,7 +475,7 @@ func (a *app) readMediaPage() {
 		label = "加载更多"
 	}
 	m.requested, m.err = true, ""
-	a.run(jobSite, label, func(ctx context.Context) (jobResult, error) {
+	a.run(jobMediaBrowse, label, func(ctx context.Context) (jobResult, error) {
 		var page mediaserver.Page
 		var err error
 		if crumb.ID == "" {
@@ -811,6 +810,8 @@ func (a *app) mediaServerDialog(c *ui.Context) {
 				ui.Text(c, "类型").FontSize(13).TextColor(p.textMuted)
 				if slidingSegmented(c, "server-kind", &kind, "Emby / Jellyfin", "SMB").
 					Grow(1).Height(40).Label("服务器类型").Changed() {
+					a.cancelJob(jobMediaConnect)
+					m.addErr = ""
 					smbAdd = kind == 1
 					m.addKind = ""
 					if smbAdd {
@@ -864,13 +865,13 @@ func (a *app) mediaServerDialog(c *ui.Context) {
 		} else {
 			ui.Text(c, "填写你自己的 Emby 或 Jellyfin 地址。密码只用于这次登录，不会写入磁盘；保存的是服务器返回的访问令牌。").
 				TextColor(p.textMuted)
-			if ui.TextInput(c, &m.addURL).Label("服务器地址").Placeholder("https://emby.example.com:8096").FillWidth().AutoFocus().Submitted() && !a.running(jobSite) {
+			if ui.TextInput(c, &m.addURL).Label("服务器地址").Placeholder("https://emby.example.com:8096").FillWidth().AutoFocus().Submitted() {
 				a.submitMediaServer()
 			}
-			if ui.TextInput(c, &m.addUser).Label("用户名").Placeholder("用户名").FillWidth().Submitted() && !a.running(jobSite) {
+			if ui.TextInput(c, &m.addUser).Label("用户名").Placeholder("用户名").FillWidth().Submitted() {
 				a.submitMediaServer()
 			}
-			if ui.TextInput(c, &m.addPass).Label("密码").Placeholder("没有密码可留空").Password().FillWidth().Submitted() && !a.running(jobSite) {
+			if ui.TextInput(c, &m.addPass).Label("密码").Placeholder("没有密码可留空").Password().FillWidth().Submitted() {
 				a.submitMediaServer()
 			}
 		}
@@ -881,7 +882,7 @@ func (a *app) mediaServerDialog(c *ui.Context) {
 			if glassButton(c, "取消").Clicked() {
 				m.addOpen = false
 			}
-			running := a.running(jobSite) || a.running(jobSMB)
+			running := a.running(jobMediaConnect)
 			label := "连接"
 			if running {
 				label = "连接中…"
@@ -896,6 +897,7 @@ func (a *app) mediaServerDialog(c *ui.Context) {
 		})
 	})
 	if !m.addOpen && m.addWasOpen {
+		a.cancelJob(jobMediaConnect)
 		m.addWasOpen = false
 		m.addPass = ""
 		m.addErr = ""
@@ -911,7 +913,7 @@ func (a *app) mediaLibraryView(c *ui.Context) {
 			ui.Text(c, m.stack[len(m.stack)-1].Title).FontSize(17).Bold().SingleLine()
 		}
 		items := m.items
-		loading := a.running(jobSite)
+		loading := a.running(jobMediaBrowse)
 		if !loading && m.requested {
 			m.requested, m.err = false, "已取消加载。"
 		}

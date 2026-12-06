@@ -2467,6 +2467,8 @@ func (a *app) advanceEpisode(p mediaPlayer, now time.Time) {
 		if p.Ended() || a.skipEndingReady(p) || ended {
 			a.episodeEnd = playbackEnd{}
 			a.clearSleepTimer()
+			// Ended stays true on later frames even after pausing.
+			a.autoNextCanceled = true
 			p.Pause()
 			a.syncNowPlayingState()
 			a.setNotice("本集已播完，定时关闭已暂停播放")

@@ -48,8 +48,6 @@ type liveBrowser struct {
 	epgClient                *http.Client
 	nowFn                    func() time.Time
 	state                    liveStateStore
-	pendingResume            string
-	pendingResumeStream      int
 	panelTab                 int // 0=频道, 1=节目单
 	catchupProgram           *iptv.Program
 	groupsCache              []string
@@ -319,7 +317,6 @@ func (a *app) applyLivePlaylist(index int, channels []iptv.Channel, epgURL strin
 	a.live.diypLoadingKey = ""
 	a.cancelJob(jobEPG)
 	a.ensureEPGLoaded()
-	a.tryPendingLiveResume()
 }
 
 func (a *app) setLiveSources(sources []iptv.Source) {
@@ -484,8 +481,18 @@ func (a *app) removeLive() {
 }
 
 func (a *app) loadLiveSource(index int) {
+	a.loadLiveSourceThen(index, nil)
+}
+
+func (a *app) loadLiveSourceThen(index int, after func()) {
 	if index < 0 || index >= len(a.live.sources) {
 		return
+	}
+	apply := func(channels []iptv.Channel, epg string) {
+		a.applyLivePlaylist(index, channels, epg)
+		if after != nil {
+			after()
+		}
 	}
 	source := a.live.sources[index]
 	key := liveSourceCacheKey(source)
@@ -503,7 +510,7 @@ func (a *app) loadLiveSource(index int) {
 		if cachedEPG == "" {
 			cachedEPG = a.activeLiveEPGCache()[key]
 		}
-		a.applyLivePlaylist(index, cloneLiveChannels(cached), cachedEPG)
+		apply(cloneLiveChannels(cached), cachedEPG)
 		return
 	}
 	expectedLiveURL := a.live.url
@@ -519,7 +526,7 @@ func (a *app) loadLiveSource(index int) {
 			if a.live.url == expectedLiveURL && a.browser.configURL == expectedConfigURL &&
 				index < len(a.live.sources) && liveSourceCacheKey(a.live.sources[index]) == key {
 				delete(a.live.staleChannels, key)
-				a.applyLivePlaylist(index, fallback, fallbackEPG)
+				apply(fallback, fallbackEPG)
 			}
 			a.status = jobError("加载频道", err)
 		}
@@ -534,7 +541,7 @@ func (a *app) loadLiveSource(index int) {
 				index >= len(a.live.sources) || liveSourceCacheKey(a.live.sources[index]) != key {
 				return
 			}
-			a.applyLivePlaylist(index, pl.Channels, pl.EPG)
+			apply(pl.Channels, pl.EPG)
 			if key != "" {
 				delete(a.live.staleChannels, key)
 				a.setActiveLiveChannelCache(key, pl.Channels)
@@ -552,6 +559,10 @@ func (a *app) loadLiveSource(index int) {
 }
 
 func (a *app) playLiveChannel(index, streamIndex int) {
+	if index < 0 || index >= len(a.live.channels) || streamIndex < 0 || streamIndex >= len(a.live.channels[index].Streams) {
+		return
+	}
+	a.prepareExternalPlayback()
 	a.live.attempts = 0
 	a.startLiveChannel(index, streamIndex)
 }

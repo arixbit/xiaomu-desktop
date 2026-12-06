@@ -78,6 +78,9 @@ func (a *app) persistPanCredentials() error {
 }
 
 func (a *app) logoutPanProvider(p pan.Provider) {
+	if a.panLogin != nil && a.panLogin.provider == p {
+		a.closePanLoginWindow()
+	}
 	a.panUI.creds.Clear(p)
 	if err := a.persistPanCredentials(); err != nil {
 		a.status = "退出登录保存失败：" + err.Error()

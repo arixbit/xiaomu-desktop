@@ -256,6 +256,39 @@ func TestResolvePlayableLineSkipsDeadLine(t *testing.T) {
 	}
 }
 
+func TestSavedEpisodeWalkSharesHopBudgetAcrossResolutionAndOpen(t *testing.T) {
+	a := newPlayerTestApp(t)
+	ep := catalog.Episode{Name: "第1集", ID: "https://example.com/video.mp4"}
+	var lines []catalog.Source
+	for i := 0; i < routeWalkMax+2; i++ {
+		lines = append(lines, catalog.Source{Name: fmt.Sprintf("测试线路 %d", i), Episodes: []catalog.Episode{ep}})
+	}
+	a.title.detail.Sources = lines
+	var resolved []string
+	a.title.session = &recoverySession{play: func(_ context.Context, line string, _ catalog.Episode) (catalog.Playback, error) {
+		resolved = append(resolved, line)
+		if len(resolved) <= routeWalkMax {
+			return catalog.Playback{}, errors.New("解析失败")
+		}
+		return catalog.Playback{URL: ep.ID}, nil
+	}}
+	var opened int
+	a.open = func(string) (*ui.VideoPlayer, error) {
+		opened++
+		return nil, errors.New("打开失败")
+	}
+
+	play, line, episode, exhausted, err := resolvePlayableLine(t.Context(), a.title.session, resolve.Resolver{}, *a.title.detail, 0, ep)
+	if err != nil || len(exhausted) != routeWalkMax {
+		t.Fatalf("initial resolution exhausted=%v err=%v", exhausted, err)
+	}
+	a.armRouteWalk(a.title.item, lines[line].Name, episode, 0, exhausted, time.Now().Add(routeWalkLimit))
+	a.startEpisode(play, lines[line].Name, episode, 0)
+	if len(resolved) != routeWalkMax+1 || opened != 1 || a.playFailure == nil {
+		t.Fatalf("saved episode resolved routes=%v, media opens=%d, failure=%v", resolved, opened, a.playFailure)
+	}
+}
+
 func TestResumeWalksPastUnplayableLine(t *testing.T) {
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

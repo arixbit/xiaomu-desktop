@@ -1212,8 +1212,12 @@ func TestLiveRemovedChannelFromLoadedSourceAndMissingPendingResume(t *testing.T)
 	}
 
 	// Pending resume onto another source that lacks the channel must notify instead of failing silently.
-	a.live.pendingResume = "不存在频道"
-	a.tryPendingLiveResume()
+	a.live.state.last = &liveLastChannel{ChannelName: "不存在频道", SourceURL: a.live.sources[1].URL}
+	a.live.cachedChannels = map[string][]iptv.Channel{
+		liveSourceCacheKey(a.live.sources[1]): a.live.channels,
+	}
+	a.live.url = "https://example.com/live.json"
+	a.resumeLastLiveChannel()
 	if !strings.Contains(a.status, "不存在频道") {
 		t.Fatalf("missing pending live resume failed silently: status=%q", a.status)
 	}

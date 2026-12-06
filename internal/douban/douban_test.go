@@ -145,6 +145,26 @@ func TestFetchAllCollectionsAndPersistIndependently(t *testing.T) {
 	}
 }
 
+func TestSaveKeepsRefreshedListWhenEarlierPageArrives(t *testing.T) {
+	t.Parallel()
+	c := New(t.TempDir())
+	previous := Feed{Kind: Movie, Updated: time.Now().Add(-time.Minute), Next: 1, Total: 3,
+		Subjects: []Subject{{ID: "old", Title: "Old movie"}}}
+	refreshed := Feed{Kind: Movie, Updated: time.Now(), Next: 1, Total: 3,
+		Subjects: []Subject{{ID: "new", Title: "New movie"}}}
+	if err := c.Save(refreshed); err != nil {
+		t.Fatal(err)
+	}
+	page := Feed{Kind: Movie, Next: 2, Total: 3, Subjects: []Subject{{ID: "old-page", Title: "Old next page"}}}
+	if err := c.Save(MergePage(previous, page)); err != nil {
+		t.Fatal(err)
+	}
+	got := c.Cached(Movie)
+	if !got.Updated.Equal(refreshed.Updated) || got.Next != 1 || len(got.Subjects) != 1 || got.Subjects[0].ID != "new" {
+		t.Fatalf("Cached(Movie) after saving an older page = %+v, want the new first page", got)
+	}
+}
+
 func TestFetchPageAndMergePagination(t *testing.T) {
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Query().Get("start") {
