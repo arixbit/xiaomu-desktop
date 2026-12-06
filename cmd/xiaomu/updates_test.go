@@ -198,6 +198,26 @@ func TestDarwinArchUpdateSourceRoutesByArchAndFallsBackOn404(t *testing.T) {
 	}
 }
 
+func TestDarwinArchUpdateSourceReportsUniversalFallbackFailure(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/update-darwin-universal.json" {
+			http.Error(w, "temporary", http.StatusServiceUnavailable)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	src := &darwinArchUpdateSource{baseURL: srv.URL, arch: "arm64", client: srv.Client()}
+	body, err := src.Manifest(context.Background(), false)
+	if body != nil {
+		body.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), "update-darwin-universal.json: 503") {
+		t.Fatalf("manifest error = %v, want the universal fallback failure", err)
+	}
+}
+
 func TestDarwinArchUpdateSourceRetriesTransientErrorsAndRequiresHTTPS(t *testing.T) {
 	var attempts atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

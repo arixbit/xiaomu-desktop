@@ -86,8 +86,8 @@ type Result struct {
 
 // Event is delivered serially as configurations and site requests complete.
 // Duration is how long the site's own request took, when the event carries
-// a site result; a reply served from the search cache has no duration,
-// because no network happened and there is nothing to measure.
+// a site result. Cache hits and tasks that expire before admission have no
+// duration because the source was never called.
 type Event struct {
 	Document                          *config.Config
 	URL, Line                         string
@@ -336,10 +336,14 @@ func execute(parent context.Context, work task, options Options) (out completion
 	ctx, cancel := context.WithTimeout(parent, options.Timeout)
 	defer cancel()
 	out = completion{task: work}
-	start := time.Now()
+	var start time.Time
 	// Windows' clock can read zero for a quick local reply; a request
 	// that ran still took time, and zero means "nothing measured".
-	defer func() { out.duration = max(time.Since(start), time.Nanosecond) }()
+	defer func() {
+		if !start.IsZero() {
+			out.duration = max(time.Since(start), time.Nanosecond)
+		}
+	}()
 	if work.target == nil {
 		if work.depth > 4 {
 			out.err = fmt.Errorf("配置仓库嵌套超过 4 层")
@@ -376,8 +380,8 @@ func execute(parent context.Context, work task, options Options) (out completion
 			return out
 		}
 		defer func() {
-			// Stopping or replacing a search must not mark its sources as failed.
-			if parent.Err() == nil {
+			// Admission failures and cancelled scans do not measure the source.
+			if !start.IsZero() && parent.Err() == nil {
 				options.SearchCache.put(key, out.page, out.err)
 			}
 		}()
@@ -396,6 +400,10 @@ func execute(parent context.Context, work task, options Options) (out completion
 			return out
 		}
 		defer releaseScript()
+	}
+	if err := ctx.Err(); err != nil {
+		out.err = err
+		return out
 	}
 	// Queueing for the shared budget is not the source's measured latency.
 	start = time.Now()

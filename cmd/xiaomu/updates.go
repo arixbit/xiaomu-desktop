@@ -55,11 +55,9 @@ func (s *darwinArchUpdateSource) Manifest(ctx context.Context, _ bool) (io.ReadC
 	}
 	if status == http.StatusNotFound {
 		fallback := base + "update-darwin-universal.json"
-		if fbBody, _, fbErr := s.get(ctx, fallback); fbErr == nil {
-			return fbBody, nil
-		}
+		body, _, err = s.get(ctx, fallback)
 	}
-	return nil, err
+	return body, err
 }
 
 func (s *darwinArchUpdateSource) Open(ctx context.Context, rawURL string) (io.ReadCloser, error) {

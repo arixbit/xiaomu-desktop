@@ -65,7 +65,7 @@ func (a *app) armRouteWalk(item library.Item, line string, episode catalog.Episo
 	if line != "" {
 		tried[routeTryKey(item, line)] = struct{}{}
 	}
-	a.routeWalk = routeWalk{on: true, tried: tried, deadline: deadline, line: line, episode: episode, at: at}
+	a.routeWalk = routeWalk{on: true, hops: len(exhausted), tried: tried, deadline: deadline, line: line, episode: episode, at: at}
 	a.playbackStarted = false
 }
 

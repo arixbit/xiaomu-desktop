@@ -14,7 +14,10 @@ import (
 	"github.com/egoist/mygo"
 )
 
-const panAuthRetryInterval = 4 * time.Second
+const (
+	panAuthRetryInterval  = 4 * time.Second
+	panLoginTimeoutNotice = "登录已超时，请重试"
+)
 
 type panLoginSession struct {
 	mu       sync.Mutex
@@ -336,8 +339,11 @@ func (a *app) beginPanWebLogin(provider pan.Provider, onSuccess func()) {
 	a.status = waitMsg
 
 	win.OnClosed(func() {
-		ls.finishCleanup()
 		cancel()
+		ls.mu.Lock()
+		ls.win = nil
+		ls.mu.Unlock()
+		ls.finishCleanup()
 		if a.dispatch != nil {
 			a.dispatch(func() {
 				if a.panLogin == ls {
@@ -353,10 +359,16 @@ func (a *app) beginPanWebLogin(provider pan.Provider, onSuccess func()) {
 		_ = page.LoadURL(spec.loginURL)
 	}
 
-	go a.watchPanLoginWindow(ctx, ls, session, spec, onSuccess)
+	go a.watchPanLoginWindow(ctx, ls, session, spec, waitMsg, onSuccess)
 }
 
-func (a *app) watchPanLoginWindow(ctx context.Context, ls *panLoginSession, session *mygo.Session, spec panLoginSpec, onSuccess func()) {
+func (a *app) watchPanLoginWindow(ctx context.Context, ls *panLoginSession, session *mygo.Session, spec panLoginSpec, waitMsg string, onSuccess func()) {
+	// The deadline still owns cleanup after the watcher queues a successful check.
+	context.AfterFunc(ctx, func() {
+		if ctx.Err() == context.DeadlineExceeded {
+			a.postPanLoginResult(ctx, ls, waitMsg, nil)
+		}
+	})
 	ticker := time.NewTicker(1200 * time.Millisecond)
 	defer ticker.Stop()
 	lastCandidate := ""
@@ -482,28 +494,55 @@ func (a *app) watchPanLoginWindow(ctx context.Context, ls *panLoginSession, sess
 			continue
 		}
 
-		finish := func() {
-			if a.closed || a.panLogin != ls {
-				return
-			}
+		a.postPanLoginResult(ctx, ls, waitMsg, func() {
 			a.applyAuthorizedCredentials(ls.provider, updated)
 			a.closePanLoginWindow()
 			if onSuccess != nil {
 				onSuccess()
 			}
-		}
-		if a.dispatch != nil {
-			a.dispatch(finish)
-		} else {
-			finish()
-		}
+		})
 		return
 	}
 }
 
+func (a *app) postPanLoginResult(ctx context.Context, ls *panLoginSession, waitMsg string, apply func()) {
+	finish := func() {
+		if a.closed || a.panLogin != ls {
+			return
+		}
+		switch ctx.Err() {
+		case context.DeadlineExceeded:
+			a.closePanLoginWindow()
+			if a.status == waitMsg {
+				a.setNotice(panLoginTimeoutNotice)
+			}
+		case nil:
+			if apply != nil {
+				apply()
+			}
+		}
+	}
+	if a.dispatch != nil {
+		a.dispatch(finish)
+	} else {
+		finish()
+	}
+}
+
 func (a *app) applyAuthorizedCredentials(provider pan.Provider, updated pan.Credentials) {
-	a.panUI.creds = updated
-	pan.SetDefaultCredentials(updated)
+	creds := &a.panUI.creds
+	switch provider {
+	case pan.ProviderQuark:
+		creds.QuarkCookie = updated.QuarkCookie
+	case pan.ProviderUC:
+		creds.UCCookie = updated.UCCookie
+	case pan.ProviderAli:
+		creds.AliToken, creds.AliAccessToken, creds.AliDriveID = updated.AliToken, updated.AliAccessToken, updated.AliDriveID
+	case pan.ProviderBaidu:
+		creds.BaiduCookie = updated.BaiduCookie
+	case pan.Provider115:
+		creds.P115Cookie = updated.P115Cookie
+	}
 	if err := a.persistPanCredentials(); err != nil {
 		a.status = fmt.Sprintf("%s登录成功，但保存到本机失败：%v", provider.Label(), err)
 		return

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -11,11 +12,108 @@ import (
 	"testing"
 	"time"
 
-	"github.com/arixbit/xiaomu-desktop/internal/iptv"
 	mpvplayer "github.com/arixbit/mygo-player"
+	"github.com/arixbit/xiaomu-desktop/internal/iptv"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/netimage"
 )
+
+func TestLivePlaybackSupersedesQueuedEpisode(t *testing.T) {
+	for _, catchup := range []bool{false, true} {
+		t.Run(fmt.Sprintf("catchup=%t", catchup), func(t *testing.T) {
+			updates := make(chan func(), 1)
+			a := &app{dispatch: func(fn func()) { updates <- fn }}
+			a.live.channels = []iptv.Channel{{
+				Name: "测试频道", Catchup: "append", CatchupSource: "?start=${start}", CatchupDays: 7,
+				Streams: []iptv.Stream{{URL: "https://example.com/live.m3u8"}},
+			}}
+			a.open = func(string) (*ui.VideoPlayer, error) { return ui.NewVideoPlayer(&stillVideo{}) }
+			t.Cleanup(a.close)
+			applied, discarded := false, false
+			a.run(jobPlay, "解析分集", func(context.Context) (jobResult, error) {
+				return jobResult{
+					apply:   func() { applied = true },
+					discard: func() { discarded = true },
+				}, nil
+			}, nil)
+			var finish func()
+			select {
+			case finish = <-updates:
+			case <-time.After(2 * time.Second):
+				t.Fatal("episode completion did not arrive")
+			}
+
+			if catchup {
+				now := a.liveNow()
+				prog := iptv.Program{Title: "测试节目", Start: now.Add(-time.Hour), End: now.Add(-time.Minute)}
+				if !a.playCatchupProgram(0, 0, prog) {
+					t.Fatalf("catchup did not open: %q", a.status)
+				}
+			} else {
+				a.playLiveChannel(0, 0)
+			}
+			finish()
+			if a.player == nil || !a.playingLive || applied || !discarded {
+				t.Fatalf("after selecting live playback, player=%v live=%t episode applied=%t discarded=%t", a.player != nil, a.playingLive, applied, discarded)
+			}
+		})
+	}
+}
+
+func TestLiveResumeOnlyPlaysForItsOwnPlaylistRequest(t *testing.T) {
+	for _, next := range []string{"another playlist", "direct playback", "none"} {
+		t.Run(next, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprint(w, "#EXTM3U\n#EXTINF:-1,同名频道\nhttps://example.com/"+r.URL.Path[1:]+".m3u8\n")
+			}))
+			defer srv.Close()
+			updates := make(chan func(), 2)
+			a := &app{dispatch: func(fn func()) { updates <- fn }}
+			a.open = func(string) (*ui.VideoPlayer, error) { return ui.NewVideoPlayer(&stillVideo{}) }
+			t.Cleanup(a.close)
+			a.live.sources = []iptv.Source{
+				{Name: "来源 A", URL: srv.URL + "/a"},
+				{Name: "来源 B", URL: srv.URL + "/b"},
+			}
+			a.live.state.last = &liveLastChannel{SourceURL: srv.URL + "/a", ChannelName: "同名频道"}
+			wait := func() func() {
+				t.Helper()
+				select {
+				case fn := <-updates:
+					return fn
+				case <-time.After(2 * time.Second):
+					t.Fatal("playlist completion did not arrive")
+					return nil
+				}
+			}
+			a.resumeLastLiveChannel()
+			finish := wait()
+			switch next {
+			case "another playlist":
+				a.loadLiveSource(1)
+				finish()
+				wait()()
+				if a.player != nil || a.live.selectedSource != 1 {
+					t.Fatalf("manual playlist selection started a player=%v, selected source=%d", a.player != nil, a.live.selectedSource)
+				}
+			case "direct playback":
+				if !a.playDirectURL("https://example.com/direct.mp4", nil) {
+					t.Fatalf("direct playback did not open: %q", a.status)
+				}
+				direct := a.player
+				finish()
+				if a.player != direct || !a.playingDirect || a.live.selectedSource != 0 {
+					t.Fatalf("playlist completion replaced direct playback=%t, selected source=%d", a.player != direct, a.live.selectedSource)
+				}
+			case "none":
+				finish()
+				if a.player == nil || !a.playingLive || a.live.selectedSource != 0 {
+					t.Fatalf("resume did not play its source: player=%v live=%t selected source=%d", a.player != nil, a.playingLive, a.live.selectedSource)
+				}
+			}
+		})
+	}
+}
 
 func TestLiveFavoritesPinningAndLastChannelResume(t *testing.T) {
 	statePath := filepath.Join(t.TempDir(), "live_state.json")

@@ -70,6 +70,13 @@ type proxySession struct {
 	prefetch      bool
 	refresh       func(ctx context.Context) (string, map[string]string, error)
 	lastRefreshed time.Time
+	refreshing    *refreshFlight
+}
+
+type refreshFlight struct {
+	done  chan struct{}
+	ok    bool
+	retry bool
 }
 
 // RegisterSession mounts a dedicated local route that keeps its own headers and
@@ -126,29 +133,57 @@ func (s *proxySession) tryRefresh(ctx context.Context) (string, boundHeaders, bo
 	if s.refresh == nil {
 		return "", boundHeaders{}, false
 	}
-	s.mu.Lock()
-	// Coalesce/rate-limit refreshes so concurrent range probes do not hammer upstream.
-	if time.Since(s.lastRefreshed) < 5*time.Second {
-		t, bh := s.targetURL, boundHeaders{headers: clone(s.headers), origin: s.boundOrigin}
+	for ctx.Err() == nil {
+		s.mu.Lock()
+		if time.Since(s.lastRefreshed) < 5*time.Second {
+			t, bh := s.targetURL, boundHeaders{headers: clone(s.headers), origin: s.boundOrigin}
+			s.mu.Unlock()
+			return t, bh, true
+		}
+		if flight := s.refreshing; flight != nil {
+			s.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return "", boundHeaders{}, false
+			case <-flight.done:
+				if flight.ok {
+					t, bh := s.snapshot()
+					return t, bh, true
+				}
+				// A cancelled owner must not prevent a live waiter from refreshing.
+				if flight.retry {
+					continue
+				}
+				return "", boundHeaders{}, false
+			}
+		}
+		flight := &refreshFlight{done: make(chan struct{})}
+		s.refreshing = flight
 		s.mu.Unlock()
-		return t, bh, true
-	}
-	s.mu.Unlock()
 
-	newURL, newHeaders, err := s.refresh(ctx)
-	if err != nil || strings.TrimSpace(newURL) == "" {
+		newURL, newHeaders, err := s.refresh(ctx)
+		newURL = strings.TrimSpace(newURL)
+		s.mu.Lock()
+		flight.ok = err == nil && newURL != ""
+		flight.retry = ctx.Err() != nil
+		if flight.ok {
+			s.targetURL = newURL
+			s.boundOrigin = originOf(newURL)
+			if newHeaders != nil {
+				s.headers = clone(newHeaders)
+			}
+			s.lastRefreshed = time.Now()
+		}
+		s.refreshing = nil
+		close(flight.done)
+		s.mu.Unlock()
+		if flight.ok {
+			t, bh := s.snapshot()
+			return t, bh, true
+		}
 		return "", boundHeaders{}, false
 	}
-	s.mu.Lock()
-	s.targetURL = strings.TrimSpace(newURL)
-	s.boundOrigin = originOf(newURL)
-	if newHeaders != nil {
-		s.headers = clone(newHeaders)
-	}
-	s.lastRefreshed = time.Now()
-	t, bh := s.targetURL, boundHeaders{headers: clone(s.headers), origin: s.boundOrigin}
-	s.mu.Unlock()
-	return t, bh, true
+	return "", boundHeaders{}, false
 }
 
 func (p *Proxy) serveSession(w http.ResponseWriter, r *http.Request) {

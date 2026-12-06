@@ -4,14 +4,157 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
+
+func TestSessionPrefetchFallsBackBeforeWritingUnexpectedRange(t *testing.T) {
+	payload := bytes.Repeat([]byte("x"), 2*prefetchChunkSize)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Range") == "" {
+			_, _ = w.Write(payload)
+			return
+		}
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes 1-%d/%d", prefetchChunkSize, len(payload)))
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write(bytes.Repeat([]byte("y"), prefetchChunkSize))
+	}))
+	defer upstream.Close()
+	p, err := Start(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	_, localURL := p.RegisterSession(SessionConfig{URL: upstream.URL + "/movie.mp4", Prefetch: true})
+	resp, err := http.Get(localURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	got, err := io.ReadAll(resp.Body)
+	if err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("prefetch with wrong first range: length=%d err=%v, want %d correct bytes", len(got), err, len(payload))
+	}
+}
+
+func TestSessionPrefetchDoesNotAppendUnexpectedChunk(t *testing.T) {
+	first := bytes.Repeat([]byte("x"), prefetchChunkSize)
+	for _, result := range []string{"full response", "different range", "different total", "short body", "long body"} {
+		t.Run(result, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Range") == fmt.Sprintf("bytes=0-%d", prefetchChunkSize-1) {
+					w.Header().Set("Content-Range", fmt.Sprintf("bytes 0-%d/%d", prefetchChunkSize-1, 2*prefetchChunkSize))
+					w.WriteHeader(http.StatusPartialContent)
+					_, _ = w.Write(first)
+					return
+				}
+				if result == "full response" {
+					_, _ = w.Write(first)
+					return
+				}
+				start, total, length := prefetchChunkSize, 2*prefetchChunkSize, prefetchChunkSize
+				switch result {
+				case "different range":
+					start--
+				case "different total":
+					total++
+				case "short body":
+					length--
+				case "long body":
+					length++
+				}
+				w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, 2*prefetchChunkSize-1, total))
+				w.WriteHeader(http.StatusPartialContent)
+				_, _ = w.Write(bytes.Repeat([]byte("y"), length))
+			}))
+			defer upstream.Close()
+			p, err := Start(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer p.Close()
+			_, localURL := p.RegisterSession(SessionConfig{URL: upstream.URL + "/movie.mp4", Prefetch: true})
+			resp, err := http.Get(localURL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			got, err := io.ReadAll(resp.Body)
+			if err != io.ErrUnexpectedEOF || !bytes.Equal(got, first) {
+				t.Fatalf("prefetch with %s: length=%d err=%v, want %d verified bytes and %v", result, len(got), err, len(first), io.ErrUnexpectedEOF)
+			}
+		})
+	}
+}
+
+func TestSessionRefreshCoalescesConcurrentRequests(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		gate := make(chan struct{})
+		var calls atomic.Int32
+		s := &proxySession{refresh: func(context.Context) (string, map[string]string, error) {
+			calls.Add(1)
+			<-gate
+			return "https://example.com/refreshed", nil, nil
+		}}
+		for range 3 {
+			go func() {
+				target, _, ok := s.tryRefresh(t.Context())
+				if !ok || target != "https://example.com/refreshed" {
+					t.Errorf("tryRefresh: target=%q ok=%v, want refreshed URL and success", target, ok)
+				}
+			}()
+		}
+		synctest.Wait()
+		if got := calls.Load(); got != 1 {
+			t.Errorf("concurrent tryRefresh called upstream %d times, want 1", got)
+		}
+		close(gate)
+		synctest.Wait()
+	})
+}
+
+func TestSessionRefreshRetriesAfterOwnerCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var calls atomic.Int32
+		s := &proxySession{refresh: func(ctx context.Context) (string, map[string]string, error) {
+			if calls.Add(1) == 1 {
+				<-ctx.Done()
+				return "", nil, ctx.Err()
+			}
+			return "https://example.com/refreshed", nil, nil
+		}}
+		owner, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go func() {
+			if _, _, ok := s.tryRefresh(owner); ok {
+				t.Error("tryRefresh with cancelled owner succeeded, want failure")
+			}
+		}()
+		synctest.Wait()
+		go func() {
+			target, _, ok := s.tryRefresh(t.Context())
+			if !ok || target != "https://example.com/refreshed" {
+				t.Errorf("tryRefresh for live waiter: target=%q ok=%v, want refreshed URL and success", target, ok)
+			}
+		}()
+		synctest.Wait()
+		if got := calls.Load(); got != 1 {
+			t.Errorf("tryRefresh before owner cancellation called upstream %d times, want 1", got)
+		}
+		cancel()
+		synctest.Wait()
+		if got := calls.Load(); got != 2 {
+			t.Errorf("tryRefresh after owner cancellation called upstream %d times, want 2", got)
+		}
+	})
+}
 
 func TestSessionRoutingHeadersRefreshAndHLS(t *testing.T) {
 	var expired atomic.Bool

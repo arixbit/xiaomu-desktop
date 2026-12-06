@@ -178,7 +178,7 @@ func TestMediaLibrarySkeletonAntiFlashAndLifecycle(t *testing.T) {
 	a.nav = []routeKind{routeMedia}
 
 	release := make(chan struct{})
-	a.run(jobSite, "读取媒体库", func(ctx context.Context) (jobResult, error) {
+	a.run(jobMediaBrowse, "读取媒体库", func(ctx context.Context) (jobResult, error) {
 		select {
 		case <-release:
 		case <-ctx.Done():
@@ -220,7 +220,7 @@ func TestMediaLibrarySkeletonAntiFlashAndLifecycle(t *testing.T) {
 	}
 
 	close(release)
-	a.cancelJob(jobSite)
+	a.cancelJob(jobMediaBrowse)
 	tt.Advance(300 * time.Millisecond)
 	if tt.FramePending() {
 		t.Fatal("media library kept requesting frames after load completed")
@@ -422,7 +422,7 @@ func TestSkeletonHonorsReduceMotionAndPreferences(t *testing.T) {
 		a.nav = []routeKind{routeMedia}
 		done := make(chan struct{})
 		defer close(done)
-		a.run(jobSite, "读取媒体库", func(ctx context.Context) (jobResult, error) {
+		a.run(jobMediaBrowse, "读取媒体库", func(ctx context.Context) (jobResult, error) {
 			select {
 			case <-done:
 			case <-ctx.Done():

@@ -558,6 +558,7 @@ func (a *app) closeSMBClients() {
 }
 
 func (a *app) openAddSMB(id string) {
+	a.cancelJob(jobMediaConnect)
 	a.media.addErr = ""
 	a.media.addPass = ""
 	a.media.replaceID = ""
@@ -595,7 +596,7 @@ func normalizeSMBAddress(raw string) (string, error) {
 }
 
 func (a *app) submitSMB() {
-	if a.running(jobSMB) {
+	if !a.media.addOpen || a.running(jobMediaConnect) {
 		return
 	}
 	address, err := normalizeSMBAddress(a.media.addURL)
@@ -621,7 +622,7 @@ func (a *app) submitSMB() {
 	}
 	dial := a.smb.dial
 	a.media.addErr = ""
-	a.run(jobSMB, "连接 SMB", func(ctx context.Context) (jobResult, error) {
+	a.run(jobMediaConnect, "连接 SMB", func(ctx context.Context) (jobResult, error) {
 		var client *smb.Client
 		if dial != nil {
 			client = smb.NewWithDial(srv, dial)
@@ -638,12 +639,15 @@ func (a *app) submitSMB() {
 		}
 		_ = client.Close()
 		return jobResult{apply: func() {
+			if !a.media.addOpen {
+				return
+			}
 			committed, err := a.commitSMBShare(saved, replaceID)
 			if err != nil {
 				a.media.addErr = err.Error()
 				return
 			}
-			if a.media.addOpen && a.route() == routeHome {
+			if a.route() == routeHome {
 				a.switchTab(routeSources)
 			}
 			a.media.addOpen = false

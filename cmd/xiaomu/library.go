@@ -683,10 +683,12 @@ func (a *app) appendLibraryEvent(s *libraryScan, event library.Event) bool {
 		a.recordLatency(entryKey, event.Duration)
 	}
 	if s.query == "" {
-		if event.Err != nil || result.Target.Page <= 1 && len(result.Page.Videos) == 0 {
-			a.markSiteFailed(entryKey)
-		} else if event.Duration > 0 && len(result.Page.Videos) > 0 {
-			a.markSiteHealthy(entryKey)
+		if event.Duration > 0 {
+			if event.Err != nil || result.Target.Page <= 1 && len(result.Page.Videos) == 0 {
+				a.markSiteFailed(entryKey)
+			} else if len(result.Page.Videos) > 0 {
+				a.markSiteHealthy(entryKey)
+			}
 		}
 	} else if event.Err == nil && len(result.Page.Videos) > 0 {
 		a.markSiteHealthy(entryKey)

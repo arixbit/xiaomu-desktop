@@ -59,8 +59,10 @@ const (
 	jobLocalPosterSearch                // searching or saving a manual artwork match
 	jobSourceProfile                    // enabling a saved source in source management
 	jobMediaEpisodes                    // listing a private media series while its video plays
-	jobSMB                              // connecting or listing one SMB share
+	jobSMB                              // listing one SMB share
 	jobPrivateSeries                    // loading episodes for a private search result
+	jobMediaBrowse                      // listing folders or videos on a private media server
+	jobMediaConnect                     // validating a connection from the add-server dialog
 	jobSlots
 )
 
@@ -358,7 +360,9 @@ func (a *app) readConfigMode(raw string, restoring, refreshing, fromDialog bool,
 		}
 		return
 	}
-	a.browser.importErr = ""
+	if fromDialog {
+		a.browser.importErr = ""
+	}
 	a.run(jobConfig, "加载配置", func(ctx context.Context) (jobResult, error) {
 		doc, err := config.Read(ctx, raw, nil)
 		if err != nil {
@@ -377,7 +381,7 @@ func (a *app) readConfigMode(raw string, restoring, refreshing, fromDialog bool,
 			a.browser.importJobGen = 0
 		}
 		msg := jobError("加载配置", err)
-		if a.browser.importOpen {
+		if fromDialog && a.browser.importOpen {
 			a.browser.importErr = msg
 		} else if refreshing {
 			a.setBackgroundError(msg)
@@ -392,6 +396,7 @@ func (a *app) readConfigMode(raw string, restoring, refreshing, fromDialog bool,
 
 func (a *app) applyConfigFull(raw string, doc *config.Config, restoring, refreshing, fromDialog bool, draftAssets string) {
 	b := &a.browser
+	keepRoute := restoring || refreshing
 	if len(doc.Sites) == 0 && len(doc.Lines) == 0 {
 		if len(doc.Lives) == 0 {
 			msg := "这个地址里没有影视站点，也没有直播频道"
@@ -400,22 +405,25 @@ func (a *app) applyConfigFull(raw string, doc *config.Config, restoring, refresh
 			} else if refreshing {
 				a.setBackgroundError(msg)
 			} else {
-				b.importOpen = false
-				b.importErr = ""
 				a.status = msg
 			}
 			return
 		}
-		b.importOpen = false
-		b.importErr = ""
+		if !keepRoute {
+			b.importOpen = false
+			b.importErr = ""
+		}
 		// A plain channel list is a live source; the film library and its script directory stay untouched.
 		if !restoring || a.live.url == "" {
-			a.applyLiveImport(raw, doc.Lives, !refreshing)
+			switchToLive := !refreshing && (!restoring || a.route() == routeHome && !b.importOpen)
+			a.applyLiveImport(raw, doc.Lives, switchToLive)
 		}
 		return
 	}
-	b.importOpen = false
-	b.importErr = ""
+	if !keepRoute {
+		b.importOpen = false
+		b.importErr = ""
+	}
 	if fromDialog {
 		b.assets = draftAssets
 	}
@@ -423,8 +431,7 @@ func (a *app) applyConfigFull(raw string, doc *config.Config, restoring, refresh
 		a.clearSiteHealth()
 		a.showFailedSites = false
 	}
-	keepSearch := restoring && a.inStack(routeSearch)
-	a.applyLibraryConfigMode(raw, doc, nil, nil, nil, refreshing || keepSearch)
+	a.applyLibraryConfigMode(raw, doc, nil, nil, nil, keepRoute)
 	if !restoring {
 		if refreshing {
 			a.setNotice("影视配置已刷新")
@@ -458,6 +465,8 @@ func (a *app) applyLibraryConfig(raw string, doc *config.Config, cached map[stri
 func (a *app) applyLibraryConfigMode(raw string, doc *config.Config, cached map[string]*config.Config, liveChannels map[string][]iptv.Channel, liveEPG map[string]string, keepRoute bool) {
 	if !keepRoute {
 		a.cancelJob(jobSite)
+		a.closeMediaBrowse()
+		a.closeSMBBrowse()
 		a.cancelJob(jobPrivateSeries)
 		a.stopPrivateSearch()
 		a.privateSearch = privateSearchUI{}
@@ -468,7 +477,7 @@ func (a *app) applyLibraryConfigMode(raw string, doc *config.Config, cached map[
 		// Background refresh must not dismantle an active playback session,
 		// open title detail, or site browsing screen that the user entered
 		// while the refresh request was still in flight.
-		if a.route() != routeSite {
+		if !a.inStack(routeSite) {
 			a.cancelJob(jobSite)
 			a.closeSite()
 		}

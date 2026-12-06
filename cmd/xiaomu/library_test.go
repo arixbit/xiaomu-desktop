@@ -17,6 +17,27 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestLibraryHomeHealthIgnoresAdmissionTimeout(t *testing.T) {
+	a := &app{}
+	entry := library.Entry{
+		Config: &config.Config{URL: "https://example.com/config"},
+		Site:   config.Site{Key: "healthy", API: "https://example.com/api"},
+	}
+	event := library.Event{
+		Result: &library.Result{Target: library.Target{Entry: entry, Page: 1}},
+		Err:    context.DeadlineExceeded,
+	}
+	a.appendLibraryEvent(&a.library.feed, event)
+	if a.isSiteFailed(entry.Key()) {
+		t.Error("home admission timeout marked the source unhealthy")
+	}
+	event.Duration = time.Second
+	a.appendLibraryEvent(&a.library.feed, event)
+	if !a.isSiteFailed(entry.Key()) {
+		t.Error("home source timeout did not mark the source unhealthy")
+	}
+}
+
 func TestLibraryItemRankPrefersDoubanHotTitles(t *testing.T) {
 	hot := map[string]bool{titleKey("热播片"): true}
 	hotCSP := library.Item{Entry: library.Entry{Site: config.Site{Kind: config.KindCSP}}, Video: catalog.Video{Name: "热播片"}}
