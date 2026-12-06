@@ -48,6 +48,8 @@ type libraryScan struct {
 	groupIndex       map[string]int
 	groupIndexLen    int
 	groupIndexHead   *library.Item
+	groupQuery       string
+	incremental      *searchGroups
 	seen             map[itemID]struct{}
 	sortBuf          []library.Item
 	keysBuf          []string
@@ -401,6 +403,7 @@ func (a *app) runLibraryScan(s *libraryScan, query string, mode scanMode) {
 			s.sortBuf, s.keysBuf, s.keysOutBuf, s.ranksBuf = nil, nil, nil, nil
 		}
 		s.groups, s.groupIndex, s.groupIndexLen, s.groupIndexHead = nil, nil, 0, nil
+		s.groupQuery, s.incremental = "", nil
 		if s.seen == nil {
 			s.seen = make(map[itemID]struct{})
 		}
@@ -519,6 +522,8 @@ func (a *app) applyLibraryEvents(s *libraryScan, events []library.Event) {
 			additional += len(event.Result.Page.Videos)
 		}
 	}
+	itemCount := len(s.items)
+	canAppendSearch := s.groupQuery != "" && itemCount > 0 && s.groupIndexLen == itemCount && s.groupIndexHead == &s.items[0]
 	s.items = slices.Grow(s.items, additional)
 	changed := false
 	docsChanged := false
@@ -540,8 +545,14 @@ func (a *app) applyLibraryEvents(s *libraryScan, events []library.Event) {
 		if s == &a.library.search && s.selected >= privateCount && s.selected < privateCount+len(s.groups) {
 			selectedTitle = titleKey(s.groups[s.selected-privateCount].name)
 		}
-		keys := a.rankLibraryItems(s)
-		s.rebuildGroups(keys)
+		query := titleKey(s.query)
+		if !canAppendSearch || len(s.items) <= itemCount || docsChanged || s.appendingFeed || query != s.groupQuery || !s.appendSearchGroups(itemCount, query) {
+			keys := a.rankLibraryItems(s)
+			s.rebuildGroups(keys)
+			if !s.appendingFeed {
+				s.groupQuery = query
+			}
+		}
 		if selectedTitle != "" {
 			if i, ok := s.groupIndex[selectedTitle]; ok {
 				s.selected = privateCount + i
@@ -559,7 +570,12 @@ func (a *app) applyLibraryEvents(s *libraryScan, events []library.Event) {
 }
 
 func (s *libraryScan) rebuildGroups(keys []string) {
+	s.groupQuery, s.incremental = "", nil
 	s.groups, s.groupIndex = groupTitlesWithKeys(s.items, keys)
+	s.markGroupIndexCurrent()
+}
+
+func (s *libraryScan) markGroupIndexCurrent() {
 	s.groupIndexLen = len(s.items)
 	s.groupIndexHead = nil
 	if len(s.items) > 0 {
