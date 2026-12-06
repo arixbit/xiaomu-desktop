@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -134,6 +135,53 @@ func TestRewritePlaylist(t *testing.T) {
 	}
 	if !strings.Contains(text, "cdn.example") {
 		t.Fatalf("absolute segment missing:\n%s", text)
+	}
+}
+
+func TestRejectsOversizedPlaylists(t *testing.T) {
+	const prefix = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nchild.m3u8\n#"
+	body := prefix + strings.Repeat("x", playlistLimit+1-len(prefix))
+	for _, tc := range []struct {
+		name, contentType string
+		chunked           bool
+	}{
+		{"typed_chunked", "application/vnd.apple.mpegurl", true},
+		{"sniffed_chunked", "application/octet-stream", true},
+		{"sniffed_content_length", "application/octet-stream", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", tc.contentType)
+				if tc.chunked {
+					w.(http.Flusher).Flush()
+				} else {
+					w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+				}
+				_, _ = io.WriteString(w, body)
+			}))
+			defer up.Close()
+
+			p, err := Start(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer p.Close()
+
+			resp, err := up.Client().Get(p.Wrap(up.URL + "/playlist"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusBadGateway {
+				t.Fatalf("oversized playlist returned HTTP %d, want %d", resp.StatusCode, http.StatusBadGateway)
+			}
+			p.mu.RLock()
+			cached := len(p.playlists)
+			p.mu.RUnlock()
+			if cached != 0 {
+				t.Fatalf("cached %d oversized playlists", cached)
+			}
+		})
 	}
 }
 

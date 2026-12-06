@@ -55,6 +55,7 @@ func TestShouldShowOnActivate(t *testing.T) {
 // records Pause/Close so pauseForWindowHide can be checked headlessly.
 type hideFakePlayer struct {
 	playing  bool
+	loading  bool
 	position time.Duration
 	duration time.Duration
 	pauses   int
@@ -65,7 +66,7 @@ func (p *hideFakePlayer) Play()                       { p.playing = true }
 func (p *hideFakePlayer) Pause()                      { p.playing = false; p.pauses++ }
 func (p *hideFakePlayer) Playing() bool               { return p.playing }
 func (p *hideFakePlayer) Ended() bool                 { return false }
-func (p *hideFakePlayer) Ready() bool                 { return true }
+func (p *hideFakePlayer) Ready() bool                 { return !p.loading }
 func (p *hideFakePlayer) Buffering() bool             { return false }
 func (p *hideFakePlayer) Size() (int, int)            { return 0, 0 }
 func (p *hideFakePlayer) Duration() time.Duration     { return p.duration }
@@ -112,6 +113,38 @@ func TestPauseForWindowHide(t *testing.T) {
 func TestPauseForWindowHideNoPlayer(t *testing.T) {
 	a := &app{}
 	a.pauseForWindowHide() // must not panic with nothing playing
+}
+
+func TestPauseForWindowHidePreservesUnappliedResumePosition(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		loading  bool
+		resumeAt time.Duration
+	}{
+		{name: "opening", loading: true},
+		{name: "seeking", resumeAt: 42 * time.Second},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "movie.mp4")
+			a := &app{
+				playingFile: true, playingFilePath: path, playingName: "movie.mp4",
+				resumeAt: tt.resumeAt, resumeIssued: tt.resumeAt > 0,
+				player: &hideFakePlayer{playing: true, loading: tt.loading, duration: 100 * time.Second},
+			}
+			a.history.path = filepath.Join(filepath.Dir(path), "history.json")
+			a.history.note(historyEntry{
+				Name: "movie.mp4", Kind: historyKindLocal, VideoID: path, Position: 42, Duration: 100,
+			})
+			a.flushHistory()
+
+			a.pauseForWindowHide()
+
+			saved, err := readHistory(a.history.path)
+			if err != nil || len(saved) != 1 || saved[0].Position != 42 {
+				t.Fatalf("saved resume point: %+v, %v", saved, err)
+			}
+		})
+	}
 }
 
 // Headless tests assign a zero mygo.Window: no native window and no

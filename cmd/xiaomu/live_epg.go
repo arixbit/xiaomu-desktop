@@ -196,26 +196,25 @@ func liveSourceMatches(src iptv.Source, last *liveLastChannel) bool {
 	return src.URL == "" && last.SourceName != "" && src.Name == last.SourceName
 }
 
-func (a *app) canResumeLastLiveChannel() bool {
-	last := a.live.state.last
+// lastLiveChannelTarget returns either an already loaded channel or a source
+// to load first. Only older records without a source can match by name alone.
+func (a *app) lastLiveChannelTarget(last *liveLastChannel) (source, channel int) {
 	if last == nil || strings.TrimSpace(last.ChannelName) == "" {
-		return false
+		return -1, -1
 	}
-	if a.findLiveChannelByName(last.ChannelName) >= 0 {
-		return true
+	if last.SourceURL == "" && last.SourceName == "" {
+		return -1, a.findLiveChannelByName(last.ChannelName)
 	}
-	currentLoaded := len(a.live.channels) > 0 && !a.running(jobLive)
 	for i, src := range a.live.sources {
-		// If this source is already loaded and the channel wasn't found above,
-		// the channel has been removed from this playlist.
-		if currentLoaded && i == a.live.selectedSource {
+		if !liveSourceMatches(src, last) {
 			continue
 		}
-		if liveSourceMatches(src, last) {
-			return true
+		if i == a.live.selectedSource && len(a.live.channels) > 0 {
+			return -1, a.findLiveChannelByName(last.ChannelName)
 		}
+		return i, -1
 	}
-	return false
+	return -1, -1
 }
 
 func (a *app) resumeLastLiveChannel() {
@@ -223,36 +222,34 @@ func (a *app) resumeLastLiveChannel() {
 	if last == nil || strings.TrimSpace(last.ChannelName) == "" {
 		return
 	}
-	if idx := a.findLiveChannelByName(last.ChannelName); idx >= 0 {
+	play := func(idx int) {
 		streamIdx := last.StreamIndex
 		if streamIdx < 0 || streamIdx >= len(a.live.channels[idx].Streams) {
 			streamIdx = 0
 		}
 		a.playLiveChannel(idx, streamIdx)
+	}
+	source, channel := a.lastLiveChannelTarget(last)
+	if channel >= 0 {
+		play(channel)
 		return
 	}
 	// If the channel lives in another source, load that source and resume on arrival.
-	for i, src := range a.live.sources {
-		if liveSourceMatches(src, last) {
-			a.prepareExternalPlayback()
-			playGen := a.jobGen(jobPlay)
-			a.loadLiveSourceThen(i, func() {
-				if playGen != a.jobGen(jobPlay) {
-					return
-				}
-				idx := a.findLiveChannelByName(last.ChannelName)
-				if idx < 0 {
-					a.setNotice("该直播源中已找不到频道：" + last.ChannelName)
-					return
-				}
-				streamIdx := last.StreamIndex
-				if streamIdx < 0 || streamIdx >= len(a.live.channels[idx].Streams) {
-					streamIdx = 0
-				}
-				a.playLiveChannel(idx, streamIdx)
-			})
-			return
-		}
+	if source >= 0 {
+		a.prepareExternalPlayback()
+		playGen := a.jobGen(jobPlay)
+		a.loadLiveSourceThen(source, func() {
+			if playGen != a.jobGen(jobPlay) {
+				return
+			}
+			idx := a.findLiveChannelByName(last.ChannelName)
+			if idx < 0 {
+				a.setNotice("该直播源中已找不到频道：" + last.ChannelName)
+				return
+			}
+			play(idx)
+		})
+		return
 	}
 	a.setNotice("当前直播源中未找到上次观看的频道：" + last.ChannelName)
 }
@@ -477,20 +474,22 @@ func (a *app) playCatchupProgram(channelIndex, streamIndex int, prog iptv.Progra
 		return false
 	}
 	a.prepareExternalPlayback()
+	a.cancelJob(jobLive)
 	headers := ch.Streams[streamIndex].Headers
-	a.live.playingChannel, a.live.playingStream = channelIndex, streamIndex
-	a.live.started = time.Now()
-	var started bool
+	started := time.Now()
+	var opened bool
 	lower := strings.ToLower(replayURL)
 	if (strings.HasPrefix(lower, "rtsp://") || strings.HasPrefix(lower, "rtmp://")) && (mpvBackendSupported() || a.openMPV != nil) {
-		started = a.playDirectMPVURL(replayURL, headers)
+		opened = a.playDirectMPVURL(replayURL, headers)
 	} else {
-		started = a.playURL(replayURL, headers)
+		opened = a.playURL(replayURL, headers)
 	}
-	if !started {
+	if !opened {
 		return false
 	}
 	a.playingLive = true
+	a.live.playingChannel, a.live.playingStream = channelIndex, streamIndex
+	a.live.started = started
 	cp := prog
 	a.live.catchupProgram = &cp
 	a.syncNowPlaying()
@@ -571,18 +570,15 @@ func (a *app) panelChannelEPG(c *ui.Context, pad float32) {
 	})
 }
 
-func (a *app) liveLastResumeBar(c *ui.Context) {
+func (a *app) liveLastResumeBar(c *ui.Context, channel int) {
 	if (a.live.group != "" && a.live.group != liveGroupFavorites) || strings.TrimSpace(a.live.query) != "" {
-		return
-	}
-	if !a.canResumeLastLiveChannel() {
 		return
 	}
 	last := a.live.state.last
 	p := paletteFor(c)
 	sub := last.Group
-	if idx := a.findLiveChannelByName(last.ChannelName); idx >= 0 {
-		if cur, _ := a.channelEPGCurrent(a.live.channels[idx]); cur != nil {
+	if channel >= 0 {
+		if cur, _ := a.channelEPGCurrent(a.live.channels[channel]); cur != nil {
 			sub = "正在播出：" + cur.Title
 		}
 	}

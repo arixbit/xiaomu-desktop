@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/arixbit/xiaomu-desktop/internal/catalog"
 )
@@ -37,6 +38,35 @@ func TestPageRedirectIframeAndMediaHeaders(t *testing.T) {
 	play, e := (Resolver{}).Resolve(context.Background(), catalog.Playback{URL: srv.URL + "/watch", Headers: map[string]string{"X-Test": "1"}})
 	if e != nil || play.URL != srv.URL+"/media/index.m3u8" || play.Headers["Cookie"] != (&http.Cookie{Name: "session", Value: "fixture"}).String() {
 		t.Fatalf("%+v %v", play, e)
+	}
+}
+
+func TestExtensionlessMediaResolvesBeforeBodyArrives(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/watch" {
+			http.Redirect(w, r, "/stream", http.StatusFound)
+			return
+		}
+		w.Header().Set("Content-Type", "video/mp4")
+		http.SetCookie(w, &http.Cookie{Name: "session", Value: "fixture", Path: "/"})
+		w.(http.Flusher).Flush()
+		<-release
+	}))
+	defer srv.Close()
+	defer close(release)
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	play, err := (Resolver{}).Resolve(ctx, catalog.Playback{URL: srv.URL + "/watch", Parse: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ctx.Err() != nil {
+		t.Fatal("resolver waited for the streaming body instead of using the response headers")
+	}
+	if play.URL != srv.URL+"/stream" || play.Parse || play.Headers["Cookie"] != "session=fixture" {
+		t.Fatalf("unexpected playback result: %+v", play)
 	}
 }
 

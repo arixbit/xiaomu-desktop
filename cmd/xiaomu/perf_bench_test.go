@@ -67,6 +67,21 @@ func BenchmarkApplyLibraryEvents10k(b *testing.B) {
 	}
 }
 
+func BenchmarkApplyEmptyLibraryReplyAfter10k(b *testing.B) {
+	doc, events := makeBenchLibraryEvents(100, 100)
+	a := &app{library: libraryBrowser{root: doc}}
+	defer a.close()
+	s := &a.library.search
+	s.query = "合成"
+	a.applyLibraryEvents(s, events)
+	empty := []library.Event{{Result: &library.Result{Target: events[0].Result.Target}}}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		a.applyLibraryEvents(s, empty)
+	}
+}
+
 func BenchmarkCandidatesWith10kSearch(b *testing.B) {
 	doc, events := makeBenchLibraryEvents(100, 100)
 	a := &app{library: libraryBrowser{root: doc, cached: map[string]*config.Config{}}}
