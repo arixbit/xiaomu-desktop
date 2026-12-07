@@ -679,10 +679,6 @@ func (a *app) danmakuButton(c *ui.Context) {
 					TextColor(ui.RGBA(248, 249, 255, 0.72)).Transition(transMicroBadge).PassThrough()
 			}
 		})
-		if enabled {
-			ui.Box(c.Key("dm-dot")).Size(4, 4).Radius(2).Absolute().Bottom(2).Left(15).
-				Background(btn.AnimateColor("dm-dot-bg", fill, animColor)).Transition(transMicroBadge).PassThrough()
-		}
 	})
 	if btn.RightClicked() {
 		a.toggleDanmaku()
