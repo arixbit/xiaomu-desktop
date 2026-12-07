@@ -104,6 +104,7 @@ type app struct {
 	preferences       playerPreferences
 	danmaku           danmakuState
 	preferencesPath   string
+	prefsReadErr      error
 	sourcePath        string
 	sourceProfiles    savedSource
 	playbackWait      playbackWait
@@ -555,7 +556,11 @@ func (a *app) pauseForWindowHide() {
 		if a.player.Playing() {
 			a.player.Pause()
 		}
-		a.recordHistory(a.player, time.Now())
+		// Persist the current position once playback and any resume seek settle.
+		if a.player.Ready() && a.player.Err() == nil && a.playFailure == nil &&
+			a.resumeAt == 0 && !a.autoNextPending {
+			a.recordHistory(a.player, time.Now())
+		}
 	}
 	a.flushHistory()
 	a.syncNowPlayingState()

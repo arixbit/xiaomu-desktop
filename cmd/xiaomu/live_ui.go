@@ -563,63 +563,31 @@ func (a *app) playLiveChannel(index, streamIndex int) {
 		return
 	}
 	a.prepareExternalPlayback()
-	a.live.attempts = 0
-	a.startLiveChannel(index, streamIndex)
+	// A pending playlist switch would make the player's channel index point
+	// to a different list after playback starts.
+	a.cancelJob(jobLive)
+	a.startLiveChannel(index, streamIndex, 0)
 }
 
-func (a *app) startLiveChannel(index, streamIndex int) {
-	if index < 0 || index >= len(a.live.channels) {
-		return
-	}
+func (a *app) startLiveChannel(index, streamIndex, attempts int) bool {
 	channel := a.live.channels[index]
-	if streamIndex < 0 || streamIndex >= len(channel.Streams) {
-		return
-	}
-
 	wasLive := a.playingLive && a.player != nil
 	open, touched := a.panelOpen, a.panelTouched
-	for a.live.attempts < len(channel.Streams) {
+	for attempts < len(channel.Streams) {
 		stream := channel.Streams[streamIndex]
-		a.live.attempts++
-		a.live.playingChannel, a.live.playingStream = index, streamIndex
+		attempts++
 		u, err := url.Parse(strings.TrimSpace(stream.URL))
 		scheme := ""
 		if err == nil {
 			scheme = strings.ToLower(u.Scheme)
 		}
+		started := time.Now()
+		var opened bool
 		switch {
 		case err == nil && u.Host != "" && (scheme == "http" || scheme == "https"):
-			a.live.started = time.Now()
-			if a.playURL(stream.URL, stream.Headers) {
-				if wasLive {
-					a.panelOpen, a.panelTouched = open, touched
-				}
-				a.playingLive = true
-				a.live.catchupProgram = nil
-				if a.player != nil {
-					a.player.SetRate(1)
-				}
-				a.recordLastLiveChannel(index, streamIndex)
-				a.ensureChannelDIYPEPG(channel)
-				a.syncNowPlaying()
-				return
-			}
+			opened = a.playURL(stream.URL, stream.Headers)
 		case err == nil && u.Host != "" && (scheme == "rtsp" || scheme == "rtmp") && (mpvBackendSupported() || a.openMPV != nil):
-			a.live.started = time.Now()
-			if a.playDirectMPVURL(stream.URL, stream.Headers) {
-				if wasLive {
-					a.panelOpen, a.panelTouched = open, touched
-				}
-				a.playingLive = true
-				a.live.catchupProgram = nil
-				if a.player != nil {
-					a.player.SetRate(1)
-				}
-				a.recordLastLiveChannel(index, streamIndex)
-				a.ensureChannelDIYPEPG(channel)
-				a.syncNowPlaying()
-				return
-			}
+			opened = a.playDirectMPVURL(stream.URL, stream.Headers)
 		default:
 			if mpvBackendSupported() {
 				a.status = "该频道使用暂不支持的直播协议（当前支持 HTTP/HTTPS、RTSP、RTMP）"
@@ -627,9 +595,29 @@ func (a *app) startLiveChannel(index, streamIndex int) {
 				a.status = "该频道使用非 HTTP 直播协议，桌面端暂不支持直接播放"
 			}
 		}
+		// Keep a still-playing channel's identity if a switch failed before
+		// reaching the player backend.
+		if opened || a.player == nil {
+			a.live.playingChannel, a.live.playingStream = index, streamIndex
+			a.live.started, a.live.attempts = started, attempts
+		}
+		if opened {
+			if wasLive {
+				a.panelOpen, a.panelTouched = open, touched
+			}
+			a.playingLive = true
+			a.live.catchupProgram = nil
+			if a.player != nil {
+				a.player.SetRate(1)
+			}
+			a.recordLastLiveChannel(index, streamIndex)
+			a.ensureChannelDIYPEPG(channel)
+			a.syncNowPlaying()
+			return true
+		}
 		streamIndex = (streamIndex + 1) % len(channel.Streams)
 	}
-
+	return false
 }
 
 // liveGroupRow renders a live channel group item in the left sidebar, matching
@@ -691,12 +679,11 @@ func liveChannelMeta(channel iptv.Channel) string {
 	}
 }
 
-func (a *app) liveChannelCard(c *ui.Context, index int) {
+func (a *app) liveChannelCard(c *ui.Context, index int, isLast bool) {
 	live := &a.live
 	channel := live.channels[index]
 	p := paletteFor(c)
 	fav := live.state.isFavorite(channel.Name)
-	isLast := live.state.last != nil && liveFavoriteKey(live.state.last.ChannelName) == liveFavoriteKey(channel.Name)
 
 	card := ui.Row(c).Key(fmt.Sprintf("live-channel-%d", index)).Grow(1).MinWidth(0).Height(72).
 		Padding(10, 12).Gap(10).AlignItems(ui.Center)
@@ -837,7 +824,10 @@ func (a *app) liveView(c *ui.Context) {
 			return
 		}
 		live.skeletonSince = time.Time{}
-		a.liveLastResumeBar(c)
+		resumeSource, resumeChannel := a.lastLiveChannelTarget(live.state.last)
+		if resumeSource >= 0 || resumeChannel >= 0 {
+			a.liveLastResumeBar(c, resumeChannel)
+		}
 		groups := live.groups()
 		hasFavs := len(live.state.favorites) > 0
 		if !hasFavs && live.group == liveGroupFavorites {
@@ -930,7 +920,8 @@ func (a *app) liveView(c *ui.Context) {
 							ui.Box(c).Grow(1).MinWidth(0)
 							continue
 						}
-						a.liveChannelCard(c, indices[pos])
+						idx := indices[pos]
+						a.liveChannelCard(c, idx, idx == resumeChannel)
 					}
 				})
 			}).Grow(1).MinWidth(0).FillHeight().Padding(0, scrollGutter, 0, 0).Gap(10).ScrollbarStyle(appScrollbar)
@@ -1014,5 +1005,7 @@ func (a *app) advanceLive(p mediaPlayer) {
 		a.status = fmt.Sprintf("该频道的 %d 条线路均未能启动，请稍后重试", count)
 		return
 	}
-	a.startLiveChannel(a.live.playingChannel, (a.live.playingStream+1)%count)
+	if !a.startLiveChannel(a.live.playingChannel, (a.live.playingStream+1)%count, a.live.attempts) {
+		a.live.attempts = count
+	}
 }

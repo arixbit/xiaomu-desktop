@@ -81,8 +81,9 @@ func TestNativeIPTVHLS(t *testing.T) {
 		if err := p.Err(); err != nil {
 			t.Fatal(err)
 		}
-		if p.Ready() {
-			w, h := p.Size()
+		// The native player can become ready between rendering this frame
+		// and sampling its state. Wait for the frame bitmap to be populated.
+		if w, h := p.Size(); p.Ready() && w > 0 && h > 0 {
 			if w != 160 || h != 90 {
 				t.Fatalf("decoded frame size=%dx%d", w, h)
 			}

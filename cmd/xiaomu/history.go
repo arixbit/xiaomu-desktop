@@ -169,6 +169,7 @@ type historyListRow struct {
 type historyStore struct {
 	entries      []historyEntry
 	path         string
+	readErr      error
 	dirty        bool
 	noted        time.Time
 	saved        time.Time
@@ -339,6 +340,10 @@ func (h *historyStore) flush() error {
 	if !h.dirty || h.path == "" {
 		return nil
 	}
+	if h.readErr != nil {
+		// Preserve the original file if startup could not load it.
+		return h.readErr
+	}
 	if err := writeJSONFile(h.path, h.entries); err != nil {
 		return err
 	}
@@ -369,6 +374,7 @@ func (a *app) restoreHistory() {
 	}
 	a.history.path = filepath.Join(filepath.Dir(sourcePath), "history.json")
 	entries, err := readHistory(a.history.path)
+	a.history.readErr = err
 	if err != nil {
 		a.status = err.Error()
 		return

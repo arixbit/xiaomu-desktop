@@ -342,7 +342,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *Proxy) writeMediaResponse(w http.ResponseWriter, r *http.Request, resp *http.Response, base *url.URL, cacheKey string, sessHeaders boundHeaders, hasSession bool, wrap func(string) string, timeoutLimit time.Duration) {
-	defer httpx.DrainAndClose(resp.Body)
+	defer resp.Body.Close()
 	if resp.Request != nil && resp.Request.URL != nil {
 		base = resp.Request.URL
 	}
@@ -375,13 +375,7 @@ func (p *Proxy) writeMediaResponse(w http.ResponseWriter, r *http.Request, resp 
 			p.writePlaylistWith(w, resp, base.String(), cacheKey, r.Context(), sessHeaders, hasSession, wrap, timeoutLimit)
 			return
 		}
-		rest, _, err := httpx.ReadLimit(resp.Body, resp.ContentLength, playlistLimit)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
-			return
-		}
-		body := append(append([]byte{}, buf[:n]...), rest...)
-		p.writeRewrittenWith(w, base.String(), cacheKey, body, wrap)
+		p.writeRewrittenPlaylist(w, base.String(), cacheKey, io.MultiReader(bytes.NewReader(buf[:n]), resp.Body), resp.ContentLength, wrap)
 		return
 	}
 	copyMediaHeaders(w.Header(), resp.Header)
@@ -429,13 +423,13 @@ func (p *Proxy) writePlaylistWith(w http.ResponseWriter, resp *http.Response, pl
 		req := resp.Request.Clone(ctx)
 		req.Header.Del("Range")
 		applyMap(req, sessHeaders)
-		httpx.DrainAndClose(resp.Body)
+		_ = resp.Body.Close()
 		full, err := p.doWithTimeout(req, timeoutLimit)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
-		defer httpx.DrainAndClose(full.Body)
+		defer full.Body.Close()
 		if full.StatusCode != http.StatusOK {
 			http.Error(w, "upstream did not return a complete playlist", http.StatusBadGateway)
 			return
@@ -443,15 +437,19 @@ func (p *Proxy) writePlaylistWith(w http.ResponseWriter, resp *http.Response, pl
 		resp = full
 		playlistURL = full.Request.URL.String()
 	}
-	body, _, err := httpx.ReadLimit(resp.Body, resp.ContentLength, playlistLimit)
+	p.writeRewrittenPlaylist(w, playlistURL, cacheKey, resp.Body, resp.ContentLength, wrap)
+}
+
+func (p *Proxy) writeRewrittenPlaylist(w http.ResponseWriter, playlistURL, cacheKey string, reader io.Reader, contentLength int64, wrap func(string) string) {
+	body, exceeded, err := httpx.ReadLimit(reader, contentLength, playlistLimit)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	p.writeRewrittenWith(w, playlistURL, cacheKey, body, wrap)
-}
-
-func (p *Proxy) writeRewrittenWith(w http.ResponseWriter, playlistURL, cacheKey string, body []byte, wrap func(string) string) {
+	if exceeded {
+		http.Error(w, "upstream HLS playlist exceeds size limit", http.StatusBadGateway)
+		return
+	}
 	if !bytes.HasPrefix(bytes.TrimSpace(body), []byte("#EXTM3U")) {
 		http.Error(w, "upstream returned a page instead of an HLS playlist", http.StatusBadGateway)
 		return

@@ -511,23 +511,25 @@ func (a *app) resumeLibrarySearch() {
 }
 
 func (a *app) applyLibraryEvents(s *libraryScan, events []library.Event) {
-	// Reserve once for the batch rather than repeatedly copying every item
-	// as individual sites arrive. Duplicate/empty IDs still get filtered.
+	// Reserve once, when the first new item in the batch is accepted.
+	// Empty and duplicate-only replies leave the result buffers untouched.
 	additional := 0
 	for _, event := range events {
 		if event.Result != nil && event.Err == nil {
 			additional += len(event.Result.Page.Videos)
 		}
 	}
-	s.items = slices.Grow(s.items, additional)
-	changed := false
+	itemCount := len(s.items)
 	docsChanged := false
 	for _, event := range events {
-		if a.appendLibraryEvent(s, event) {
+		if a.appendLibraryEvent(s, event, additional) {
 			docsChanged = true
 		}
-		changed = changed || (event.Result != nil && event.Err == nil)
+		if len(s.items) > itemCount {
+			additional = 0
+		}
 	}
+	changed := len(s.items) > itemCount
 	if docsChanged {
 		a.restoreStoppedSearchResults()
 		if a.persist && a.library.root != nil && a.browser.configURL != "" {
@@ -637,7 +639,7 @@ func (a *app) rankLibraryItems(s *libraryScan) []string {
 	return s.keysOutBuf
 }
 
-func (a *app) appendLibraryEvent(s *libraryScan, event library.Event) bool {
+func (a *app) appendLibraryEvent(s *libraryScan, event library.Event, reserve int) bool {
 	l := &a.library
 	s.progress = event
 	docAdded := false
@@ -711,6 +713,10 @@ func (a *app) appendLibraryEvent(s *libraryScan, event library.Event) bool {
 		id := itemID{entryKey: entryKey, videoID: video.ID}
 		if _, dup := s.seen[id]; dup {
 			continue
+		}
+		if reserve > 0 {
+			s.items = slices.Grow(s.items, reserve)
+			reserve = 0
 		}
 		s.seen[id] = struct{}{}
 		s.items = append(s.items, library.Item{Entry: result.Target.Entry, Video: video})

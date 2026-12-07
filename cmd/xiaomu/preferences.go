@@ -86,10 +86,10 @@ func (a *app) restorePreferences() {
 		return
 	}
 	a.preferencesPath = filepath.Join(filepath.Dir(sourcePath), "preferences.json")
-	a.preferences, err = readPlayerPreferences(a.preferencesPath)
+	a.preferences, a.prefsReadErr = readPlayerPreferences(a.preferencesPath)
 	a.autoNext = a.preferences.AutoNext
-	if err != nil {
-		a.status = err.Error()
+	if a.prefsReadErr != nil {
+		a.status = a.prefsReadErr.Error()
 	}
 }
 
@@ -105,7 +105,11 @@ func (a *app) savePreferences() error {
 	a.ensurePreferences()
 	a.preferences.AutoNext = a.autoNext
 	if a.preferencesPath != "" {
-		if err := writeJSONFile(a.preferencesPath, a.preferences); err != nil {
+		err := a.prefsReadErr
+		if err == nil {
+			err = writeJSONFile(a.preferencesPath, a.preferences)
+		}
+		if err != nil {
 			a.status = "保存播放偏好失败：" + err.Error()
 			return err
 		}

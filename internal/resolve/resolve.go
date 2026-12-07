@@ -131,17 +131,28 @@ func inspect(ctx context.Context, client *http.Client, play catalog.Playback, se
 	if err != nil {
 		return catalog.Playback{}, err
 	}
-	defer httpx.DrainAndClose(resp.Body)
+	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return catalog.Playback{}, fmt.Errorf("播放站点返回 HTTP %d", resp.StatusCode)
 	}
-	prefix := make([]byte, 512)
-	n, _ := io.ReadFull(resp.Body, prefix)
-	prefix = prefix[:n]
-	ct := strings.ToLower(resp.Header.Get("Content-Type"))
-	text := strings.TrimSpace(string(prefix))
-	isHTML := strings.HasPrefix(text, "<") || strings.Contains(ct, "text/html")
-	if !isHTML && (strings.HasPrefix(text, "#EXTM3U") || strings.HasPrefix(ct, "video/") || strings.HasPrefix(ct, "audio/") || strings.Contains(ct, "mpegurl") || (len(prefix) > 8 && string(prefix[4:8]) == "ftyp")) {
+	ct, _, _ := strings.Cut(strings.ToLower(resp.Header.Get("Content-Type")), ";")
+	ct = strings.TrimSpace(ct)
+	isMedia := strings.HasPrefix(ct, "video/") || strings.HasPrefix(ct, "audio/") || strings.Contains(ct, "mpegurl")
+	var prefix []byte
+	// Media endpoints can flush headers long before a live stream yields data.
+	// Leave reading the stream to the player when the server identifies it.
+	if !isMedia {
+		buf := make([]byte, 512)
+		n, err := io.ReadFull(resp.Body, buf)
+		if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+			return catalog.Playback{}, err
+		}
+		prefix = buf[:n]
+		text := strings.TrimSpace(string(prefix))
+		isHTML := strings.HasPrefix(text, "<") || strings.Contains(ct, "text/html")
+		isMedia = !isHTML && (strings.HasPrefix(text, "#EXTM3U") || (len(prefix) > 8 && string(prefix[4:8]) == "ftyp"))
+	}
+	if isMedia {
 		play.URL = resp.Request.URL.String()
 		play.Parse, play.JX = false, false
 		if client.Jar != nil {
@@ -157,8 +168,8 @@ func inspect(ctx context.Context, client *http.Client, play catalog.Playback, se
 		return play, nil
 	}
 	remCL := int64(-1)
-	if resp.ContentLength >= int64(n) {
-		remCL = resp.ContentLength - int64(n)
+	if resp.ContentLength >= int64(len(prefix)) {
+		remCL = resp.ContentLength - int64(len(prefix))
 	}
 	rest, exceeded, err := httpx.ReadLimit(resp.Body, remCL, pageLimit)
 	if err != nil {
