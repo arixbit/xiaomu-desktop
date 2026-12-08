@@ -53,6 +53,8 @@ type Proxy struct {
 	playlists   map[string]cachedPlaylist
 	smbTokens   map[string]smbBinding
 	smbOpener   SMBOpener
+	davTokens   map[string]webDAVBinding
+	davOpener   WebDAVOpener
 	client      *http.Client
 	readTimeout time.Duration
 
@@ -190,6 +192,7 @@ func (p *Proxy) Header(name string) string {
 // Close stops the listener and releases upstream connections from this playback.
 func (p *Proxy) Close() error {
 	p.RevokeSMBServerAll()
+	p.revokeWebDAVAll()
 	p.mu.Lock()
 	p.playlists = nil
 	p.mu.Unlock()
@@ -275,6 +278,10 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/smb" {
 		p.serveSMB(w, r)
+		return
+	}
+	if r.URL.Path == "/webdav" {
+		p.serveWebDAV(w, r)
 		return
 	}
 	if r.URL.Path != "/u" {

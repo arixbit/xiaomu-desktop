@@ -736,18 +736,23 @@ func (a *app) sourcesMediaTab(c *ui.Context) {
 		card := ui.Column(c).FillWidth().Padding(16, 18).Gap(12)
 		applySurface(card, p, 13).Children(func() {
 			ui.Text(c, "我的服务器").FontSize(15.5).Bold()
-			ui.Text(c, "连接你自己的 Emby、Jellyfin 或 SMB 共享。小幕不内置媒体库，地址和登录只保存在本机。Emby / Jellyfin 保存访问令牌；SMB 的密码也只留在本机，用来重新连接。").
+			ui.Text(c, "连接你自己的媒体服务器或共享目录。地址和登录信息仅保存在本机。").
 				FontSize(12.5).TextColor(p.textMuted)
-			if len(a.media.servers) == 0 && len(a.smbServers()) == 0 {
-				ui.Text(c, "还没有服务器。点右上角「添加服务器」，选择 Emby / Jellyfin 或 SMB。").
+			if len(a.media.servers) == 0 && len(a.smbServers()) == 0 && len(a.webdav.servers) == 0 && len(a.openList.servers) == 0 {
+				ui.Text(c, "还没有服务器。").
 					FontSize(13).TextColor(p.textFaint)
-				return
 			}
 			for _, srv := range a.media.servers {
 				a.mediaServerRow(c, srv)
 			}
 			for _, srv := range a.smbServers() {
 				a.smbSourceRow(c, srv)
+			}
+			for _, srv := range a.openList.servers {
+				a.openListSourceRow(c, srv)
+			}
+			for _, srv := range a.webdav.servers {
+				a.webDAVSourceRow(c, srv)
 			}
 		})
 	})
@@ -792,34 +797,35 @@ func (a *app) mediaServerDialog(c *ui.Context) {
 		panel.Width(520).MaxWidth(520).MaxHeight(max(float32(280), winH-32)).Padding(24).Gap(12).Radius(26).TextColor(p.text)
 		applyPane(panel, p, p.dialogMat)
 		applyDialogPanelPose(c, panel)
-		smbAdd := m.addKind == addKindSMB
 		title := "添加服务器"
-		switch {
-		case m.replaceID != "" && smbAdd:
-			title = "重新连接"
-		case m.replaceID != "":
-			title = "重新登录"
+		if m.replaceID != "" {
+			switch m.addKind {
+			case addKindOpenList:
+				title = "重新连接 OpenList"
+			case addKindWebDAV:
+				title = "重新连接 WebDAV"
+			case addKindSMB:
+				title = "重新连接"
+			default:
+				title = "重新登录"
+			}
 		}
 		ui.Text(c, title).FontSize(24).Bold()
 		if m.replaceID == "" {
-			kind := 0
-			if smbAdd {
-				kind = 1
-			}
+			kinds := []string{"", addKindSMB, addKindOpenList, addKindWebDAV}
+			kind := max(0, slices.Index(kinds, m.addKind))
 			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "类型").FontSize(13).TextColor(p.textMuted)
-				if slidingSegmented(c, "server-kind", &kind, "Emby / Jellyfin", "SMB").
+				if slidingSegmented(c, "server-kind", &kind, "Emby / Jellyfin", "SMB", "OpenList", "WebDAV").
 					Grow(1).Height(40).Label("服务器类型").Changed() {
 					a.cancelJob(jobMediaConnect)
-					m.addErr = ""
-					smbAdd = kind == 1
-					m.addKind = ""
-					if smbAdd {
-						m.addKind = addKindSMB
-					}
+					m.addKind = kinds[kind]
+					m.addErr, m.addURL, m.addUser, m.addPass = "", "", "", ""
 				}
 			})
 		}
+		smbAdd := m.addKind == addKindSMB
+		fileServer := m.addKind == addKindOpenList || m.addKind == addKindWebDAV
 		if smbAdd {
 			panel.Padding(20).Gap(8)
 			field := func(label string, input func() ui.Element) {
@@ -862,6 +868,24 @@ func (a *app) mediaServerDialog(c *ui.Context) {
 				ui.Text(c, `公司 Windows 账号若写作 CORP\alice，登录域填 CORP。Mac 本地账号留空。`).FontSize(12).TextColor(p.textMuted)
 				ui.Text(c, "密码仅保存在本机，用于重新连接。").FontSize(12).TextColor(p.textMuted)
 			})
+		} else if fileServer {
+			placeholder := "https://openlist.example.com"
+			if m.addKind == addKindWebDAV {
+				placeholder = "https://dav.example.com/dav"
+			}
+			if ui.TextInput(c, &m.addURL).Label("服务器地址").Placeholder(placeholder).FillWidth().AutoFocus().Submitted() {
+				a.submitFileServer()
+			}
+			if ui.TextInput(c, &m.addUser).Label("用户名").Placeholder("用户名").FillWidth().Submitted() {
+				a.submitFileServer()
+			}
+			if ui.TextInput(c, &m.addPass).Label("密码").Placeholder("密码").Password().FillWidth().Submitted() {
+				a.submitFileServer()
+			}
+			if m.addKind == addKindWebDAV {
+				ui.Text(c, "连接 OpenList 的 WebDAV 时，地址通常以 /dav 结尾。").FontSize(12).TextColor(p.textMuted)
+			}
+			ui.Text(c, "密码仅保存在本机，用于重新连接。").FontSize(12).TextColor(p.textMuted)
 		} else {
 			ui.Text(c, "填写你自己的 Emby 或 Jellyfin 地址。密码只用于这次登录，不会写入磁盘；保存的是服务器返回的访问令牌。").
 				TextColor(p.textMuted)
@@ -888,9 +912,12 @@ func (a *app) mediaServerDialog(c *ui.Context) {
 				label = "连接中…"
 			}
 			if primaryButton(c, label).Disabled(running).Clicked() {
-				if smbAdd {
+				switch {
+				case fileServer:
+					a.submitFileServer()
+				case smbAdd:
 					a.submitSMB()
-				} else {
+				default:
 					a.submitMediaServer()
 				}
 			}
@@ -901,6 +928,15 @@ func (a *app) mediaServerDialog(c *ui.Context) {
 		m.addWasOpen = false
 		m.addPass = ""
 		m.addErr = ""
+	}
+}
+
+func (a *app) submitFileServer() {
+	switch a.media.addKind {
+	case addKindOpenList:
+		a.submitOpenList()
+	case addKindWebDAV:
+		a.submitWebDAV()
 	}
 }
 
