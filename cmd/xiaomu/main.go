@@ -43,6 +43,8 @@ type app struct {
 	panUI         panUIState
 	media         mediaServerUI
 	smb           smbUI
+	webdav        webDAVUI
+	openList      openListUI
 	privateSearch privateSearchUI
 	panLogin      *panLoginSession
 	startPanLogin func(pan.Provider, func())
@@ -158,6 +160,8 @@ type app struct {
 	playingSMBPic       string
 	smbPlayback         smbPlaybackState
 
+	playingOpenListServer string
+
 	localPlaylist     []string
 	localPlaylistIdx  int
 	playingSource     string
@@ -240,6 +244,8 @@ func (a *app) play() {
 
 func (a *app) closeCurrentPlayer() {
 	a.episodeOpening = nil
+	a.clearWebDAVPlayback()
+	a.playingOpenListServer = ""
 	a.resetSeekPreview()
 	a.stopDanmaku()
 	a.cancelJob(jobSubtitle)
@@ -660,6 +666,8 @@ func main() {
 		a.restorePanCredentials()
 		a.restoreMediaServers()
 		a.restoreSMB()
+		a.restoreWebDAV()
+		a.restoreOpenList()
 		// MyGo can show the window on its first native query or update.
 		a.restoreSavedSource()
 		if runtime.GOOS == "windows" {

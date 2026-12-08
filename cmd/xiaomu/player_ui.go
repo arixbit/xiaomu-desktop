@@ -756,7 +756,7 @@ func (a *app) playerHeader(c *ui.Context, hasEpisodes, compact bool, floatingRec
 			}
 		}
 	}
-	if a.playingFile || a.playingMedia || a.playingSMB {
+	if a.playingFile || a.playingMedia || a.playingSMB || (a.playingDirect && a.playingName != "") {
 		name = a.playingName
 	}
 

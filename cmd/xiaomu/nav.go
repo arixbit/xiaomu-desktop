@@ -25,6 +25,8 @@ const (
 	routeMedia
 	routeSMB
 	routePrivateSeries
+	routeWebDAV
+	routeOpenList
 )
 
 var tabs = []struct {
@@ -146,6 +148,12 @@ func (a *app) goBack() {
 	if a.route() == routeSMB && a.smbBack() {
 		return
 	}
+	if a.route() == routeWebDAV && a.webDAVBack() {
+		return
+	}
+	if a.route() == routeOpenList && a.openListBack() {
+		return
+	}
 	a.pop()
 }
 
@@ -178,6 +186,10 @@ func (a *app) pop() {
 		a.closeMediaBrowse()
 	case routeSMB:
 		a.closeSMBBrowse()
+	case routeWebDAV:
+		a.closeWebDAVBrowse()
+	case routeOpenList:
+		a.closeOpenList()
 	case routePrivateSeries:
 		a.cancelJob(jobPrivateSeries)
 		a.cancelJob(jobPlay)
@@ -239,6 +251,10 @@ func (a *app) pageTitle() string {
 			return a.smb.stack[len(a.smb.stack)-1].Title
 		}
 		return "SMB"
+	case routeWebDAV:
+		return "WebDAV"
+	case routeOpenList:
+		return a.openList.server.displayName()
 	}
 	for _, tab := range tabs {
 		if tab.kind == a.route() {
@@ -311,6 +327,10 @@ func (a *app) shell(c *ui.Context) {
 								a.mediaLibraryView(c)
 							case routeSMB:
 								a.smbLibraryView(c)
+							case routeWebDAV:
+								a.webDAVView(c)
+							case routeOpenList:
+								a.openListView(c)
 							case routePrivateSeries:
 								a.privateSeriesView(c)
 							default:
