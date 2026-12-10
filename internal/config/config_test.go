@@ -182,6 +182,9 @@ func TestClassifySource(t *testing.T) {
 	if got := Classify(3, "https://cdn.example/drpy2.min.js", ext, "function init(){}"); got != KindDRPY2 {
 		t.Fatalf("engine name %s", got)
 	}
+	if got := Classify(3, api, "https://cdn.example/cfg.json", "export function __jsEvalReturn() { return {}; }"); got != KindCatVod {
+		t.Fatalf("catvod %s", got)
+	}
 }
 
 func TestReadHTMLResponseExplainsConfigurationError(t *testing.T) {
@@ -494,5 +497,41 @@ func TestReadCoalescesConcurrentRequestsAndPreservesSurvivorOnCancel(t *testing.
 	case <-canceledOnly:
 	case <-time.After(2 * time.Second):
 		t.Fatal("canceling sole waiter did not abort the underlying HTTP request")
+	}
+}
+
+func TestVideoSitesFallback(t *testing.T) {
+	const page = "https://cdn.example/catvod/cfg.json"
+	video := `{"key":"v","name":"猫站","type":3,"api":"./spider.js","ext":"./cfg.json"}`
+	cases := []struct {
+		name string
+		body string
+		want int
+	}{
+		{"absent top sites", `{"video":{"sites":[` + video + `]}}`, 1},
+		{"null top sites", `{"sites":null,"video":{"sites":[` + video + `]}}`, 1},
+		{"empty top sites", `{"sites":[],"video":{"sites":[` + video + `]}}`, 1},
+		{"top sites win", `{"sites":[{"key":"t","name":"顶","type":1,"api":"./provide/vod"}],"video":{"sites":[` + video + `]}}`, 1},
+		{"no sites anywhere", `{"video":{"sites":[]}}`, 0},
+	}
+	for _, tc := range cases {
+		fetch := func(_ context.Context, u string) (Response, error) {
+			return Response{Status: 200, Body: []byte(tc.body), URL: page}, nil
+		}
+		cfg, err := Load(context.Background(), page, "", fetch)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if len(cfg.Sites) != tc.want {
+			t.Fatalf("%s: sites %+v", tc.name, cfg.Sites)
+		}
+		if tc.want == 1 && tc.name != "top sites win" {
+			if cfg.Sites[0].Key != "v" || cfg.Sites[0].API != "https://cdn.example/catvod/spider.js" {
+				t.Fatalf("%s: site %+v", tc.name, cfg.Sites[0])
+			}
+		}
+		if tc.name == "top sites win" && cfg.Sites[0].Key != "t" {
+			t.Fatalf("%s: site %+v", tc.name, cfg.Sites[0])
+		}
 	}
 }
