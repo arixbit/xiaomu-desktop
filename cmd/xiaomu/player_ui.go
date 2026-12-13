@@ -934,8 +934,7 @@ func (a *app) playerState(c *ui.Context, p mediaPlayer, availW, availH, safeTop,
 	message := ""
 	dismissible := false
 	opening := a.pendingEpisodeOpening()
-	switch {
-	case a.hasPlayerFailureOverlay(p):
+	if a.hasPlayerFailureOverlay(p) {
 		var err error
 		if a.playFailure != nil {
 			err = a.playFailure.err
@@ -944,6 +943,19 @@ func (a *app) playerState(c *ui.Context, p mediaPlayer, availW, availH, safeTop,
 		}
 		a.playerFailureOverlay(c, p, err, availW, availH, safeTop, safeBottom, safeLeft, safeRight)
 		return
+	}
+	// Buffering and first load show breathing dots + download speed at
+	// screen center instead of the top pill (issue #116): the speed used
+	// to live in the control bar, where appearing/disappearing resized
+	// the seek bar. A live stream still unready after 15s keeps the
+	// pill with its status text, as before.
+	liveLongLoad := !p.Ready() && a.isLiveStream() && time.Since(a.live.started) >= 15*time.Second
+	if opening == nil && !a.running(jobPlay) && p.Err() == nil && !liveLongLoad &&
+		(!p.Ready() || p.Buffering()) {
+		a.playerBufferingCenter(c)
+		return
+	}
+	switch {
 	case opening != nil:
 		message = opening.message()
 	case a.running(jobPlay):
@@ -951,12 +963,9 @@ func (a *app) playerState(c *ui.Context, p mediaPlayer, availW, availH, safeTop,
 	case p.Err() != nil:
 		message = "播放失败：" + p.Err().Error()
 	case !p.Ready():
-		message = "正在加载视频…"
-		if a.isLiveStream() && time.Since(a.live.started) >= 15*time.Second {
-			message = a.status
-		}
-	case p.Buffering():
-		message = "正在缓冲…"
+		// Only the live long-load reaches here; other loading states
+		// returned above with the center overlay.
+		message = a.status
 	case a.status != "" && a.status != "正在播放":
 		message = a.status
 		dismissible = a.toast.ttl == 0
@@ -965,7 +974,7 @@ func (a *app) playerState(c *ui.Context, p mediaPlayer, availW, availH, safeTop,
 		return
 	}
 	top := float32(84)
-	loadingState := opening != nil || a.running(jobPlay) || (!p.Ready() && p.Err() == nil) || p.Buffering()
+	loadingState := opening != nil || a.running(jobPlay) || liveLongLoad
 	ui.Row(c).Key("player-state-pill").Absolute().Top(top).Left(24).Right(24).Center().Transition(transOSD).Children(func() {
 		ui.Row(c).Padding(9, 14).Gap(10).Radius(14).MaxWidth(640).AlignItems(ui.Center).
 			Material(glass.Glass{Style: glass.Regular}).TextColor(playerText).Children(func() {
@@ -979,6 +988,24 @@ func (a *app) playerState(c *ui.Context, p mediaPlayer, availW, availH, safeTop,
 				}
 			}
 		})
+	})
+}
+
+// playerBufferingCenter is the buffering/first-load overlay: breathing
+// dots at screen center with the download speed below them (network
+// playback only; the speed line always renders, "↓ —" before the first
+// sample, so the dots never jump). No text label, clicks pass through.
+func (a *app) playerBufferingCenter(c *ui.Context) {
+	ui.Column(c.Key("player-buffering-center")).Absolute().
+		Top(0).Left(0).Right(0).Bottom(0).Label("缓冲加载指示").
+		Justify(ui.Center).AlignItems(ui.Center).Gap(16).
+		PassThrough().Transition(transOSD).Children(func() {
+		bufferingDots(c)
+		if !a.playingFile && !a.playingDirectMPV {
+			ui.Text(c, "↓ "+a.playbackSpeed(c)).FontSize(15).FontFeatures("tnum").
+				TextColor(playerText).TextShadow(0, 1, 8, playerInk).
+				SingleLine().ContentTransition(ctNumeric).PassThrough()
+		}
 	})
 }
 
@@ -1163,14 +1190,6 @@ func (a *app) playerControls(c *ui.Context, p mediaPlayer, hasEpisodes, compact 
 				ui.Row(c).Height(20).AlignItems(ui.Center).Children(func() {
 					a.resolutionBadgeButton(c, w, h)
 				})
-			}
-			if !a.playingFile && !a.playingDirectMPV {
-				if speed := a.playbackSpeed(c); speed != "" && speed != "—" {
-					ui.Row(c).Height(20).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "↓ "+speed).FontSize(11).FontFeatures("tnum").
-							TextColor(ui.RGBA(248, 249, 255, 0.68)).SingleLine().ContentTransition(ctNumeric)
-					})
-				}
 			}
 		})
 		ui.Row(c).FillWidth().Wrap().Gap(transportGap).AlignItems(ui.Center).Children(func() {

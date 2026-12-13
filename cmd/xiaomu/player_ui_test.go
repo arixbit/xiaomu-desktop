@@ -179,11 +179,14 @@ func TestFormatSpeed(t *testing.T) {
 
 func TestPlayerShowsNetworkSpeed(t *testing.T) {
 	a := newPlayerTestApp(t)
+	// Speed shows at screen center while buffering (issue #116), not in
+	// the control bar.
+	a.player = &bufferingStubPlayer{mediaPlayer: a.player, ready: true, buffering: true}
 	tt := ui.NewTester(a.view, 1120, 760)
 	tt.Frame()
-	// Idle speed ("—") stays hidden until real throughput flows.
-	if tt.HasText("网速") || tt.HasText("↓") {
-		t.Fatalf("idle speed should be hidden before any flow: %v", tt.Texts())
+	// Before any flow the center line holds its place with "↓ —".
+	if !tt.HasText("↓ —") {
+		t.Fatalf("buffering speed placeholder missing: %v", tt.Texts())
 	}
 	// 2 MiB through the proxy, then one second later the player
 	// shows the rate for it.

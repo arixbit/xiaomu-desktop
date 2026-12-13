@@ -418,6 +418,39 @@ func loadingIndicator(c *ui.Context, size float32, color ui.Color) ui.Element {
 	return ui.Spinner(c).Size(size, size).TextColor(color).Shrink(0).PassThrough()
 }
 
+// bufferingDots renders the three breathing dots shown at screen center
+// while the player buffers or first loads: white, light coral, coral,
+// each swelling in turn (1.2s cycle, 180ms apart). Dots sit in fixed
+// cells so the swell never shifts layout. ReduceMotion shows them static.
+func bufferingDots(c *ui.Context) {
+	colors := []ui.Color{
+		ui.RGB(255, 255, 255),
+		ui.RGB(255, 179, 163),
+		ui.RGB(255, 90, 64),
+	}
+	ui.Row(c.Key("buffering-dots")).Gap(9).AlignItems(ui.Center).PassThrough().Children(func() {
+		for i, color := range colors {
+			phase := float32(1)
+			cell := ui.Box(c.Key(fmt.Sprintf("buffering-dot-cell-%d", i))).Size(16, 16).Center().PassThrough()
+			if !c.Preferences().ReduceMotion {
+				phase = cell.Keyframes("breathe", []ui.Keyframe{
+					{At: 0, Value: 0},
+					{At: 600 * time.Millisecond, Value: 1, Ease: ui.EaseInOut},
+				}, ui.KeyframeOptions{
+					Delay:     time.Duration(i) * 180 * time.Millisecond,
+					Repeat:    ui.RepeatForever,
+					Alternate: true,
+				})
+			}
+			d := 11 * (0.55 + 0.6*phase)
+			cell.Children(func() {
+				ui.Box(c).Size(d, d).Radius(d/2).Background(color).
+					Opacity(0.45 + 0.55*phase).PassThrough()
+			})
+		}
+	})
+}
+
 // applyPulseOpacity drives a calm breathing opacity loop for transient active
 // recovery states (never use on idle indicators, since Keyframes rebuilds at
 // display rate). Skips automatically under ReduceMotion.
