@@ -1,8 +1,13 @@
 package main
 
 import (
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 
+	"github.com/arixbit/xiaomu-desktop/internal/proxy"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -75,6 +80,106 @@ func TestBufferingCenterOverlay(t *testing.T) {
 		}
 		if tt.HasText("↓") {
 			t.Fatalf("control bar should not render download speed: %v", tt.Texts())
+		}
+	})
+
+	t.Run("re-buffering after steady playback resets stale speed baseline", func(t *testing.T) {
+		a := newPlayerTestApp(t)
+		stub := &bufferingStubPlayer{mediaPlayer: a.player, ready: true, buffering: true}
+		a.player = stub
+
+		chunk := make([]byte, 1<<20)
+		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "video/mp4")
+			_, _ = w.Write(chunk)
+		}))
+		defer up.Close()
+		p, err := proxy.Start(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer p.Close()
+		a.proxy = p
+
+		fetchChunk := func(n int) {
+			t.Helper()
+			for range n {
+				resp, err := http.Get(p.Wrap(up.URL + "/seg.mp4"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := io.Copy(io.Discard, resp.Body); err != nil {
+					t.Fatal(err)
+				}
+				resp.Body.Close()
+			}
+		}
+
+		tt := ui.NewTester(a.view, 1120, 760)
+		tt.Frame() // anchor initial baseline while buffering
+		fetchChunk(2)
+		tt.Advance(time.Second)
+		tt.Frame()
+		if !tt.HasText("↓ 2.0 MB/s") {
+			t.Fatalf("initial buffering speed missing: %v", tt.Texts())
+		}
+
+		// Steady playback stops sampling; traffic still flows across a gap
+		// longer than speedSampleMaxGap.
+		stub.buffering = false
+		tt.Frame()
+		fetchChunk(4)
+		tt.Advance(speedSampleMaxGap + 2*time.Second)
+
+		// Entering buffering again must re-anchor to "↓ —" instead of
+		// averaging old traffic across the gap.
+		stub.buffering = true
+		tt.Frame()
+		if !tt.HasText("↓ —") {
+			t.Fatalf("stale traffic leaked into re-buffering speed: %v", tt.Texts())
+		}
+
+		// Fresh traffic in the next second renders normally.
+		fetchChunk(1)
+		tt.Advance(time.Second)
+		tt.Frame()
+		if !tt.HasText("↓ 1.0 MB/s") {
+			t.Fatalf("fresh buffering speed did not recover: %v", tt.Texts())
+		}
+	})
+
+	t.Run("stats overlay samples speed during normal playback", func(t *testing.T) {
+		a := newPlayerTestApp(t)
+		a.player = &bufferingStubPlayer{mediaPlayer: a.player, ready: true, buffering: false}
+
+		body := make([]byte, 2<<20)
+		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "video/mp4")
+			_, _ = w.Write(body)
+		}))
+		defer up.Close()
+		p, err := proxy.Start(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer p.Close()
+		a.proxy = p
+
+		tt := ui.NewTester(a.view, 1120, 760)
+		a.toggleStatsOverlay()
+		tt.Frame() // anchor baseline while stats overlay is open
+		resp, err := http.Get(p.Wrap(up.URL + "/stats.mp4"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.Copy(io.Discard, resp.Body); err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		tt.Advance(time.Second)
+		tt.Frame()
+		if !tt.HasText("网速：2.0 MB/s") {
+			t.Fatalf("stats overlay did not sample network speed: %v", tt.Texts())
 		}
 	})
 }

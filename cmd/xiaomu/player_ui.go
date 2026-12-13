@@ -3076,6 +3076,13 @@ func (a *app) livePlayerRightControls(c *ui.Context) {
 	}
 }
 
+// speedSampleMaxGap bounds how old a prior throughput sample can be
+// before playbackSpeed discards it and re-anchors. Because sampling only
+// runs while buffering or while the stats overlay is open, resuming
+// after minutes of steady playback must not average old traffic across
+// the gap.
+const speedSampleMaxGap = 3 * time.Second
+
 // playbackSpeed is the proxy's current download rate, sampled about
 // once a second. The proxy only ever serves playback, so its bytes are
 // the video's bytes: nothing is fetched twice and nothing in the video
@@ -3087,9 +3094,9 @@ func (a *app) playbackSpeed(c *ui.Context) string {
 	}
 	now := c.Now()
 	total := a.proxy.BytesServed()
-	if a.speedAt.IsZero() {
+	if dt := now.Sub(a.speedAt); a.speedAt.IsZero() || dt < 0 || dt > speedSampleMaxGap || total < a.speedBytes {
 		a.speedBytes, a.speedAt, a.speedText = total, now, "—"
-	} else if dt := now.Sub(a.speedAt); dt >= time.Second {
+	} else if dt >= time.Second {
 		a.speedText = formatSpeed(float64(total-a.speedBytes) / dt.Seconds())
 		a.speedBytes, a.speedAt = total, now
 	}

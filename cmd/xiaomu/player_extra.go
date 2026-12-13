@@ -746,7 +746,7 @@ func (a *app) buildPlaybackStatsLines(p mediaPlayer) []string {
 	if len(extra) > 0 {
 		lines = append(lines, "状态："+strings.Join(extra, " · "))
 	}
-	if !a.playingFile && a.speedText != "" && a.speedText != "—" {
+	if !a.playingFile && !a.playingDirectMPV && a.speedText != "" && a.speedText != "—" {
 		lines = append(lines, "网速："+a.speedText)
 	}
 	return lines
@@ -755,6 +755,9 @@ func (a *app) buildPlaybackStatsLines(p mediaPlayer) []string {
 func (a *app) playbackStatsOverlay(c *ui.Context, p mediaPlayer) {
 	if !a.playerExtra.statsOpen || a.playerExtra.miniMode {
 		return
+	}
+	if !a.playingFile && !a.playingDirectMPV {
+		a.playbackSpeed(c)
 	}
 	now := c.Now()
 	if a.playerExtra.statsCache.sampledAt.IsZero() || now.Sub(a.playerExtra.statsCache.sampledAt) >= time.Second {
