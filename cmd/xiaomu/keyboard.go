@@ -30,6 +30,13 @@ func (a *app) handleKeyboard(c *ui.Context) {
 		}
 		return
 	}
+	// Cmd+\ toggles the sidebar; the player (fullscreen included) has no
+	// sidebar to toggle, and text fields keep the key above.
+	if a.player == nil && c.Shortcut(ui.Cmd, ui.KeyBackslash) && !c.ShortcutRepeated() {
+		winW, _ := c.Size()
+		a.toggleSidebar(winW)
+		return
+	}
 	if a.armed.key != "" && c.Shortcut(0, ui.KeyEscape) && !c.ShortcutRepeated() {
 		a.clearArmed()
 		return

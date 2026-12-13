@@ -3,7 +3,9 @@ package main
 import (
 	"fmt"
 	"math"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -228,5 +230,134 @@ func TestSidebarPlacesSourcesManagementWithBottomUtilities(t *testing.T) {
 	}
 	if a.route() != routeSources || a.pageTitle() != "片源管理" {
 		t.Fatalf("clicking 片源管理 did not open sources page: route=%v title=%q", a.route(), a.pageTitle())
+	}
+}
+
+func TestSidebarLayoutManualCollapse(t *testing.T) {
+	a := &app{}
+	for _, tc := range []struct {
+		winW      float32
+		collapsed bool
+		wantW     float32
+		wantRail  bool
+	}{
+		{1120, false, sidebarWidth, false},
+		{1120, true, sidebarRailWidth, true},
+		{700, false, sidebarCompactWidth, false},
+		{700, true, sidebarRailWidth, true},
+		{560, false, sidebarRailWidth, true},
+		{560, true, sidebarRailWidth, true},
+	} {
+		a.sidebarCollapsed = tc.collapsed
+		w, rail := a.sidebarLayout(tc.winW)
+		if w != tc.wantW || rail != tc.wantRail {
+			t.Fatalf("winW=%v collapsed=%v: got (%v,%v), want (%v,%v)",
+				tc.winW, tc.collapsed, w, rail, tc.wantW, tc.wantRail)
+		}
+	}
+}
+
+func TestSidebarManualCollapseToggle(t *testing.T) {
+	_, doc := suggestionTestServer(t)
+	a := newSuggestionTestApp(t, doc)
+	tt := ui.NewTester(a.view, 1120, 760)
+	tt.Frame()
+
+	if err := tt.Click("收起侧边栏"); err != nil {
+		t.Fatal(err)
+	}
+	if !a.sidebarCollapsed {
+		t.Fatal("clicking 收起侧边栏 did not collapse")
+	}
+	tt.Advance(500 * time.Millisecond)
+	// Rail keeps every entry reachable by its label (tooltip).
+	for _, label := range []string{"展开侧边栏", "首页", "直播", "历史", "追剧", "片源管理", "打开文件", "打开链接"} {
+		if _, ok := tt.Find(label); !ok {
+			t.Fatalf("rail is missing %s", label)
+		}
+	}
+	if err := tt.Click("展开侧边栏"); err != nil {
+		t.Fatal(err)
+	}
+	if a.sidebarCollapsed {
+		t.Fatal("clicking 展开侧边栏 did not expand")
+	}
+	tt.Advance(500 * time.Millisecond)
+	if _, ok := tt.Find("收起侧边栏"); !ok {
+		t.Fatal("expanded sidebar lost its collapse toggle")
+	}
+}
+
+func TestSidebarCollapseShortcut(t *testing.T) {
+	_, doc := suggestionTestServer(t)
+	a := newSuggestionTestApp(t, doc)
+	tt := ui.NewTester(a.view, 1120, 760)
+	tt.Frame()
+
+	tt.Key(ui.Cmd, ui.KeyBackslash)
+	if !a.sidebarCollapsed {
+		t.Fatal("Cmd+\\ did not collapse the sidebar")
+	}
+	tt.Advance(500 * time.Millisecond)
+	tt.Key(ui.Cmd, ui.KeyBackslash)
+	if a.sidebarCollapsed {
+		t.Fatal("Cmd+\\ did not expand the sidebar")
+	}
+	tt.Advance(500 * time.Millisecond)
+
+	// A focused text field keeps the key.
+	if err := tt.Click("片名"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(ui.Cmd, ui.KeyBackslash)
+	if a.sidebarCollapsed {
+		t.Fatal("Cmd+\\ toggled the sidebar while typing in search")
+	}
+}
+
+func TestSidebarNarrowWindowStillRails(t *testing.T) {
+	_, doc := suggestionTestServer(t)
+	a := newSuggestionTestApp(t, doc)
+	tt := ui.NewTester(a.view, 560, 760)
+	tt.Frame()
+
+	if _, ok := tt.Find("展开侧边栏"); !ok {
+		t.Fatal("narrow window did not force the icon rail")
+	}
+	// Toggling under a forced rail must not latch the manual preference:
+	// widening the window expands again.
+	if err := tt.Click("展开侧边栏"); err != nil {
+		t.Fatal(err)
+	}
+	if a.sidebarCollapsed {
+		t.Fatal("toggle under forced rail latched the manual preference")
+	}
+	tt.SetSize(1120, 760)
+	tt.Frame()
+	if _, ok := tt.Find("收起侧边栏"); !ok {
+		t.Fatal("widening the window did not expand the sidebar")
+	}
+}
+
+func TestSidebarCollapsedPersists(t *testing.T) {
+	a := &app{preferencesPath: filepath.Join(t.TempDir(), "preferences.json")}
+	a.toggleSidebar(1120)
+	if !a.sidebarCollapsed {
+		t.Fatal("toggleSidebar did not collapse")
+	}
+	p, err := readPlayerPreferences(a.preferencesPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.SidebarCollapsed {
+		t.Fatal("collapsed state was not persisted")
+	}
+	a.toggleSidebar(1120)
+	p, err = readPlayerPreferences(a.preferencesPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.SidebarCollapsed {
+		t.Fatal("expanded state was not persisted")
 	}
 }

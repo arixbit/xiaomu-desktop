@@ -876,7 +876,7 @@ func (a *app) liveView(c *ui.Context) {
 				return
 			}
 			winW, _ := c.Size()
-			sideW, _ := activeSidebarWidth(winW)
+			sideW, _ := a.sidebarLayout(winW)
 			contentWidth := max(0, winW-20-sideW-10-16)
 			listWidth := contentWidth
 			if hasSidebar {

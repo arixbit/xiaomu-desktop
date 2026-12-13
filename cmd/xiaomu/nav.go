@@ -285,6 +285,56 @@ func activeSidebarWidth(windowWidth float32) (width float32, rail bool) {
 	}
 }
 
+// sidebarLayout is the sidebar's effective width: a manual collapse wins
+// at any window size, and narrow windows still force the icon rail.
+func (a *app) sidebarLayout(windowWidth float32) (width float32, rail bool) {
+	if a.sidebarCollapsed {
+		return sidebarRailWidth, true
+	}
+	return activeSidebarWidth(windowWidth)
+}
+
+// toggleSidebar flips the manual collapse preference. Toggling while a
+// narrow window forces the rail clears the preference instead, so widening
+// the window expands the sidebar again.
+func (a *app) toggleSidebar(windowWidth float32) {
+	_, rail := a.sidebarLayout(windowWidth)
+	a.sidebarCollapsed = !rail
+	a.savePreferences()
+}
+
+func sidebarShortcutHint() string {
+	if runtime.GOOS == "darwin" {
+		return "⌘\\"
+	}
+	return "Ctrl+\\"
+}
+
+// sidebarToggleButton sits beside the logo: right-aligned when expanded,
+// centered with the logo in the rail. The chevron points the way the
+// sidebar will move.
+func (a *app) sidebarToggleButton(c *ui.Context, rail bool) ui.Element {
+	p := paletteFor(c)
+	label := "收起侧边栏"
+	if rail {
+		label = "展开侧边栏"
+	}
+	// 20pt tall like the logo, so the brand row keeps its height.
+	btn := ui.ButtonBase(c.Key("sidebar-toggle")).Size(24, 20).Radius(7).Center().Shrink(0).
+		Cursor(ui.CursorPointer).Label(label).Tooltip(label + " (" + sidebarShortcutHint() + ")")
+	bg, border, fg := p.surfaceSubtle, p.border, p.textMuted
+	if btn.Hovered() {
+		bg, border, fg = p.surfaceHover, p.borderControl, p.text
+	}
+	fg = animateButtonChrome(btn, "side-toggle", bg, border, fg)
+	applyPressPose(btn)
+	btn.Children(func() {
+		chev := ui.Icon(c.Key("sidebar-toggle-chev"), iconBack).Size(13, 13).TextColor(fg).PassThrough()
+		applyChevronPose(chev, rail)
+	})
+	return btn
+}
+
 // shell is every page but the player: the adaptive backdrop, floating sidebar,
 // persistent page host (so routeDetail push/pop and toolbar-back never lose
 // continuity), and unified toolbar.
@@ -358,7 +408,7 @@ func (a *app) shell(c *ui.Context) {
 func (a *app) sidebar(c *ui.Context) {
 	p := paletteFor(c)
 	winW, winH := c.Size()
-	sideW, rail := activeSidebarWidth(winW)
+	sideW, rail := a.sidebarLayout(winW)
 	shortWin := winH > 0 && winH < 480
 	top := max(float32(52), c.TitleBar().Bottom+14)
 	if p.reduceTransparency {
@@ -371,7 +421,15 @@ func (a *app) sidebar(c *ui.Context) {
 	if shortWin {
 		gap = 2
 	}
-	side := ui.Column(c.Key("sidebar")).Width(sideW).FillHeight().Radius(18).Padding(top, padX, 10, padX).Gap(gap)
+	side := ui.Column(c.Key("sidebar")).FillHeight().Radius(18).Clip().Padding(top, padX, 10, padX).Gap(gap)
+	// The width springs between expanded and rail on manual toggle, but
+	// follows the pointer without lag while the window itself resizes.
+	lastWinW := ui.Local(side, "sidebar-win-w", func() float32 { return winW })
+	if *lastWinW != winW {
+		*lastWinW = winW
+		side.Jump("sidebar-width", sideW)
+	}
+	side.Width(side.AnimateTo("sidebar-width", sideW, animSurface))
 	if p.reduceTransparency {
 		side.Background(p.sidebarBg).Border(1, p.sidebarBorder)
 	} else if p.highContrast {
@@ -397,7 +455,13 @@ func (a *app) sidebar(c *ui.Context) {
 		}
 		brand.Children(func() {
 			ui.Image(c, sidebarLogo).Size(brandSize, brandSize).Fit(ui.Contain).Shrink(0).PassThrough()
-			ui.Text(c, "小幕").FontSize(brandSize).Bold().SingleLine()
+			if !rail {
+				ui.Text(c, "小幕").FontSize(brandSize).Bold().SingleLine()
+				ui.Spacer(c)
+			}
+			if a.sidebarToggleButton(c, rail).Clicked() {
+				a.toggleSidebar(winW)
+			}
 		})
 
 		current := a.root()
@@ -739,7 +803,7 @@ func (a *app) showsLibrarySearch() bool {
 
 func (a *app) toolbarLayout(c *ui.Context) toolbarMetrics {
 	width, _ := c.Size()
-	sideW, _ := activeSidebarWidth(width)
+	sideW, _ := a.sidebarLayout(width)
 	// Match shell's outer padding, sidebar, gap and content padding.
 	contentWidth := max(0, width-20-sideW-10-16)
 	// Equal space on either side keeps search centered as back appears.

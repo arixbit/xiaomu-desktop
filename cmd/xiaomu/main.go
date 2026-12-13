@@ -104,6 +104,7 @@ type app struct {
 	skipPlayback      seriesSkipPlayback
 	focusSearchGrid   bool
 	preferences       playerPreferences
+	sidebarCollapsed  bool
 	danmaku           danmakuState
 	preferencesPath   string
 	prefsReadErr      error
