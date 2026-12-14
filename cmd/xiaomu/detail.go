@@ -1565,12 +1565,12 @@ func isGenericLineName(name string) bool {
 	return s == "" || s == "线路" || s == "默认" || s == "默认线路"
 }
 
-func detailEpisodeColumns(c *ui.Context) int {
+func (a *app) detailEpisodeColumns(c *ui.Context) int {
 	winW, _ := c.Size()
 	if winW <= 0 {
 		return 10
 	}
-	sideW, _ := activeSidebarWidth(winW)
+	sideW, _ := a.sidebarLayout(winW)
 	contentW := winW - sideW - 78
 	switch {
 	case contentW >= 760:
@@ -1602,7 +1602,7 @@ func (a *app) detailPlaybackSection(c *ui.Context) {
 	}
 	if t.detail == nil {
 		if a.detailLoading(t) {
-			detailPlaybackSkeleton(c, detailEpisodeColumns(c))
+			detailPlaybackSkeleton(c, a.detailEpisodeColumns(c))
 		}
 		return
 	}
@@ -1674,7 +1674,7 @@ func (a *app) detailPlaybackSection(c *ui.Context) {
 	page := line.Episodes[start:min(start+episodeChunk, count)]
 	gridKey := fmt.Sprintf("episodes-%d-%d", t.line, t.chunk)
 	if count > 1 && useEpisodeGrid(page) {
-		cols := detailEpisodeColumns(c)
+		cols := a.detailEpisodeColumns(c)
 		ui.Grid(c.Key(gridKey)).FillWidth().Columns(cols).Gap(8).Children(func() {
 			for j, episode := range page {
 				globalIdx := start + j

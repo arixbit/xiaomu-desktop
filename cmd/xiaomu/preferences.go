@@ -40,6 +40,7 @@ type playerPreferences struct {
 	TMDBToken string              `json:"tmdb_token,omitempty"`
 
 	DisableAutoLocalPoster bool `json:"disable_auto_local_poster,omitempty"`
+	SidebarCollapsed       bool `json:"sidebar_collapsed,omitempty"`
 }
 
 func defaultPlayerPreferences() playerPreferences {
@@ -81,6 +82,7 @@ func readPlayerPreferences(path string) (playerPreferences, error) {
 func (a *app) restorePreferences() {
 	a.preferences = defaultPlayerPreferences()
 	a.autoNext = a.preferences.AutoNext
+	a.sidebarCollapsed = a.preferences.SidebarCollapsed
 	sourcePath, err := savedSourcePath()
 	if err != nil {
 		return
@@ -88,6 +90,7 @@ func (a *app) restorePreferences() {
 	a.preferencesPath = filepath.Join(filepath.Dir(sourcePath), "preferences.json")
 	a.preferences, a.prefsReadErr = readPlayerPreferences(a.preferencesPath)
 	a.autoNext = a.preferences.AutoNext
+	a.sidebarCollapsed = a.preferences.SidebarCollapsed
 	if a.prefsReadErr != nil {
 		a.status = a.prefsReadErr.Error()
 	}
@@ -104,6 +107,7 @@ func (a *app) ensurePreferences() {
 func (a *app) savePreferences() error {
 	a.ensurePreferences()
 	a.preferences.AutoNext = a.autoNext
+	a.preferences.SidebarCollapsed = a.sidebarCollapsed
 	if a.preferencesPath != "" {
 		err := a.prefsReadErr
 		if err == nil {
