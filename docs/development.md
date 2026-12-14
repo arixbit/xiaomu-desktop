@@ -3,7 +3,7 @@
 ## 环境
 
 - Go 1.27.4 或更新。`go.mod` 的 `go 1.27.4` 即工具链要求；Go 1.27 的 `go mod tidy` 会去掉与这一行相同的 `toolchain` 指令。
-- 播放窗口：macOS 13 及以上（Apple Silicon / Intel）与 Windows 10/11（x64 / ARM64）。MyGo 固定在 `v0.11.1`，`mygo-player` 固定在 `v0.6.0`。界面只用包 `ui`，没有网页前端。
+- 播放窗口：macOS 13 及以上（Apple Silicon / Intel）与 Windows 10/11（x64 / ARM64）。MyGo 固定在 `v0.11.1`，`mygo-player` 固定在 `v0.6.2`。界面只用包 `ui`，没有网页前端。
 - 探针在 Linux、macOS 和 Windows 上都能编译运行。
 
 ## 探针
