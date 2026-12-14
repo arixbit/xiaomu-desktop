@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"runtime"
 	"strings"
+	"unicode"
 
 	"github.com/egoist/mygo/plugins/updater"
 	"github.com/egoist/mygo/ui"
@@ -231,6 +232,18 @@ func (a *app) switchTab(kind routeKind) {
 	}
 }
 
+// toolbarTitle is the heading shown beside the back button in the top
+// toolbar. Root sidebar pages (top-level tabs and private media library
+// roots, where no back button is shown) omit it because the sidebar
+// selection and page layout already identify the section, keeping the
+// macOS traffic-light area uncluttered when the sidebar is collapsed.
+func (a *app) toolbarTitle() string {
+	if !a.canGoBack() {
+		return ""
+	}
+	return a.pageTitle()
+}
+
 func (a *app) pageTitle() string {
 	switch a.route() {
 	case routeSearch:
@@ -310,27 +323,95 @@ func sidebarShortcutHint() string {
 	return "Ctrl+\\"
 }
 
-// sidebarToggleButton sits beside the logo: right-aligned when expanded,
-// centered with the logo in the rail. The chevron points the way the
-// sidebar will move.
-func (a *app) sidebarToggleButton(c *ui.Context, rail bool) ui.Element {
+// sidebarCollapseButton sits on the right end of the expanded brand row.
+func (a *app) sidebarCollapseButton(c *ui.Context) ui.Element {
 	p := paletteFor(c)
 	label := "收起侧边栏"
-	if rail {
-		label = "展开侧边栏"
-	}
-	// 20pt tall like the logo, so the brand row keeps its height.
-	btn := ui.ButtonBase(c.Key("sidebar-toggle")).Size(24, 20).Radius(7).Center().Shrink(0).
+	btn := ui.ButtonBase(c.Key("sidebar-toggle")).Size(26, 24).Radius(7).Center().Shrink(0).
 		Cursor(ui.CursorPointer).Label(label).Tooltip(label + " (" + sidebarShortcutHint() + ")")
-	bg, border, fg := p.surfaceSubtle, p.border, p.textMuted
+	bg, border, fg := ui.Transparent, ui.Transparent, p.textMuted
 	if btn.Hovered() {
-		bg, border, fg = p.surfaceHover, p.borderControl, p.text
+		bg, border, fg = p.surfaceHover, p.border, p.text
 	}
 	fg = animateButtonChrome(btn, "side-toggle", bg, border, fg)
 	applyPressPose(btn)
 	btn.Children(func() {
-		chev := ui.Icon(c.Key("sidebar-toggle-chev"), iconBack).Size(13, 13).TextColor(fg).PassThrough()
-		applyChevronPose(chev, rail)
+		ui.Icon(c.Key("sidebar-toggle-ico"), navIconSidebarCollapse).Size(16, 16).TextColor(fg).PassThrough()
+	})
+	return btn
+}
+
+// sidebarRailBrandButton centers the Xiaomu logo at the top of the
+// collapsed icon rail and swaps to an expand icon on hover so the brand
+// row stays uncluttered.
+func (a *app) sidebarRailBrandButton(c *ui.Context, shortWin bool) ui.Element {
+	p := paletteFor(c)
+	label := "展开侧边栏"
+	h := float32(36)
+	if shortWin {
+		h = 30
+	}
+	btn := ui.ButtonBase(c.Key("sidebar-toggle")).FillWidth().Height(h).Radius(12).Center().
+		Cursor(ui.CursorPointer).Label(label).Tooltip(label + " (" + sidebarShortcutHint() + ")")
+	bg, fg := ui.Transparent, p.textMuted
+	if btn.Hovered() {
+		bg, fg = p.surfaceHover, p.text
+	}
+	btn.Background(btn.AnimateColor("rail-brand-bg", bg, animColor))
+	fg = btn.AnimateColor("rail-brand-fg", fg, animColor)
+	applyPressPose(btn)
+	btn.Children(func() {
+		if btn.Hovered() {
+			ui.Icon(c.Key("sidebar-toggle-ico"), navIconSidebarExpand).Size(19, 19).TextColor(fg).PassThrough()
+		} else {
+			ui.Image(c, sidebarLogo).Size(22, 22).Fit(ui.Contain).PassThrough()
+		}
+	})
+	return btn
+}
+
+// sidebarMediaMonogram extracts a single uppercase/CJK glyph for a
+// private media library badge in the collapsed icon rail.
+func sidebarMediaMonogram(name string) string {
+	for _, r := range strings.TrimSpace(name) {
+		if unicode.IsSpace(r) {
+			continue
+		}
+		return string(unicode.ToUpper(r))
+	}
+	return "M"
+}
+
+func railMediaButton(c *ui.Context, key, name, tooltip string, selected bool, height float32) ui.Element {
+	p := paletteFor(c)
+	if tooltip == "" {
+		tooltip = name
+	}
+	btn := ui.ButtonBase(c.Key(key)).FillWidth().Height(height).Radius(12).
+		Center().Cursor(ui.CursorPointer).Label(name).Tooltip(tooltip).
+		Role(ui.RoleTab).AccessSelected(selected)
+	bg, border, fg := ui.Transparent, ui.Transparent, p.textMuted
+	badgeBg, badgeBorder, badgeFg := p.surfaceSubtle, p.border, p.textMuted
+	if selected {
+		bg, border, fg = p.surfaceSelected, p.border, p.text
+		badgeBg, badgeBorder, badgeFg = p.accentSoft, p.accentBorder, p.accentLightText
+	} else if btn.Hovered() {
+		bg, fg = p.surfaceHover, p.text
+		badgeBg, badgeBorder, badgeFg = p.controlHover, p.borderControl, p.text
+	}
+	_ = animateButtonChrome(btn, "rail-media", bg, border, fg)
+	animBadgeBg := btn.AnimateColor("rail-media-bbg", badgeBg, animColor)
+	animBadgeBd := btn.AnimateColor("rail-media-bbd", badgeBorder, animColor)
+	animBadgeFg := btn.AnimateColor("rail-media-bfg", badgeFg, animColor)
+	applyPressPose(btn).Children(func() {
+		if selected {
+			ui.Box(c).Absolute().Left(0).Top(8).Bottom(8).Width(3).Radius(2).Background(p.accent).PassThrough()
+		}
+		ui.Box(c).Size(26, 26).Radius(8).Center().
+			Background(animBadgeBg).Border(1, animBadgeBd).PassThrough().Children(func() {
+			ui.Text(c, sidebarMediaMonogram(name)).FontSize(12).Bold().SingleLine().
+				TextColor(animBadgeFg).PassThrough()
+		})
 	})
 	return btn
 }
@@ -439,30 +520,28 @@ func (a *app) sidebar(c *ui.Context) {
 		side.DragWindow().Label("拖动窗口（侧边栏）")
 	}
 	side.Children(func() {
-		brandSize, brandGap, brandInset := float32(20), float32(8), float32(12)
 		titleBottom := float32(12)
 		if shortWin {
 			titleBottom = 6
 		}
 		if rail {
-			brandSize, brandGap, brandInset = 14, 3, 0
-			titleBottom -= 2
-		}
-		brand := ui.Row(c.Key("sidebar-brand")).FillWidth().AlignItems(ui.Center).
-			Padding(0, brandInset, titleBottom, brandInset).Gap(brandGap)
-		if rail {
-			brand.Justify(ui.Center)
-		}
-		brand.Children(func() {
-			ui.Image(c, sidebarLogo).Size(brandSize, brandSize).Fit(ui.Contain).Shrink(0).PassThrough()
-			if !rail {
-				ui.Text(c, "小幕").FontSize(brandSize).Bold().SingleLine()
+			ui.Box(c.Key("sidebar-brand")).FillWidth().Padding(0, 0, titleBottom-4, 0).Children(func() {
+				if a.sidebarRailBrandButton(c, shortWin).Clicked() {
+					a.toggleSidebar(winW)
+				}
+			})
+		} else {
+			brand := ui.Row(c.Key("sidebar-brand")).FillWidth().AlignItems(ui.Center).
+				Padding(0, 12, titleBottom, 12).Gap(8)
+			brand.Children(func() {
+				ui.Image(c, sidebarLogo).Size(20, 20).Fit(ui.Contain).Shrink(0).PassThrough()
+				ui.Text(c, "小幕").FontSize(20).Bold().SingleLine()
 				ui.Spacer(c)
-			}
-			if a.sidebarToggleButton(c, rail).Clicked() {
-				a.toggleSidebar(winW)
-			}
-		})
+				if a.sidebarCollapseButton(c).Clicked() {
+					a.toggleSidebar(winW)
+				}
+			})
+		}
 
 		current := a.root()
 		if a.route() == routeMedia {
@@ -570,11 +649,31 @@ func (a *app) sidebar(c *ui.Context) {
 
 func (a *app) sidebarMediaServers(c *ui.Context, rail bool, rowH float32) {
 	p := paletteFor(c)
-	inset, font := float32(12), float32(13.5)
 	if rail {
-		inset, font = 4, 10
+		ui.Row(c.Key("sidebar-media-divider")).FillWidth().Padding(4, 0, 4, 0).Center().PassThrough().Children(func() {
+			ui.Box(c).Size(24, 1).Radius(1).Background(p.divider).PassThrough()
+		})
+		for _, srv := range a.media.servers {
+			name := srv.displayName()
+			selected := a.route() == routeMedia && a.media.activeID == srv.ID
+			if railMediaButton(c, "sidebar-media-"+srv.ID, name, name, selected, rowH).Clicked() {
+				a.switchTab(routeMedia)
+				a.openMediaServer(srv.ID)
+			}
+		}
+		servers := a.smbServers()
+		for _, srv := range servers {
+			name := smbLabel(servers, srv)
+			selected := a.route() == routeSMB && a.smb.activeID == srv.ID
+			if railMediaButton(c, "sidebar-smb-"+srv.ID, name, srv.Address+" / "+srv.Share, selected, rowH).Clicked() {
+				a.switchTab(routeSMB)
+				a.openSMB(srv.ID)
+			}
+		}
+		return
 	}
-	ui.Text(c, "私人媒体库").Padding(5, inset, 2, inset).FontSize(min(font, 11.5)).
+	const inset, font float32 = 12, 13.5
+	ui.Text(c, "私人媒体库").Padding(5, inset, 2, inset).FontSize(11.5).
 		TextColor(p.textMuted).SingleLine()
 	for _, srv := range a.media.servers {
 		name := srv.displayName()
@@ -593,9 +692,7 @@ func (a *app) sidebarMediaServers(c *ui.Context, rail bool, rowH float32) {
 			if selected {
 				ui.Box(c).Absolute().Left(0).Top(9).Bottom(9).Width(3).Radius(2).Background(p.accent).PassThrough()
 			}
-			if !rail {
-				ui.Icon(c, navIconSources).Size(16, 16).TextColor(fg).Shrink(0).PassThrough()
-			}
+			ui.Icon(c, navIconSources).Size(16, 16).TextColor(fg).Shrink(0).PassThrough()
 			text := ui.Text(c, name).FontSize(font).SingleLine().TextColor(fg).Grow(1).MinWidth(0).PassThrough()
 			if selected {
 				text.Bold()
@@ -624,9 +721,7 @@ func (a *app) sidebarMediaServers(c *ui.Context, rail bool, rowH float32) {
 			if selected {
 				ui.Box(c).Absolute().Left(0).Top(9).Bottom(9).Width(3).Radius(2).Background(p.accent).PassThrough()
 			}
-			if !rail {
-				ui.Icon(c, navIconSources).Size(16, 16).TextColor(fg).Shrink(0).PassThrough()
-			}
+			ui.Icon(c, navIconSources).Size(16, 16).TextColor(fg).Shrink(0).PassThrough()
 			text := ui.Text(c, name).FontSize(font).SingleLine().TextColor(fg).Grow(1).MinWidth(0).PassThrough()
 			if selected {
 				text.Bold()
@@ -845,7 +940,7 @@ func (a *app) toolbar(c *ui.Context, m toolbarMetrics) {
 						a.goBack()
 					}
 				}
-				if title := a.pageTitle(); title != "" {
+				if title := a.toolbarTitle(); title != "" {
 					ui.Text(c, title).FontSize(20).Bold().SingleLine().Grow(1).MinWidth(0).
 						ContentTransition(ctReplace)
 				}

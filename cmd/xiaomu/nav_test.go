@@ -361,3 +361,110 @@ func TestSidebarCollapsedPersists(t *testing.T) {
 		t.Fatal("expanded state was not persisted")
 	}
 }
+
+func TestSidebarMediaMonogram(t *testing.T) {
+	for _, tc := range []struct {
+		in, want string
+	}{
+		{"new", "N"},
+		{"  emby  ", "E"},
+		{"群晖", "群"},
+		{"家里NAS", "家"},
+		{"", "M"},
+		{"   ", "M"},
+	} {
+		if got := sidebarMediaMonogram(tc.in); got != tc.want {
+			t.Fatalf("sidebarMediaMonogram(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestSidebarRailPrivateLibrariesUseMonogramBadges(t *testing.T) {
+	_, doc := suggestionTestServer(t)
+	a := newSuggestionTestApp(t, doc)
+	a.media.servers = []savedMediaServer{
+		{ID: "srv-new", Name: "new"},
+		{ID: "srv-nas", Name: "群晖"},
+	}
+	tt := ui.NewTester(a.view, 1120, 760)
+	tt.Frame()
+	if !tt.HasText("私人媒体库") {
+		t.Fatalf("expanded sidebar missing 私人媒体库 heading: %v", tt.Texts())
+	}
+	if err := tt.Click("收起侧边栏"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(500 * time.Millisecond)
+	tt.Frame()
+	if tt.HasText("私人媒体库") {
+		t.Fatalf("collapsed rail should replace 私人媒体库 text with divider: %v", tt.Texts())
+	}
+	if !tt.HasText("N") || !tt.HasText("群") {
+		t.Fatalf("collapsed rail missing monogram badges: %v", tt.Texts())
+	}
+	if _, ok := tt.Find("new"); !ok {
+		t.Fatal("collapsed rail lost accessible label for server 'new'")
+	}
+	if _, ok := tt.Find("群晖"); !ok {
+		t.Fatal("collapsed rail lost accessible label for server '群晖'")
+	}
+}
+
+func TestToolbarOmitsTopLevelTabTitles(t *testing.T) {
+	_, doc := suggestionTestServer(t)
+	a := newSuggestionTestApp(t, doc)
+	tt := ui.NewTester(a.view, 1120, 760)
+	if err := tt.Click("收起侧边栏"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(500 * time.Millisecond)
+
+	for _, tc := range []struct {
+		route routeKind
+		label string
+	}{
+		{routeHome, "首页"},
+		{routeLive, "直播"},
+		{routeHistory, "历史"},
+		{routeFavorites, "追剧"},
+		{routeSources, "片源管理"},
+	} {
+		a.switchTab(tc.route)
+		tt.Frame()
+		if got := a.toolbarTitle(); got != "" {
+			t.Fatalf("route %v toolbarTitle() = %q, want empty", tc.route, got)
+		}
+		// Only the sidebar rail button's accessibility label should match;
+		// no second heading node should appear in the top toolbar.
+		count := 0
+		for _, txt := range tt.Texts() {
+			if txt == tc.label {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Fatalf("collapsed rail top-level route %v expected only sidebar label for %q, got %d occurrences: %v", tc.route, tc.label, count, tt.Texts())
+		}
+		if r, ok := tt.Find(tc.label); !ok || r.X >= 10+sidebarRailWidth {
+			t.Fatalf("expected %q only inside sidebar rail, got ok=%v rect=%+v", tc.label, ok, r)
+		}
+	}
+
+	// Private media library roots omit the toolbar heading too, while
+	// deeper folders keep it alongside the back button.
+	a.media.stack = []mediaCrumb{{Title: "new"}}
+	a.switchTab(routeMedia)
+	if got := a.toolbarTitle(); got != "" {
+		t.Fatalf("routeMedia root toolbarTitle() = %q, want empty", got)
+	}
+	a.media.stack = append(a.media.stack, mediaCrumb{ID: "movies", Title: "电影"})
+	if got := a.toolbarTitle(); got != "new" {
+		t.Fatalf("routeMedia subfolder toolbarTitle() = %q, want new", got)
+	}
+
+	// Subpages keep their contextual heading in the toolbar.
+	a.push(routeSearch)
+	if got := a.toolbarTitle(); got != "搜索结果" {
+		t.Fatalf("routeSearch toolbarTitle() = %q, want 搜索结果", got)
+	}
+}
