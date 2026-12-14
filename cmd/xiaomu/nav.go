@@ -324,10 +324,11 @@ func sidebarShortcutHint() string {
 }
 
 // sidebarCollapseButton sits on the right end of the expanded brand row.
+// Keep it 20pt tall like the logo so the brand row keeps its exact height.
 func (a *app) sidebarCollapseButton(c *ui.Context) ui.Element {
 	p := paletteFor(c)
 	label := "收起侧边栏"
-	btn := ui.ButtonBase(c.Key("sidebar-toggle")).Size(26, 24).Radius(7).Center().Shrink(0).
+	btn := ui.ButtonBase(c.Key("sidebar-toggle")).Size(24, 20).Radius(6).Center().Shrink(0).
 		Cursor(ui.CursorPointer).Label(label).Tooltip(label + " (" + sidebarShortcutHint() + ")")
 	bg, border, fg := ui.Transparent, ui.Transparent, p.textMuted
 	if btn.Hovered() {
@@ -336,7 +337,7 @@ func (a *app) sidebarCollapseButton(c *ui.Context) ui.Element {
 	fg = animateButtonChrome(btn, "side-toggle", bg, border, fg)
 	applyPressPose(btn)
 	btn.Children(func() {
-		ui.Icon(c.Key("sidebar-toggle-ico"), navIconSidebarCollapse).Size(16, 16).TextColor(fg).PassThrough()
+		ui.Icon(c.Key("sidebar-toggle-ico"), navIconSidebarCollapse).Size(15, 15).TextColor(fg).PassThrough()
 	})
 	return btn
 }
