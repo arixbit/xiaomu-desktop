@@ -9,12 +9,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   changes:
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     outputs:
       docs_only: ${{ steps.diff.outputs.docs_only }}
@@ -23,11 +22,24 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
+      - name: Validate mygo.json
+        run: python3 -c 'import json; d = json.load(open("mygo.json", encoding="utf-8")); assert str(d.get("version") or "").strip(), "missing version"'
       - id: diff
-        name: Check paths in the PR merge
+        name: Check changed paths
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_BEFORE: ${{ github.event.before }}
         run: |
-          # Compare GitHub's tested merge tree with its base parent, including deletions.
-          if git diff --quiet HEAD^1 HEAD -- . ':(top,exclude,glob)*.md' ':(top,exclude,glob)docs/**'; then
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            BASE="HEAD^1"
+          elif [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ] && git cat-file -e "$PUSH_BEFORE^{commit}" 2>/dev/null; then
+            BASE="$PUSH_BEFORE"
+          else
+            echo 'docs_only=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Skip full test matrix when only docs, markdown, or release version metadata changed.
+          if git diff --quiet "$BASE" HEAD -- . ':(top,exclude,glob)*.md' ':(top,exclude,glob)docs/**' ':(top,exclude)mygo.json'; then
             echo 'docs_only=true' >> "$GITHUB_OUTPUT"
           else
             code=$?
@@ -38,8 +50,7 @@ jobs:
   test:
     needs: changes
     if: >-
-      !cancelled() && (github.event_name == 'push' ||
-      (needs.changes.result == 'success' && needs.changes.outputs.docs_only == 'false'))
+      !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.docs_only == 'false'
     strategy:
       fail-fast: false
       matrix:
@@ -75,7 +86,7 @@ jobs:
         if: runner.os == 'Linux' && matrix.suite == 'remaining'
         run: node --test tools/poster-worker/worker.test.mjs
       - name: Race Test
-        if: runner.os != 'Windows'
+        if: runner.os == 'Linux'
         env:
           SUITE: ${{ matrix.suite }}
         run: |
@@ -83,7 +94,6 @@ jobs:
           playlist='^Test(Floating|Local|Live)'
           # The complement also covers new tests, examples and fuzz seeds.
           case "$SUITE" in
-            all)       set -- ;;
             player)    set -- -run "$player" ;;
             playlist)  set -- -run "$playlist" ;;
             remaining) set -- -skip "$player|$playlist" ;;
@@ -91,7 +101,7 @@ jobs:
           esac
           go test -race -vet=off -count=1 -timeout 30m "$@" ./...
       - name: Test
-        if: runner.os == 'Windows'
+        if: runner.os != 'Linux'
         run: go test -vet=off -count=1 ./...
 
   required:
