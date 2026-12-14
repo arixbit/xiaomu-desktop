@@ -561,7 +561,7 @@ func TestLiveCatchupDoesNotJumpBackToLiveAndSupportsSeekSpeedAndMiniBar(t *testi
 		if opened != 1 || a.live.catchupProgram == nil {
 			t.Fatalf("slow catchup jumped back to live: opened=%d catchup=%+v", opened, a.live.catchupProgram)
 		}
-		if !tt.HasText("正在加载视频…") {
+		if _, ok := tt.Find("缓冲加载指示"); !ok {
 			t.Fatalf("slow catchup did not keep loading indicator: %v", tt.Texts())
 		}
 	})

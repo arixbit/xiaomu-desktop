@@ -811,15 +811,26 @@ func (a *app) playerHeader(c *ui.Context, hasEpisodes, compact bool, floatingRec
 		if dragStripHeight(c) > 0 {
 			title.DragWindow().Label("拖动窗口")
 		}
+		winW, _ := c.Size()
+		hideHeaderSpeed := narrowHeader || (floatingRect == nil && winW > 0 && winW < 480)
 		title.Children(func() {
-			ui.Text(c, name).SingleLine().TextColor(playerText).TextShadow(0, 1, 4, playerInk).ContentTransition(ctReplace)
-			if badge := a.sleepTimerBadge(c.Now()); badge != "" {
-				ui.Text(c.Key("sleep-badge"), " · "+badge).FontSize(12).FontFeatures("tnum").SingleLine().
-					TextColor(ui.RGB(255, 198, 130)).ContentTransition(ctCountdown).Transition(transMicroBadge)
-			}
-			if a.playerExtra.loop {
-				ui.Text(c.Key("loop-badge"), " · 循环").FontSize(12).SingleLine().
-					TextColor(ui.RGB(142, 230, 178)).Transition(transMicroBadge)
+			ui.Row(c).Grow(1).MinWidth(0).Clip().AlignItems(ui.Center).Children(func() {
+				ui.Text(c, name).SingleLine().TextColor(playerText).TextShadow(0, 1, 4, playerInk).ContentTransition(ctReplace)
+				if badge := a.sleepTimerBadge(c.Now()); badge != "" {
+					ui.Text(c.Key("sleep-badge"), " · "+badge).FontSize(12).FontFeatures("tnum").SingleLine().
+						TextColor(ui.RGB(255, 198, 130)).ContentTransition(ctCountdown).Transition(transMicroBadge)
+				}
+				if a.playerExtra.loop {
+					ui.Text(c.Key("loop-badge"), " · 循环").FontSize(12).SingleLine().
+						TextColor(ui.RGB(142, 230, 178)).Transition(transMicroBadge)
+				}
+			})
+			if !hideHeaderSpeed && !a.playingFile && !a.playingDirectMPV && !a.showingBufferingCenter(a.player) {
+				if speed := a.headerPlaybackSpeed(c); speed != "" {
+					ui.Text(c.Key("header-speed"), speed).FontSize(11.5).FontFeatures("tnum").
+						TextColor(ui.RGBA(248, 249, 255, 0.68)).TextShadow(0, 1, 4, playerInk).
+						SingleLine().Shrink(0).Margin(0, 0, 0, 12).ContentTransition(ctNumeric).PassThrough()
+				}
 			}
 		})
 
@@ -929,13 +940,29 @@ func (a *app) playerHeader(c *ui.Context, hasEpisodes, compact bool, floatingRec
 	})
 }
 
+// showingBufferingCenter reports whether the player should display the
+// centered breathing dots + download speed overlay rather than the top
+// status pill or the header speed readout.
+func (a *app) showingBufferingCenter(p mediaPlayer) bool {
+	if p == nil || a.hasPlayerFailureOverlay(p) || a.running(jobPlay) || p.Err() != nil {
+		return false
+	}
+	if !p.Ready() && a.isLiveStream() && time.Since(a.live.started) >= 15*time.Second {
+		return false
+	}
+	opening := a.pendingEpisodeOpening()
+	if opening != nil {
+		return opening.player == p
+	}
+	return !p.Ready() || p.Buffering()
+}
+
 func (a *app) playerState(c *ui.Context, p mediaPlayer, availW, availH, safeTop, safeBottom, safeLeft, safeRight float32) {
 	a.syncToastState(c, a.busy())
 	message := ""
 	dismissible := false
 	opening := a.pendingEpisodeOpening()
-	switch {
-	case a.hasPlayerFailureOverlay(p):
+	if a.hasPlayerFailureOverlay(p) {
 		var err error
 		if a.playFailure != nil {
 			err = a.playFailure.err
@@ -944,6 +971,19 @@ func (a *app) playerState(c *ui.Context, p mediaPlayer, availW, availH, safeTop,
 		}
 		a.playerFailureOverlay(c, p, err, availW, availH, safeTop, safeBottom, safeLeft, safeRight)
 		return
+	}
+	// Buffering and first load (including an adopted episode/source open
+	// waiting on its first frame or resume seek) show breathing dots +
+	// download speed at screen center instead of the top pill (issue #116).
+	// Background resolution while the previous episode stays on screen
+	// (opening.player == nil) keeps the top pill, and a live stream still
+	// unready after 15s keeps the pill with its status text.
+	if a.showingBufferingCenter(p) {
+		a.playerBufferingCenter(c)
+		return
+	}
+	liveLongLoad := !p.Ready() && a.isLiveStream() && time.Since(a.live.started) >= 15*time.Second
+	switch {
 	case opening != nil:
 		message = opening.message()
 	case a.running(jobPlay):
@@ -951,12 +991,9 @@ func (a *app) playerState(c *ui.Context, p mediaPlayer, availW, availH, safeTop,
 	case p.Err() != nil:
 		message = "播放失败：" + p.Err().Error()
 	case !p.Ready():
-		message = "正在加载视频…"
-		if a.isLiveStream() && time.Since(a.live.started) >= 15*time.Second {
-			message = a.status
-		}
-	case p.Buffering():
-		message = "正在缓冲…"
+		// Only the live long-load reaches here; other loading states
+		// returned above with the center overlay.
+		message = a.status
 	case a.status != "" && a.status != "正在播放":
 		message = a.status
 		dismissible = a.toast.ttl == 0
@@ -965,7 +1002,7 @@ func (a *app) playerState(c *ui.Context, p mediaPlayer, availW, availH, safeTop,
 		return
 	}
 	top := float32(84)
-	loadingState := opening != nil || a.running(jobPlay) || (!p.Ready() && p.Err() == nil) || p.Buffering()
+	loadingState := opening != nil || a.running(jobPlay) || liveLongLoad
 	ui.Row(c).Key("player-state-pill").Absolute().Top(top).Left(24).Right(24).Center().Transition(transOSD).Children(func() {
 		ui.Row(c).Padding(9, 14).Gap(10).Radius(14).MaxWidth(640).AlignItems(ui.Center).
 			Material(glass.Glass{Style: glass.Regular}).TextColor(playerText).Children(func() {
@@ -979,6 +1016,30 @@ func (a *app) playerState(c *ui.Context, p mediaPlayer, availW, availH, safeTop,
 				}
 			}
 		})
+	})
+}
+
+// playerBufferingCenter is the buffering/first-load overlay: breathing
+// dots at screen center with the download speed below them (network
+// playback only; a fixed-height slot keeps the dots from shifting while
+// hiding the text whenever there is no active throughput). No text label,
+// clicks pass through.
+func (a *app) playerBufferingCenter(c *ui.Context) {
+	ui.Column(c.Key("player-buffering-center")).Absolute().
+		Top(0).Left(0).Right(0).Bottom(0).Label("缓冲加载指示").
+		Justify(ui.Center).AlignItems(ui.Center).Gap(16).
+		PassThrough().Transition(transOSD).Children(func() {
+		bufferingDots(c)
+		if !a.playingFile && !a.playingDirectMPV {
+			speed := a.playbackSpeed(c)
+			ui.Row(c.Key("buffering-speed-slot")).Height(20).Center().PassThrough().Children(func() {
+				if speed != "" && speed != "—" {
+					ui.Text(c, speed).FontSize(15).FontFeatures("tnum").
+						TextColor(playerText).TextShadow(0, 1, 8, playerInk).
+						SingleLine().ContentTransition(ctNumeric).PassThrough()
+				}
+			})
+		}
 	})
 }
 
@@ -1129,50 +1190,41 @@ func (a *app) playerControls(c *ui.Context, p mediaPlayer, hasEpisodes, compact 
 
 	buildDockBody := func() {
 		duration := p.Duration()
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.End).Children(func() {
-			switch {
-			case a.isLiveStream():
-				ui.Row(c).Grow(1).Height(20).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Box(c.Key("live-onair-dot")).Size(7, 7).Radius(4).Background(ui.RGB(239, 68, 68)).PassThrough()
-					ui.Text(c, "直播").FontSize(12).SingleLine()
-				})
-			case duration > 0:
-				clockW := float32(38)
-				if duration >= 10*time.Hour {
-					clockW = 62
-				} else if duration >= time.Hour {
-					clockW = 54
+		w, h := p.Size()
+		if a.isLiveStream() || duration > 0 || (w > 0 && h > 0) {
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.End).Children(func() {
+				switch {
+				case a.isLiveStream():
+					ui.Row(c).Grow(1).Height(20).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Box(c.Key("live-onair-dot")).Size(7, 7).Radius(4).Background(ui.RGB(239, 68, 68)).PassThrough()
+						ui.Text(c, "直播").FontSize(12).SingleLine()
+					})
+				case duration > 0:
+					clockW := float32(38)
+					if duration >= 10*time.Hour {
+						clockW = 62
+					} else if duration >= time.Hour {
+						clockW = 54
+					}
+					ui.Row(c).Width(clockW).Height(20).Justify(ui.End).AlignItems(ui.Center).Shrink(0).Children(func() {
+						ui.Text(c, playerClock(p.Position())).FontSize(12).FontFeatures("tnum").
+							TextColor(ui.RGBA(248, 249, 255, 0.88)).SingleLine().ContentTransition(ctNumeric)
+					})
+					a.playerSeekBar(c, p, duration)
+					ui.Row(c).Height(20).AlignItems(ui.Center).Shrink(0).Children(func() {
+						ui.Text(c, playerClock(duration)).FontSize(12).FontFeatures("tnum").
+							TextColor(ui.RGBA(248, 249, 255, 0.78)).SingleLine().ContentTransition(ctNumeric)
+					})
+				default:
+					ui.Spacer(c)
 				}
-				ui.Row(c).Width(clockW).Height(20).Justify(ui.End).AlignItems(ui.Center).Shrink(0).Children(func() {
-					ui.Text(c, playerClock(p.Position())).FontSize(12).FontFeatures("tnum").
-						TextColor(ui.RGBA(248, 249, 255, 0.88)).SingleLine().ContentTransition(ctNumeric)
-				})
-				a.playerSeekBar(c, p, duration)
-				ui.Row(c).Height(20).AlignItems(ui.Center).Shrink(0).Children(func() {
-					ui.Text(c, playerClock(duration)).FontSize(12).FontFeatures("tnum").
-						TextColor(ui.RGBA(248, 249, 255, 0.78)).SingleLine().ContentTransition(ctNumeric)
-				})
-			default:
-				ui.Row(c).Grow(1).Height(20).Gap(6).AlignItems(ui.Center).Children(func() {
-					loadingIndicator(c, 11, ui.RGBA(248, 249, 255, 0.72))
-					ui.Text(c, "加载中…").FontSize(12).TextColor(ui.RGBA(248, 249, 255, 0.72)).SingleLine()
-				})
-			}
-			w, h := p.Size()
-			if w > 0 && h > 0 {
-				ui.Row(c).Height(20).AlignItems(ui.Center).Children(func() {
-					a.resolutionBadgeButton(c, w, h)
-				})
-			}
-			if !a.playingFile && !a.playingDirectMPV {
-				if speed := a.playbackSpeed(c); speed != "" && speed != "—" {
+				if w > 0 && h > 0 {
 					ui.Row(c).Height(20).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "↓ "+speed).FontSize(11).FontFeatures("tnum").
-							TextColor(ui.RGBA(248, 249, 255, 0.68)).SingleLine().ContentTransition(ctNumeric)
+						a.resolutionBadgeButton(c, w, h)
 					})
 				}
-			}
-		})
+			})
+		}
 		ui.Row(c).FillWidth().Wrap().Gap(transportGap).AlignItems(ui.Center).Children(func() {
 			// Left zone: transport + divider + volume
 			if a.playingLive {
@@ -3057,6 +3109,18 @@ func (a *app) livePlayerRightControls(c *ui.Context) {
 	}
 }
 
+// speedSampleMaxGap bounds how old a prior throughput sample can be
+// before playbackSpeed discards it and re-anchors. Because sampling only
+// runs while buffering, while the HUD header is visible, or while the
+// stats overlay is open, resuming after minutes of idle sampling must
+// not average old traffic across the gap.
+const speedSampleMaxGap = 3 * time.Second
+
+// headerSpeedHold briefly retains the last non-zero rate in the top
+// header pill so bursty HLS/Range segment gaps do not make the readout
+// blink away between consecutive chunks.
+const headerSpeedHold = 4 * time.Second
+
 // playbackSpeed is the proxy's current download rate, sampled about
 // once a second. The proxy only ever serves playback, so its bytes are
 // the video's bytes: nothing is fetched twice and nothing in the video
@@ -3068,16 +3132,36 @@ func (a *app) playbackSpeed(c *ui.Context) string {
 	}
 	now := c.Now()
 	total := a.proxy.BytesServed()
-	if a.speedAt.IsZero() {
+	if dt := now.Sub(a.speedAt); a.speedAt.IsZero() || dt < 0 || dt > speedSampleMaxGap || total < a.speedBytes {
 		a.speedBytes, a.speedAt, a.speedText = total, now, "—"
-	} else if dt := now.Sub(a.speedAt); dt >= time.Second {
+	} else if dt >= time.Second {
 		a.speedText = formatSpeed(float64(total-a.speedBytes) / dt.Seconds())
 		a.speedBytes, a.speedAt = total, now
+		if a.speedText != "—" {
+			a.speedLastLiveText = a.speedText
+			a.speedLastLiveAt = now
+		}
 	}
 	// Wake the view again in a second so the number keeps moving
 	// even when nothing else rebuilds the player.
 	c.After(time.Second)
 	return a.speedText
+}
+
+// headerPlaybackSpeed returns the real-time download rate for the top
+// header pill, briefly holding the last non-zero rate across short
+// segment fetch gaps and returning "" when idle.
+func (a *app) headerPlaybackSpeed(c *ui.Context) string {
+	speed := a.playbackSpeed(c)
+	if speed != "" && speed != "—" {
+		return speed
+	}
+	if a.speedLastLiveText != "" && !a.speedLastLiveAt.IsZero() {
+		if dt := c.Now().Sub(a.speedLastLiveAt); dt >= 0 && dt <= headerSpeedHold {
+			return a.speedLastLiveText
+		}
+	}
+	return ""
 }
 
 // formatSpeed is a bytes-per-second rate for the player: B/s below a

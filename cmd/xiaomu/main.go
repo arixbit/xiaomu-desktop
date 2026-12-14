@@ -178,10 +178,14 @@ type app struct {
 
 	// speedBytes/speedAt/speedText are the last throughput sample
 	// taken from the proxy: the bytes served then, when, and the
-	// text the player shows for the rate since.
+	// text the player shows for the rate since. speedLastLive*
+	// briefly holds the last non-zero rate for the header indicator
+	// so bursty segment fetches do not flicker on and off.
 	speedBytes          int64
 	speedAt             time.Time
 	speedText           string
+	speedLastLiveText   string
+	speedLastLiveAt     time.Time
 	panelSource         int
 	panelChoice         *playerSourceChoice
 	panelOpen           bool
@@ -271,6 +275,8 @@ func (a *app) adoptPlayer(p mediaPlayer) {
 	// neutral until the first sample a second later.
 	a.speedAt = time.Time{}
 	a.speedText = "—"
+	a.speedLastLiveText = ""
+	a.speedLastLiveAt = time.Time{}
 	a.resumeAt, a.lastPosition = 0, 0
 	a.resumeIssued = false
 	a.panelOpen, a.panelTouched, a.panelSource = false, false, -1
