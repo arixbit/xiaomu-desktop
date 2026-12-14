@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	github.com/PuerkitoBio/goquery v1.10.3
-	github.com/arixbit/mygo-player v0.6.0
+	github.com/arixbit/mygo-player v0.6.2
 	github.com/egoist/mygo v0.11.1
 	github.com/hirochachacha/go-smb2/v2 v2.0.0-20261011164520-7f69f6587832
 	golang.org/x/image v0.46.0

@@ -281,6 +281,17 @@ func TestMPVOptionsDisableConflictingV06Defaults(t *testing.T) {
 	if mainOpts.PauseOnLockScreen == nil || *mainOpts.PauseOnLockScreen {
 		t.Fatalf("main PauseOnLockScreen = %v, want explicit false (avoids Playing() desync)", mainOpts.PauseOnLockScreen)
 	}
+	for k, want := range map[string]string{
+		"cache":                  "yes",
+		"demuxer-max-bytes":      "200MiB",
+		"demuxer-max-back-bytes": "64MiB",
+		"demuxer-readahead-secs": "120",
+		"cache-pause-wait":       "2",
+	} {
+		if got := mainOpts.ExtraOptions[k]; got != want {
+			t.Fatalf("main ExtraOptions[%q] = %q, want %q", k, got, want)
+		}
+	}
 
 	remotePreview := mpvSeekPreviewOptions(false, nil)
 	if remotePreview.KeepOpen == nil || !*remotePreview.KeepOpen {
