@@ -184,9 +184,9 @@ func TestPlayerShowsNetworkSpeed(t *testing.T) {
 	a.player = &bufferingStubPlayer{mediaPlayer: a.player, ready: true, buffering: true}
 	tt := ui.NewTester(a.view, 1120, 760)
 	tt.Frame()
-	// Before any flow the center line holds its place with "↓ —".
-	if !tt.HasText("↓ —") {
-		t.Fatalf("buffering speed placeholder missing: %v", tt.Texts())
+	// Before any flow the speed text stays hidden.
+	if tt.HasText("↓") || tt.HasText("—") {
+		t.Fatalf("idle buffering speed should be hidden before flow: %v", tt.Texts())
 	}
 	// 2 MiB through the proxy, then one second later the player
 	// shows the rate for it.
@@ -213,8 +213,8 @@ func TestPlayerShowsNetworkSpeed(t *testing.T) {
 	resp.Body.Close()
 	tt.Advance(time.Second)
 	tt.Frame()
-	if !tt.HasText("↓ 2.0 MB/s") {
-		t.Fatalf("speed did not show the rate: %v", tt.Texts())
+	if !tt.HasText("2.0 MB/s") || tt.HasText("↓") {
+		t.Fatalf("speed did not show the plain rate: %v", tt.Texts())
 	}
 }
 

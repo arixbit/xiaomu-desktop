@@ -110,8 +110,8 @@ func TestPlayerVODLoadingNeverShowsLiveAndLocalHidesNetworkSpeed(t *testing.T) {
 	if tt.HasText("直播") {
 		t.Fatalf("VOD with unknown duration falsely displayed 直播: %v", tt.Texts())
 	}
-	if !tt.HasText("加载中…") {
-		t.Fatalf("VOD with unknown duration missing loading indicator: %v", tt.Texts())
+	if tt.HasText("加载中…") {
+		t.Fatalf("VOD with unknown duration should not render redundant bottom 加载中…: %v", tt.Texts())
 	}
 
 	a.playingFile = true
