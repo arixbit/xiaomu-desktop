@@ -9,6 +9,7 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"io"
 	"net"
@@ -52,11 +53,13 @@ type Proxy struct {
 	sessions    map[string]*proxySession
 	playlists   map[string]cachedPlaylist
 	smbTokens   map[string]smbBinding
-	smbOpener   SMBOpener
-	davTokens   map[string]webDAVBinding
-	davOpener   WebDAVOpener
-	client      *http.Client
-	readTimeout time.Duration
+	smbOpener      SMBOpener
+	davTokens      map[string]webDAVBinding
+	davOpener      WebDAVOpener
+	client         *http.Client
+	prefetchClient *http.Client
+	hlsPrefetch    *hlsPrefetcher
+	readTimeout    time.Duration
 
 	// served counts the media bytes written to players. The proxy
 	// only ever serves playback, so this is the video's throughput;
@@ -90,13 +93,15 @@ func Start(headers map[string]string) (*Proxy, error) {
 		return nil, err
 	}
 	p := &Proxy{
-		base:      "http://" + ln.Addr().String(),
-		headers:   clone(headers),
-		sessions:  map[string]*proxySession{},
-		playlists: map[string]cachedPlaylist{},
-		client:    httpx.NewStreamClient(0, true),
+		base:           "http://" + ln.Addr().String(),
+		headers:        clone(headers),
+		sessions:       map[string]*proxySession{},
+		playlists:      map[string]cachedPlaylist{},
+		client:         httpx.NewStreamClient(0, true),
+		prefetchClient: newPrefetchHTTPClient(),
+		hlsPrefetch:    newHLSPrefetcher(),
 	}
-	p.client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+	checkRedirect := func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 10 {
 			return errors.New("proxy: too many redirects")
 		}
@@ -117,9 +122,30 @@ func Start(headers map[string]string) (*Proxy, error) {
 		}
 		return nil
 	}
+	p.client.CheckRedirect = checkRedirect
+	p.prefetchClient.CheckRedirect = checkRedirect
 	p.srv = &http.Server{Handler: p}
 	go func() { _ = p.srv.Serve(ln) }()
 	return p, nil
+}
+
+// newPrefetchHTTPClient builds an HTTP/1.1-only streaming client with larger
+// socket buffers so concurrent range workers open independent TCP connections
+// instead of multiplexing onto a single HTTP/2 connection (which many cloud
+// drives and CDNs throttle per TCP connection).
+func newPrefetchHTTPClient() *http.Client {
+	t := httpx.NewTransport()
+	t.DisableCompression = true
+	t.ForceAttemptHTTP2 = false
+	t.TLSNextProto = make(map[string]func(authority string, c *tls.Conn) http.RoundTripper)
+	t.ReadBufferSize = 128 << 10
+	t.WriteBufferSize = 128 << 10
+	return &http.Client{
+		Transport: httpx.WrapRoundTripper(t, httpx.TracingOptions{
+			Threshold:      httpx.DefaultSlowThreshold,
+			AllowCloseIdle: true,
+		}),
+	}
 }
 
 // Base is the http://127.0.0.1:port origin.
@@ -164,6 +190,9 @@ func (p *Proxy) SetHeaders(h map[string]string) {
 	p.boundOrigin = ""
 	p.invalidatePlaylistsLocked("u:|")
 	p.mu.Unlock()
+	if p.hlsPrefetch != nil {
+		p.hlsPrefetch.invalidateScope("u:")
+	}
 }
 
 // SetHeadersFor replaces the injected headers and binds them to target's
@@ -175,6 +204,9 @@ func (p *Proxy) SetHeadersFor(target string, h map[string]string) {
 	p.boundOrigin = originOf(target)
 	p.invalidatePlaylistsLocked("u:|")
 	p.mu.Unlock()
+	if p.hlsPrefetch != nil {
+		p.hlsPrefetch.invalidateScope("u:")
+	}
 }
 
 // Header returns one injected header, for tests.
@@ -193,6 +225,9 @@ func (p *Proxy) Header(name string) string {
 func (p *Proxy) Close() error {
 	p.RevokeSMBServerAll()
 	p.revokeWebDAVAll()
+	if p.hlsPrefetch != nil {
+		p.hlsPrefetch.close()
+	}
 	p.mu.Lock()
 	p.playlists = nil
 	p.mu.Unlock()
@@ -201,6 +236,9 @@ func (p *Proxy) Close() error {
 	}
 	err := p.srv.Close()
 	p.client.CloseIdleConnections()
+	if p.prefetchClient != nil {
+		p.prefetchClient.CloseIdleConnections()
+	}
 	return err
 }
 
@@ -313,6 +351,19 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	cacheKey := "u:" + sid + "|" + target
 	if p.serveCachedPlaylist(w, r.Method, cacheKey) {
 		return
+	}
+	if r.Method == http.MethodGet && r.Header.Get("Range") == "" && !isPreviewRequest(r) && !playlist("", u.Path) {
+		var bh boundHeaders
+		if sid != "" {
+			bh = sessHeaders
+		} else {
+			p.mu.RLock()
+			bh = boundHeaders{headers: clone(p.headers), origin: p.boundOrigin}
+			p.mu.RUnlock()
+		}
+		if p.serveOrPrefetchHLSSegment(w, r, "u:"+sid, target, bh) {
+			return
+		}
 	}
 	reqLimit := time.Duration(0)
 	if isPreviewRequest(r) {
@@ -461,8 +512,12 @@ func (p *Proxy) writeRewrittenPlaylist(w http.ResponseWriter, playlistURL, cache
 		http.Error(w, "upstream returned a page instead of an HLS playlist", http.StatusBadGateway)
 		return
 	}
-	out := rewriteM3U8(string(body), playlistURL, wrap)
+	out, segments := rewriteM3U8WithSegments(string(body), playlistURL, wrap)
 	p.storePlaylist(cacheKey, out, body)
+	if p.hlsPrefetch != nil && isVODMediaPlaylist(body) && len(segments) > 1 {
+		scope, _, _ := strings.Cut(cacheKey, "|")
+		p.hlsPrefetch.registerPlaylist(scope, segments)
+	}
 	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.WriteString(w, out)
@@ -489,7 +544,13 @@ func copyMediaHeaders(dst, src http.Header) {
 }
 
 func rewriteM3U8(body, playlistURL string, wrap func(string) string) string {
+	out, _ := rewriteM3U8WithSegments(body, playlistURL, wrap)
+	return out
+}
+
+func rewriteM3U8WithSegments(body, playlistURL string, wrap func(string) string) (string, []string) {
 	lines := strings.Split(body, "\n")
+	var segments []string
 	for i, line := range lines {
 		trim := strings.TrimRight(line, "\r")
 		raw := strings.TrimSpace(trim)
@@ -507,9 +568,11 @@ func rewriteM3U8(body, playlistURL string, wrap func(string) string) string {
 			})
 			continue
 		}
-		lines[i] = wrap(urljoin.Join(playlistURL, raw))
+		joined := urljoin.Join(playlistURL, raw)
+		segments = append(segments, joined)
+		lines[i] = wrap(joined)
 	}
-	return strings.Join(lines, "\n")
+	return strings.Join(lines, "\n"), segments
 }
 
 func clone(h map[string]string) map[string]string {

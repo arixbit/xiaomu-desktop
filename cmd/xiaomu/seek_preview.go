@@ -879,6 +879,7 @@ func (a *app) playerSeekBar(c *ui.Context, p mediaPlayer, duration time.Duration
 	hoverT := seekAxis.AnimateTo("seek-hover", hoverTarget, animSnap)
 	dragT := seekAxis.AnimateTo("seek-drag", dragTarget, animSnap)
 
+	cachedRanges := playerCachedRanges(p)
 	seekAxis.Children(func() {
 		if hasCurve {
 			a.danmakuHighlightCurve(c, p, duration)
@@ -892,7 +893,8 @@ func (a *app) playerSeekBar(c *ui.Context, p mediaPlayer, duration time.Duration
 			knobD := 11 + 1.5*hoverT + 1.5*dragT
 			cy := r.Y + r.H/2
 			rail := ui.Rect{X: r.X, Y: cy - trackH/2, W: r.W, H: trackH}
-			pt.Fill(rail, ui.RGBA(255, 255, 255, 0.24), trackH/2)
+			pt.Fill(rail, ui.RGBA(255, 255, 255, 0.20), trackH/2)
+			paintSeekCachedRanges(pt, rail, trackH, duration, cachedRanges, 0.34)
 
 			playedW := r.W * posFrac
 			if playedW > 0 {
@@ -950,6 +952,67 @@ func (a *app) seekPreviewHasDanmakuCurve(p mediaPlayer) bool {
 		a.preferences.Danmaku.Enabled && len(a.danmaku.comments) > 0 && p.Duration() > 0
 }
 
+func playerCachedRanges(p mediaPlayer) []mpvplayer.CacheRange {
+	type unwrapper interface {
+		unwrapMediaPlayer() mediaPlayer
+	}
+	for p != nil {
+		if crp, ok := p.(cacheRangeMediaPlayer); ok {
+			return crp.CachedRanges()
+		}
+		u, ok := p.(unwrapper)
+		if !ok {
+			break
+		}
+		p = u.unwrapMediaPlayer()
+	}
+	return nil
+}
+
+func normalizedSeekCachedSpans(ranges []mpvplayer.CacheRange, duration time.Duration) [][2]float32 {
+	if duration <= 0 || len(ranges) == 0 {
+		return nil
+	}
+	durSec := duration.Seconds()
+	out := make([][2]float32, 0, len(ranges))
+	for _, cr := range ranges {
+		start := cr.Start
+		end := cr.End
+		if start < 0 {
+			start = 0
+		}
+		if end > duration {
+			end = duration
+		}
+		if end <= start {
+			continue
+		}
+		sf := float32(min(max(start.Seconds()/durSec, 0), 1))
+		ef := float32(min(max(end.Seconds()/durSec, 0), 1))
+		if ef <= sf {
+			continue
+		}
+		out = append(out, [2]float32{sf, ef})
+	}
+	return out
+}
+
+func paintSeekCachedRanges(pt *ui.Painter, rail ui.Rect, trackH float32, duration time.Duration, ranges []mpvplayer.CacheRange, alpha float32) {
+	spans := normalizedSeekCachedSpans(ranges, duration)
+	if len(spans) == 0 || rail.W <= 0 {
+		return
+	}
+	color := ui.RGBA(255, 255, 255, alpha)
+	for _, span := range spans {
+		x := rail.X + rail.W*span[0]
+		w := rail.W * (span[1] - span[0])
+		if w < 1 {
+			continue
+		}
+		pt.Fill(ui.Rect{X: x, Y: rail.Y, W: w, H: trackH}, color, trackH/2)
+	}
+}
+
 func (a *app) renderReadOnlySeekBar(c *ui.Context, p mediaPlayer, duration time.Duration) {
 	pos := p.Position()
 	if pos < 0 {
@@ -959,6 +1022,7 @@ func (a *app) renderReadOnlySeekBar(c *ui.Context, p mediaPlayer, duration time.
 	}
 	posFrac := float32(min(max(pos.Seconds()/duration.Seconds(), 0), 1))
 	accent := c.Theme().Accent
+	cachedRanges := playerCachedRanges(p)
 	ui.Column(c.Key("player-seek-readonly")).Grow(1).MinWidth(0).Gap(2).Label("播放进度").Children(func() {
 		if a.seekPreviewHasDanmakuCurve(p) {
 			a.danmakuHighlightCurve(c, p, duration)
@@ -970,7 +1034,8 @@ func (a *app) renderReadOnlySeekBar(c *ui.Context, p mediaPlayer, duration time.
 			trackH := float32(4)
 			cy := r.Y + r.H/2
 			rail := ui.Rect{X: r.X, Y: cy - trackH/2, W: r.W, H: trackH}
-			pt.Fill(rail, ui.RGBA(255, 255, 255, 0.18), trackH/2)
+			pt.Fill(rail, ui.RGBA(255, 255, 255, 0.16), trackH/2)
+			paintSeekCachedRanges(pt, rail, trackH, duration, cachedRanges, 0.28)
 			if w := r.W * posFrac; w > 0 {
 				pt.Fill(ui.Rect{X: r.X, Y: rail.Y, W: w, H: trackH}, accent.Alpha(0.75), trackH/2)
 			}
