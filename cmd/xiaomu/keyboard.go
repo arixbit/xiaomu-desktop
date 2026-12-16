@@ -37,6 +37,13 @@ func (a *app) handleKeyboard(c *ui.Context) {
 		a.toggleSidebar(winW)
 		return
 	}
+	if a.share.open {
+		a.releaseRightKeyHold(a.player)
+		if c.Shortcut(0, ui.KeyEscape) && !c.ShortcutRepeated() {
+			a.closeShareDialog()
+		}
+		return
+	}
 	if a.armed.key != "" && c.Shortcut(0, ui.KeyEscape) && !c.ShortcutRepeated() {
 		a.clearArmed()
 		return

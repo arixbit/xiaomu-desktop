@@ -338,7 +338,7 @@ func (a *app) playerOverlaysVisible(c *ui.Context, screen ui.Element) bool {
 	s := &a.playerOverlay
 	x, y, over := screen.PointerPosition()
 	now := c.Now()
-	if s.hideAt.IsZero() || s.keepVisible || a.playerPopovers.anyOpen() || over && (!s.pointerOver || x != s.pointerX || y != s.pointerY) {
+	if s.hideAt.IsZero() || s.keepVisible || a.playerPopovers.anyOpen() || a.share.open || over && (!s.pointerOver || x != s.pointerX || y != s.pointerY) {
 		s.hideAt = now.Add(playerOverlayIdle)
 	}
 	s.pointerX, s.pointerY, s.pointerOver = x, y, over
@@ -600,6 +600,7 @@ func (a *app) playerScreen(c *ui.Context) {
 		a.danmakuDialog(c)
 		a.subtitleDialog(c, p)
 		a.panAuthPromptDialog(c)
+		a.shareDialog(c)
 	})
 }
 
@@ -833,6 +834,26 @@ func (a *app) playerHeader(c *ui.Context, hasEpisodes, compact bool, floatingRec
 				}
 			}
 		})
+
+		if a.canShareInPlayer() && !narrowHeader {
+			shareBtn := ui.ButtonBase(c.Key("player-share")).Size(barH, barH).Center().
+				Cursor(ui.CursorPointer).Label("分享")
+			playerHeaderTooltip(c, shareBtn, "分享卡片", ui.AnchorBottom, ui.AnchorTop)
+			if floatingRect != nil {
+				stylePlayerFloatingPill(c, shareBtn, pillRadius, true)
+			} else {
+				shareBtn.Radius(18).Material(glass.Glass{Style: glass.Regular, Interactive: true}).
+					Border(1, ui.RGBA(255, 255, 255, 0.14))
+			}
+			applyPressPose(shareBtn)
+			shareBtn.Children(func() {
+				ui.Icon(c, iconShare).Size(15, 15).TextColor(playerText).PassThrough()
+			})
+			if shareBtn.Clicked() {
+				a.closePlayerPopovers()
+				a.openPlayerShareDialog()
+			}
+		}
 
 		toolBtnSize := barH - 6
 		toolsPill := ui.Row(c).Height(barH).Padding(0, 3).Gap(2).AlignItems(ui.Center).Shrink(0)

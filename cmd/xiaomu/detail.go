@@ -100,6 +100,7 @@ func (a *app) showTitle(name, pic string, seeds []library.Item, searchFallback b
 func (a *app) clearTitle() {
 	a.cancelJob(jobTitle)
 	a.cancelJob(jobPlay)
+	a.closeShareDialog()
 	a.episodeOpening = nil
 	if a.title != nil {
 		if s := a.title.sourceScan; s != nil {
@@ -1198,6 +1199,7 @@ func (a *app) detailHero(c *ui.Context, t *titlePage, posterSrc ui.ImageSource) 
 						skeletonBlock(c, "detail-cta-skel", p, 116, 38, 9, true)
 					}
 					a.favoriteButton(c)
+					a.shareButton(c)
 				})
 				return
 			}
@@ -1237,6 +1239,7 @@ func (a *app) detailHero(c *ui.Context, t *titlePage, posterSrc ui.ImageSource) 
 					}
 				}
 				a.favoriteButton(c)
+				a.shareButton(c)
 			})
 			if a.title != t {
 				return

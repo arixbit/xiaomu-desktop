@@ -670,10 +670,9 @@ func (a *app) danmakuButton(c *ui.Context) {
 			Border(1.4, badge.AnimateColor("dm-b-bd", badgeBd, animColor))
 		animTxt := badge.AnimateColor("dm-b-fg", txtFg, animColor)
 		badge.Children(func() {
-			t := ui.Text(c, "弹").FontSize(11).TextColor(animTxt).SingleLine().PassThrough()
-			if enabled {
-				t.Bold()
-			}
+			// Render 弹 as a vector glyph like CC so Windows Microsoft YaHei
+			// ascent metrics cannot push the character down inside the badge.
+			ui.Icon(c, iconDanmakuChar).Size(12, 12).TextColor(animTxt).PassThrough()
 			if !enabled {
 				ui.Icon(c.Key("dm-slash"), iconDanmakuSlash).Absolute().Fill().
 					TextColor(ui.RGBA(248, 249, 255, 0.72)).Transition(transMicroBadge).PassThrough()

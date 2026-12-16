@@ -58,6 +58,8 @@ type app struct {
 	openLocal        func(string) (*ui.VideoPlayer, error)
 	pickLocalFile    func() ([]string, error)
 	pickSubtitleFile func() ([]string, error)
+	copyShareImage   func([]byte) error
+	saveShareFile    func(defaultName string) (string, error)
 	fileDialogOpen   bool
 	addRecent        func(string) error
 	notify           func(id, title, body string)
@@ -85,6 +87,7 @@ type app struct {
 	live              liveBrowser
 	history           historyStore
 	localPoster       localPosterState
+	share             shareState
 	localFileChecks   map[string]localFileCheck
 	favorites         favoriteStore
 	searchHistory     searchHistoryStore
@@ -248,6 +251,7 @@ func (a *app) play() {
 }
 
 func (a *app) closeCurrentPlayer() {
+	a.closeShareDialog()
 	a.episodeOpening = nil
 	a.clearWebDAVPlayback()
 	a.playingOpenListServer = ""
