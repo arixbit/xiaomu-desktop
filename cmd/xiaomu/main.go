@@ -98,6 +98,7 @@ type app struct {
 	showFailedSites   bool
 	homeResumeIdx     int
 	homeResumeDir     int
+	homeResumeCheck   string
 	sourcesTab        int
 	sourcesSiteFilter int
 	speedTest         sourceSpeedTest
@@ -583,6 +584,41 @@ func (a *app) pauseForWindowHide() {
 	a.syncNowPlayingState()
 }
 
+type startupData struct {
+	ready   sync.WaitGroup
+	sources startupSources
+	shares  startupSMB
+}
+
+// Decode the two potentially large local caches while MyGo starts. Neither
+// reader touches the window or starts network work.
+func preloadStartup() *startupData {
+	data := &startupData{}
+	data.ready.Go(func() { data.sources = readStartupSources(savedSourcePath()) })
+	data.ready.Go(func() { data.shares = readStartupSMB("") })
+	return data
+}
+
+func (a *app) restoreStartup(data *startupData) {
+	a.initDiscovery()
+	a.restoreHistory()
+	a.restoreFavorites()
+	a.restoreLiveState()
+	a.restoreSearchHistory()
+	a.restoreLatency()
+	a.restoreSiteHealth()
+	a.restorePreferences()
+	a.restoreSeriesSkips()
+	a.restoreSourceMemory()
+	a.restorePanCredentials()
+	a.restoreMediaServers()
+	data.ready.Wait()
+	a.applyStartupSMB(data.shares)
+	a.restoreWebDAV()
+	a.restoreOpenList()
+	a.applyStartupSources(data.sources)
+}
+
 func main() {
 	// One instance only, before touching any state: a file opened with
 	// the app, or a xiaomu:// link clicked, while xiaomu runs must reach
@@ -592,6 +628,7 @@ func main() {
 	if !mygo.App.RequestSingleInstanceLock() {
 		return
 	}
+	startup := preloadStartup()
 	// Xiaomu always uses a unified cinema dark appearance across all pages,
 	// regardless of the OS light/dark setting.
 	mygo.Theme.SetSource(mygo.ThemeDark)
@@ -664,23 +701,8 @@ func main() {
 		a.windowReady = true
 		a.dispatch = win.Update
 		a.watchUpdates()
-		a.initDiscovery()
-		a.restoreHistory()
-		a.restoreFavorites()
-		a.restoreLiveState()
-		a.restoreSearchHistory()
-		a.restoreLatency()
-		a.restoreSiteHealth()
-		a.restorePreferences()
-		a.restoreSeriesSkips()
-		a.restoreSourceMemory()
-		a.restorePanCredentials()
-		a.restoreMediaServers()
-		a.restoreSMB()
-		a.restoreWebDAV()
-		a.restoreOpenList()
 		// MyGo can show the window on its first native query or update.
-		a.restoreSavedSource()
+		a.restoreStartup(startup)
 		if runtime.GOOS == "windows" {
 			// The content under the caption buttons always has a dark background.
 			win.SetWindowButtonsTheme(mygo.ThemeDark)

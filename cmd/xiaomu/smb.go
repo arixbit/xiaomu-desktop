@@ -108,35 +108,49 @@ func smbStorePath() (string, error) {
 	return filepath.Join(dir, "smb.json"), nil
 }
 
-func (a *app) restoreSMB() {
-	path := a.smb.path
+type startupSMB struct {
+	path    string
+	servers []savedSMB
+	indexes map[string][]smb.FileRef
+	err     error
+}
+
+func readStartupSMB(path string) startupSMB {
 	if path == "" {
 		var err error
 		path, err = smbStorePath()
 		if err != nil {
-			return
+			return startupSMB{}
 		}
-		a.smb.path = path
 	}
 	servers, err := readSMBServers(path)
-	if err != nil {
-		a.status = err.Error()
-		return
-	}
-	a.smb.mu.Lock()
-	a.smb.servers = servers
-	a.smb.mu.Unlock()
+	data := startupSMB{path: path, servers: servers, err: err}
 	for _, srv := range servers {
 		files, ok, err := readSMBIndex(smbIndexPath(path, srv.ID))
 		if err != nil || !ok {
 			continue
 		}
-		if a.smb.indexes == nil {
-			a.smb.indexes = map[string][]smb.FileRef{}
-			a.smb.haveIndex = map[string]bool{}
+		if data.indexes == nil {
+			data.indexes = map[string][]smb.FileRef{}
 		}
-		a.smb.indexes[srv.ID] = files
-		a.smb.haveIndex[srv.ID] = true
+		data.indexes[srv.ID] = files
+	}
+	return data
+}
+
+func (a *app) applyStartupSMB(data startupSMB) {
+	a.smb.path = data.path
+	if data.err != nil {
+		a.status = data.err.Error()
+		return
+	}
+	a.smb.mu.Lock()
+	a.smb.servers = data.servers
+	a.smb.mu.Unlock()
+	a.smb.indexes = data.indexes
+	a.smb.haveIndex = make(map[string]bool, len(data.indexes))
+	for id := range data.indexes {
+		a.smb.haveIndex[id] = true
 	}
 }
 

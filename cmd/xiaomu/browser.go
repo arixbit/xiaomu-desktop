@@ -56,6 +56,7 @@ const (
 	jobPan                              // verifying cloud-drive credentials or cleaning temp files
 	jobLocalPoster                      // finding artwork for the local video just opened
 	jobLocalPosterRead                  // reading visible artwork from the local cache
+	jobResumeFile                       // checking the home shortcut's local file
 	jobLocalPosterSearch                // searching or saving a manual artwork match
 	jobSourceProfile                    // enabling a saved source in source management
 	jobMediaEpisodes                    // listing a private media series while its video plays
@@ -94,7 +95,7 @@ func (a *app) busy() bool {
 	defer a.jobsMu.Unlock()
 	for i := range a.jobs {
 		switch jobSlot(i) {
-		case jobMediaEpisodes, jobSMB, jobPrivateSeries, jobLocalPoster, jobLocalPosterRead, jobLocalPosterSearch, jobWebDAV, jobWebDAVScan, jobOpenList, jobShareCard:
+		case jobMediaEpisodes, jobSMB, jobPrivateSeries, jobLocalPoster, jobLocalPosterRead, jobResumeFile, jobLocalPosterSearch, jobWebDAV, jobWebDAVScan, jobOpenList, jobShareCard:
 			continue
 		}
 		if a.jobs[i].cancel != nil {
@@ -457,15 +458,6 @@ func (a *app) applyConfigFull(raw string, doc *config.Config, restoring, refresh
 			}
 		}
 	}
-}
-
-func (a *app) applyCachedConfig(raw string, cached cachedSourceConfig) {
-	root, docs, liveChannels, liveEPG := cached.restore()
-	if root == nil {
-		return
-	}
-	a.browser.importOpen = false
-	a.applyLibraryConfig(raw, root, docs, liveChannels, liveEPG)
 }
 
 func (a *app) applyLibraryConfig(raw string, doc *config.Config, cached map[string]*config.Config, liveChannels map[string][]iptv.Channel, liveEPG map[string]string) {
