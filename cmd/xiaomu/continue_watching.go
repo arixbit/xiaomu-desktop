@@ -106,7 +106,7 @@ func (a *app) homeContinueWatchingSection(c *ui.Context, entries []historyEntry)
 		a.homeResumeIdx = 0
 	}
 	e := entries[a.homeResumeIdx]
-	available := a.historyAvailable(e)
+	available, checking := a.resumeAvailability(e)
 	fav, followed := a.findFavorite(e.Name)
 	p := paletteFor(c)
 
@@ -235,7 +235,9 @@ func (a *app) homeContinueWatchingSection(c *ui.Context, entries []historyEntry)
 							ui.Progress(c, progress).Height(3.5).FillWidth().Label("观看进度 " + e.Name)
 						}
 
-						if !available {
+						if checking {
+							ui.Text(c, "正在检查文件…").FontSize(12).TextColor(p.textFaint).SingleLine()
+						} else if !available {
 							missingLabel := "片源已移除"
 							if e.isLocal() {
 								missingLabel = "文件已移除"

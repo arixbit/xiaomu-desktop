@@ -40,6 +40,7 @@ type playerPreferences struct {
 	TMDBToken string              `json:"tmdb_token,omitempty"`
 
 	DisableAutoLocalPoster bool `json:"disable_auto_local_poster,omitempty"`
+	SidebarCollapsed       bool `json:"sidebar_collapsed,omitempty"`
 }
 
 func defaultPlayerPreferences() playerPreferences {
@@ -81,15 +82,17 @@ func readPlayerPreferences(path string) (playerPreferences, error) {
 func (a *app) restorePreferences() {
 	a.preferences = defaultPlayerPreferences()
 	a.autoNext = a.preferences.AutoNext
+	a.sidebarCollapsed = a.preferences.SidebarCollapsed
 	sourcePath, err := savedSourcePath()
 	if err != nil {
 		return
 	}
 	a.preferencesPath = filepath.Join(filepath.Dir(sourcePath), "preferences.json")
-	a.preferences, err = readPlayerPreferences(a.preferencesPath)
+	a.preferences, a.prefsReadErr = readPlayerPreferences(a.preferencesPath)
 	a.autoNext = a.preferences.AutoNext
-	if err != nil {
-		a.status = err.Error()
+	a.sidebarCollapsed = a.preferences.SidebarCollapsed
+	if a.prefsReadErr != nil {
+		a.status = a.prefsReadErr.Error()
 	}
 }
 
@@ -104,8 +107,13 @@ func (a *app) ensurePreferences() {
 func (a *app) savePreferences() error {
 	a.ensurePreferences()
 	a.preferences.AutoNext = a.autoNext
+	a.preferences.SidebarCollapsed = a.sidebarCollapsed
 	if a.preferencesPath != "" {
-		if err := writeJSONFile(a.preferencesPath, a.preferences); err != nil {
+		err := a.prefsReadErr
+		if err == nil {
+			err = writeJSONFile(a.preferencesPath, a.preferences)
+		}
+		if err != nil {
 			a.status = "保存播放偏好失败：" + err.Error()
 			return err
 		}

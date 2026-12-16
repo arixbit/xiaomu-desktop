@@ -114,6 +114,10 @@ func (p *Proxy) RemoveSession(id string) {
 	p.invalidatePlaylistsLocked("s:" + id + "|")
 	p.invalidatePlaylistsLocked("u:" + id + "|")
 	p.mu.Unlock()
+	if p.hlsPrefetch != nil {
+		p.hlsPrefetch.invalidateScope("s:" + id)
+		p.hlsPrefetch.invalidateScope("u:" + id)
+	}
 }
 
 func (p *Proxy) session(id string) (*proxySession, bool) {
@@ -226,6 +230,11 @@ func (p *Proxy) serveSession(w http.ResponseWriter, r *http.Request) {
 	}
 
 	isHLSPath := playlist("", u.Path) || playlist("", sess.filename)
+	if isSub && r.Method == http.MethodGet && r.Header.Get("Range") == "" && !isPreview && !playlist("", u.Path) {
+		if p.serveOrPrefetchHLSSegment(w, r, "s:"+id, target, headers) {
+			return
+		}
+	}
 	if r.Method == http.MethodGet && sess.prefetch && !isSub && !isHLSPath && !isPreview {
 		if p.servePrefetch(w, r, sess, target, headers) {
 			return
@@ -266,6 +275,19 @@ func (p *Proxy) serveSession(w http.ResponseWriter, r *http.Request) {
 
 func (p *Proxy) doSessionRequest(ctx context.Context, method, target string, bh boundHeaders, rangeHdr string, isHLS bool) (*http.Response, error) {
 	return p.doSessionRequestWithTimeout(ctx, method, target, bh, rangeHdr, isHLS, 0)
+}
+
+func (p *Proxy) doPrefetchRequest(ctx context.Context, target string, bh boundHeaders, rangeHdr string) (*http.Response, error) {
+	reqCtx := context.WithValue(ctx, sessionHeadersKey{}, bh)
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, target, nil)
+	if err != nil {
+		return nil, err
+	}
+	applyMap(req, bh)
+	if rangeHdr != "" {
+		req.Header.Set("Range", rangeHdr)
+	}
+	return p.doWithTimeoutOn(p.prefetchClient, req, 0)
 }
 
 func (p *Proxy) doSessionRequestWithTimeout(ctx context.Context, method, target string, bh boundHeaders, rangeHdr string, isHLS bool, timeoutLimit time.Duration) (*http.Response, error) {

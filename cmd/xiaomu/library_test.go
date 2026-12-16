@@ -27,12 +27,12 @@ func TestLibraryHomeHealthIgnoresAdmissionTimeout(t *testing.T) {
 		Result: &library.Result{Target: library.Target{Entry: entry, Page: 1}},
 		Err:    context.DeadlineExceeded,
 	}
-	a.appendLibraryEvent(&a.library.feed, event)
+	a.applyLibraryEvents(&a.library.feed, []library.Event{event})
 	if a.isSiteFailed(entry.Key()) {
 		t.Error("home admission timeout marked the source unhealthy")
 	}
 	event.Duration = time.Second
-	a.appendLibraryEvent(&a.library.feed, event)
+	a.applyLibraryEvents(&a.library.feed, []library.Event{event})
 	if !a.isSiteFailed(entry.Key()) {
 		t.Error("home source timeout did not mark the source unhealthy")
 	}

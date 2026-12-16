@@ -43,6 +43,8 @@ type app struct {
 	panUI         panUIState
 	media         mediaServerUI
 	smb           smbUI
+	webdav        webDAVUI
+	openList      openListUI
 	privateSearch privateSearchUI
 	panLogin      *panLoginSession
 	startPanLogin func(pan.Provider, func())
@@ -56,6 +58,8 @@ type app struct {
 	openLocal        func(string) (*ui.VideoPlayer, error)
 	pickLocalFile    func() ([]string, error)
 	pickSubtitleFile func() ([]string, error)
+	copyShareImage   func([]byte) error
+	saveShareFile    func(defaultName string) (string, error)
 	fileDialogOpen   bool
 	addRecent        func(string) error
 	notify           func(id, title, body string)
@@ -83,6 +87,7 @@ type app struct {
 	live              liveBrowser
 	history           historyStore
 	localPoster       localPosterState
+	share             shareState
 	localFileChecks   map[string]localFileCheck
 	favorites         favoriteStore
 	searchHistory     searchHistoryStore
@@ -93,6 +98,7 @@ type app struct {
 	showFailedSites   bool
 	homeResumeIdx     int
 	homeResumeDir     int
+	homeResumeCheck   string
 	sourcesTab        int
 	sourcesSiteFilter int
 	speedTest         sourceSpeedTest
@@ -102,8 +108,10 @@ type app struct {
 	skipPlayback      seriesSkipPlayback
 	focusSearchGrid   bool
 	preferences       playerPreferences
+	sidebarCollapsed  bool
 	danmaku           danmakuState
 	preferencesPath   string
+	prefsReadErr      error
 	sourcePath        string
 	sourceProfiles    savedSource
 	playbackWait      playbackWait
@@ -157,6 +165,8 @@ type app struct {
 	playingSMBPic       string
 	smbPlayback         smbPlaybackState
 
+	playingOpenListServer string
+
 	localPlaylist     []string
 	localPlaylistIdx  int
 	playingSource     string
@@ -172,10 +182,14 @@ type app struct {
 
 	// speedBytes/speedAt/speedText are the last throughput sample
 	// taken from the proxy: the bytes served then, when, and the
-	// text the player shows for the rate since.
+	// text the player shows for the rate since. speedLastLive*
+	// briefly holds the last non-zero rate for the header indicator
+	// so bursty segment fetches do not flicker on and off.
 	speedBytes          int64
 	speedAt             time.Time
 	speedText           string
+	speedLastLiveText   string
+	speedLastLiveAt     time.Time
 	panelSource         int
 	panelChoice         *playerSourceChoice
 	panelOpen           bool
@@ -238,7 +252,10 @@ func (a *app) play() {
 }
 
 func (a *app) closeCurrentPlayer() {
+	a.closeShareDialog()
 	a.episodeOpening = nil
+	a.clearWebDAVPlayback()
+	a.playingOpenListServer = ""
 	a.resetSeekPreview()
 	a.stopDanmaku()
 	a.cancelJob(jobSubtitle)
@@ -263,6 +280,8 @@ func (a *app) adoptPlayer(p mediaPlayer) {
 	// neutral until the first sample a second later.
 	a.speedAt = time.Time{}
 	a.speedText = "—"
+	a.speedLastLiveText = ""
+	a.speedLastLiveAt = time.Time{}
 	a.resumeAt, a.lastPosition = 0, 0
 	a.resumeIssued = false
 	a.panelOpen, a.panelTouched, a.panelSource = false, false, -1
@@ -555,10 +574,49 @@ func (a *app) pauseForWindowHide() {
 		if a.player.Playing() {
 			a.player.Pause()
 		}
-		a.recordHistory(a.player, time.Now())
+		// Persist the current position once playback and any resume seek settle.
+		if a.player.Ready() && a.player.Err() == nil && a.playFailure == nil &&
+			a.resumeAt == 0 && !a.autoNextPending {
+			a.recordHistory(a.player, time.Now())
+		}
 	}
 	a.flushHistory()
 	a.syncNowPlayingState()
+}
+
+type startupData struct {
+	ready   sync.WaitGroup
+	sources startupSources
+	shares  startupSMB
+}
+
+// Decode the two potentially large local caches while MyGo starts. Neither
+// reader touches the window or starts network work.
+func preloadStartup() *startupData {
+	data := &startupData{}
+	data.ready.Go(func() { data.sources = readStartupSources(savedSourcePath()) })
+	data.ready.Go(func() { data.shares = readStartupSMB("") })
+	return data
+}
+
+func (a *app) restoreStartup(data *startupData) {
+	a.initDiscovery()
+	a.restoreHistory()
+	a.restoreFavorites()
+	a.restoreLiveState()
+	a.restoreSearchHistory()
+	a.restoreLatency()
+	a.restoreSiteHealth()
+	a.restorePreferences()
+	a.restoreSeriesSkips()
+	a.restoreSourceMemory()
+	a.restorePanCredentials()
+	a.restoreMediaServers()
+	data.ready.Wait()
+	a.applyStartupSMB(data.shares)
+	a.restoreWebDAV()
+	a.restoreOpenList()
+	a.applyStartupSources(data.sources)
 }
 
 func main() {
@@ -570,6 +628,7 @@ func main() {
 	if !mygo.App.RequestSingleInstanceLock() {
 		return
 	}
+	startup := preloadStartup()
 	// Xiaomu always uses a unified cinema dark appearance across all pages,
 	// regardless of the OS light/dark setting.
 	mygo.Theme.SetSource(mygo.ThemeDark)
@@ -642,21 +701,8 @@ func main() {
 		a.windowReady = true
 		a.dispatch = win.Update
 		a.watchUpdates()
-		a.initDiscovery()
-		a.restoreHistory()
-		a.restoreFavorites()
-		a.restoreLiveState()
-		a.restoreSearchHistory()
-		a.restoreLatency()
-		a.restoreSiteHealth()
-		a.restorePreferences()
-		a.restoreSeriesSkips()
-		a.restoreSourceMemory()
-		a.restorePanCredentials()
-		a.restoreMediaServers()
-		a.restoreSMB()
 		// MyGo can show the window on its first native query or update.
-		a.restoreSavedSource()
+		a.restoreStartup(startup)
 		if runtime.GOOS == "windows" {
 			// The content under the caption buttons always has a dark background.
 			win.SetWindowButtonsTheme(mygo.ThemeDark)

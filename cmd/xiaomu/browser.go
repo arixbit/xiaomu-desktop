@@ -56,6 +56,7 @@ const (
 	jobPan                              // verifying cloud-drive credentials or cleaning temp files
 	jobLocalPoster                      // finding artwork for the local video just opened
 	jobLocalPosterRead                  // reading visible artwork from the local cache
+	jobResumeFile                       // checking the home shortcut's local file
 	jobLocalPosterSearch                // searching or saving a manual artwork match
 	jobSourceProfile                    // enabling a saved source in source management
 	jobMediaEpisodes                    // listing a private media series while its video plays
@@ -63,6 +64,10 @@ const (
 	jobPrivateSeries                    // loading episodes for a private search result
 	jobMediaBrowse                      // listing folders or videos on a private media server
 	jobMediaConnect                     // validating a connection from the add-server dialog
+	jobWebDAV                           // listing WebDAV directories
+	jobWebDAVScan                       // scanning a WebDAV server for videos
+	jobOpenList                         // browsing or searching an OpenList server
+	jobShareCard                        // rendering a shareable poster card in the detail dialog
 	jobSlots
 )
 
@@ -89,7 +94,8 @@ func (a *app) busy() bool {
 	a.jobsMu.Lock()
 	defer a.jobsMu.Unlock()
 	for i := range a.jobs {
-		if jobSlot(i) == jobMediaEpisodes || jobSlot(i) == jobSMB || jobSlot(i) == jobPrivateSeries || (jobSlot(i) >= jobLocalPoster && jobSlot(i) <= jobLocalPosterSearch) {
+		switch jobSlot(i) {
+		case jobMediaEpisodes, jobSMB, jobPrivateSeries, jobLocalPoster, jobLocalPosterRead, jobResumeFile, jobLocalPosterSearch, jobWebDAV, jobWebDAVScan, jobOpenList, jobShareCard:
 			continue
 		}
 		if a.jobs[i].cancel != nil {
@@ -249,10 +255,14 @@ func (a *app) runUntil(slot jobSlot, label string, deadline time.Time, work func
 }
 
 func jobTimeout(slot jobSlot) time.Duration {
-	if slot == jobDanmaku {
+	switch slot {
+	case jobDanmaku:
 		return 90 * time.Second
+	case jobWebDAVScan:
+		return 10 * time.Minute
+	default:
+		return 30 * time.Second
 	}
-	return 30 * time.Second
 }
 
 func jobError(label string, err error) string {
@@ -302,6 +312,7 @@ func (a *app) close() {
 	}
 	_ = a.siteHealth.flush()
 	a.closeSite()
+	a.closeOpenList()
 	a.clearTitle()
 	a.closeCurrentPlayer()
 	a.syncNowPlaying()
@@ -449,15 +460,6 @@ func (a *app) applyConfigFull(raw string, doc *config.Config, restoring, refresh
 	}
 }
 
-func (a *app) applyCachedConfig(raw string, cached cachedSourceConfig) {
-	root, docs, liveChannels, liveEPG := cached.restore()
-	if root == nil {
-		return
-	}
-	a.browser.importOpen = false
-	a.applyLibraryConfig(raw, root, docs, liveChannels, liveEPG)
-}
-
 func (a *app) applyLibraryConfig(raw string, doc *config.Config, cached map[string]*config.Config, liveChannels map[string][]iptv.Channel, liveEPG map[string]string) {
 	a.applyLibraryConfigMode(raw, doc, cached, liveChannels, liveEPG, false)
 }
@@ -467,6 +469,8 @@ func (a *app) applyLibraryConfigMode(raw string, doc *config.Config, cached map[
 		a.cancelJob(jobSite)
 		a.closeMediaBrowse()
 		a.closeSMBBrowse()
+		a.closeWebDAVBrowse()
+		a.closeOpenList()
 		a.cancelJob(jobPrivateSeries)
 		a.stopPrivateSearch()
 		a.privateSearch = privateSearchUI{}

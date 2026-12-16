@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/arixbit/xiaomu-desktop/internal/httpx"
 )
 
 // SMBFile is one open SMB file. The proxy only reads it with ReadAt, so a
@@ -161,10 +163,13 @@ func (p *Proxy) serveSMB(w http.ResponseWriter, r *http.Request) {
 	if ctx.Err() != nil {
 		return
 	}
-	size := f.Size()
+	serveReadAtFile(w, r, f, f.Size(), smbContentType(binding.path))
+}
+
+func serveReadAtFile(w http.ResponseWriter, r *http.Request, f io.ReaderAt, size int64, contentType string) {
 	w.Header().Set("Accept-Ranges", "bytes")
-	if ct := smbContentType(binding.path); ct != "" {
-		w.Header().Set("Content-Type", ct)
+	if contentType != "" {
+		w.Header().Set("Content-Type", contentType)
 	}
 	rg := r.Header.Get("Range")
 	if rg == "" {
@@ -176,7 +181,7 @@ func (p *Proxy) serveSMB(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(w, io.NewSectionReader(f, 0, size))
 		return
 	}
-	start, length, ok := parseByteRange(rg, size)
+	start, length, ok := httpx.ParseByteRange(rg, size)
 	if !ok {
 		w.Header().Set("Content-Range", "bytes */"+strconv.FormatInt(size, 10))
 		http.Error(w, "range not satisfiable", http.StatusRequestedRangeNotSatisfiable)
@@ -189,45 +194,6 @@ func (p *Proxy) serveSMB(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = io.CopyN(w, io.NewSectionReader(f, start, length), length)
-}
-
-func parseByteRange(header string, size int64) (start, length int64, ok bool) {
-	if size < 0 || !strings.HasPrefix(header, "bytes=") || strings.Contains(header, ",") {
-		return 0, 0, false
-	}
-	spec := strings.TrimPrefix(header, "bytes=")
-	lo, hi, found := strings.Cut(spec, "-")
-	if !found || lo == "" && hi == "" {
-		return 0, 0, false
-	}
-	if lo == "" {
-		suffix, err := strconv.ParseInt(hi, 10, 64)
-		if err != nil || suffix <= 0 {
-			return 0, 0, false
-		}
-		if size == 0 {
-			return 0, 0, false
-		}
-		if suffix > size {
-			suffix = size
-		}
-		return size - suffix, suffix, true
-	}
-	start, err := strconv.ParseInt(lo, 10, 64)
-	if err != nil || start < 0 || start >= size {
-		return 0, 0, false
-	}
-	if hi == "" {
-		return start, size - start, true
-	}
-	end, err := strconv.ParseInt(hi, 10, 64)
-	if err != nil || end < start {
-		return 0, 0, false
-	}
-	if end >= size {
-		end = size - 1
-	}
-	return start, end - start + 1, true
 }
 
 func smbContentType(path string) string {
