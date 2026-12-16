@@ -124,6 +124,8 @@ func (a *app) resetLibrary(doc *config.Config) {
 	a.resetLibraryWithCache(doc, nil, nil, nil)
 }
 
+// The startup reader transfers ownership of the decoded channel cache.
+// loadLiveSourceThen copies the selected playlist before it becomes active.
 func (a *app) resetLibraryWithCache(doc *config.Config, cached map[string]*config.Config, liveChannels map[string][]iptv.Channel, liveEPG map[string]string) {
 	a.cancelLibraryWork()
 	a.cancelSourceSpeedTest()
@@ -151,7 +153,7 @@ func (a *app) resetLibraryWithCache(doc *config.Config, cached map[string]*confi
 	*l = libraryBrowser{
 		root:           doc,
 		cached:         docs,
-		liveChannels:   cloneLiveChannelsMap(liveChannels),
+		liveChannels:   liveChannels,
 		liveEPG:        cloneStringMap(liveEPG),
 		feed:           libraryScan{generation: l.feed.generation, selected: -1},
 		search:         search,
