@@ -19,7 +19,8 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-const updateReleaseDownloadBase = "https://github.com/arixbit/xiaomu-desktop/releases/latest/download/"
+const projectURL = "https://github.com/arixbit/xiaomu-desktop"
+const updateReleaseDownloadBase = projectURL + "/releases/latest/download/"
 
 var errInsecureUpdateRedirect = errors.New("拒绝通过非 HTTPS 跳转下载更新")
 

@@ -3,10 +3,67 @@ package main
 import (
 	"fmt"
 	"math"
+	"runtime"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
+
+func TestSidebarAbout(t *testing.T) {
+	for _, width := range []int{1120, 640, 560} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			a := &app{}
+			t.Cleanup(a.close)
+			tt := ui.NewTester(a.view, width, 420)
+			tt.SetTitleBar(ui.TitleBar{Height: 32, Bottom: 32, Right: 138})
+			tt.Frame()
+			btn, ok := tt.Find("关于小幕")
+			if ok != (runtime.GOOS == "windows") {
+				t.Fatalf("unexpected About entry on %s: %v", runtime.GOOS, ok)
+			}
+			if !ok {
+				return
+			}
+			x, y := btn.X+6, btn.Y+btn.H/2
+			side, ok := tt.Find("拖动窗口（侧边栏）")
+			if !ok || btn.X+btn.W >= side.X+side.W {
+				t.Fatalf("About covers the drag area: button=%+v sidebar=%+v", btn, side)
+			}
+			tt.ClickAt(side.X+side.W-4, y)
+			if tt.HasText("GitHub 项目主页") {
+				t.Fatal("empty sidebar space opened About")
+			}
+			tt.Move(x, y)
+			if tt.Cursor() != ui.CursorPointer {
+				t.Fatal("logo is not clickable")
+			}
+			tt.ClickAt(x, y)
+			tt.Advance(time.Second)
+			if err := tt.Click("GitHub 项目主页"); err != nil {
+				t.Fatal(err)
+			}
+			if urls := tt.OpenedURLs(); len(urls) != 1 || urls[0] != "https://github.com/arixbit/xiaomu-desktop" {
+				t.Fatalf("opened URLs: %v", urls)
+			}
+			tt.Key(0, ui.KeyEscape)
+			tt.Advance(time.Second)
+			if tt.HasText("GitHub 项目主页") {
+				t.Fatal("Escape did not dismiss About")
+			}
+			if err := tt.Click("小幕"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Advance(time.Second)
+			if err := tt.Click("关闭"); err != nil {
+				t.Fatal(err)
+			}
+			if tt.HasText("GitHub 项目主页") || a.route() != routeHome {
+				t.Fatal("About did not return to the original page")
+			}
+		})
+	}
+}
 
 func TestRootPagesHideBackButton(t *testing.T) {
 	_, doc := suggestionTestServer(t)
