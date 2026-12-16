@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/updater"
 	"github.com/egoist/mygo/ui"
 )
@@ -536,8 +537,22 @@ func (a *app) sidebar(c *ui.Context) {
 			brand := ui.Row(c.Key("sidebar-brand")).FillWidth().AlignItems(ui.Center).
 				Padding(0, 12, titleBottom, 12).Gap(8)
 			brand.Children(func() {
-				ui.Image(c, sidebarLogo).Size(20, 20).Fit(ui.Contain).Shrink(0).PassThrough()
-				ui.Text(c, "小幕").FontSize(20).Bold().SingleLine()
+				drawBrand := func() {
+					ui.Image(c, sidebarLogo).Size(20, 20).Fit(ui.Contain).Shrink(0).PassThrough()
+					ui.Text(c, "小幕").FontSize(20).Bold().SingleLine()
+				}
+				if runtime.GOOS == "windows" {
+					btn := ui.ButtonBase(c.Key("about")).Gap(8).Cursor(ui.CursorPointer).
+						Label("关于小幕").Tooltip("关于小幕")
+					applyPressPose(btn).Children(drawBrand)
+					open := ui.Local(btn, "open", func() bool { return false })
+					if btn.Clicked() {
+						*open = true
+					}
+					aboutDialog(c, open)
+				} else {
+					drawBrand()
+				}
 				ui.Spacer(c)
 				if a.sidebarCollapseButton(c).Clicked() {
 					a.toggleSidebar(winW)
@@ -1059,6 +1074,29 @@ func (a *app) statusView(c *ui.Context) {
 				a.clearStatus()
 			}
 		}
+	})
+}
+
+func aboutDialog(c *ui.Context, open *bool) {
+	keyedDialog(c, "dlg-about", open, func(backdrop, panel ui.Element) {
+		p := paletteFor(c)
+		backdrop.Background(p.dialogScrim).Transition(transDialogScrim)
+		panel.Label("关于小幕").Width(340).Padding(28).Radius(22).Gap(10).AlignItems(ui.Center).TextColor(p.text)
+		applyPane(panel, p, p.dialogMat)
+		applyDialogPanelPose(c, panel)
+		if railIconButton(c, iconClose, "关闭", "关闭 (Esc)", 30).Width(30).Absolute().Top(10).Right(10).Clicked() {
+			*open = false
+		}
+		ui.Image(c, sidebarLogo).Size(64, 64).Fit(ui.Contain)
+		ui.Text(c, "小幕 Xiaomu").FontSize(dialogTitleFontSize).Bold()
+		version := "开发版"
+		if v := mygo.App.Version(); v != "" {
+			version = "版本 " + v
+		}
+		ui.Text(c, version).FontSize(13).TextColor(p.textMuted).Selectable()
+		ui.Text(c, "一个入口，聚合你的所有片源。").FontSize(14)
+		ui.Text(c, "小幕是一款免费、开源的跨平台播放器，\n让观影回归简单与纯粹。").FontSize(14).TextAlign(ui.Center)
+		ui.Link(c, "GitHub 项目主页", projectURL).FontSize(14).TextColor(p.accentLightText)
 	})
 }
 
