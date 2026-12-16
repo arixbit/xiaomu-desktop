@@ -1,6 +1,7 @@
 package main
 
 import (
+	"image"
 	"image/png"
 	"math"
 	"os"
@@ -182,5 +183,83 @@ func TestDanmakuDialogAlignmentAndScrollbarClearance(t *testing.T) {
 
 		tt.Scroll(viewport.X+viewport.W/2, viewport.Y+viewport.H/2, 0, 140)
 		save("dialog-scrolled.png", tt)
+	}
+}
+
+func TestDanmakuBadgeGlyphVerticallyCentered(t *testing.T) {
+	const scale = 4
+	renderBadge := func(enabled bool) *image.RGBA {
+		a := newPlayerTestApp(t)
+		a.preferences.Danmaku.Enabled = enabled
+		return ui.Render(func(c *ui.Context) {
+			ui.Box(c).Fill().Background(ui.RGB(18, 20, 26)).Center().Children(func() {
+				a.danmakuButton(c)
+			})
+		}, 44, 44, scale)
+	}
+
+	onImg := renderBadge(true)
+	b := onImg.Bounds()
+	boxTop, boxBot := b.Max.Y, b.Min.Y
+	glyphTop, glyphBot := b.Max.Y, b.Min.Y
+	glyphLeft, glyphRight := b.Max.X, b.Min.X
+
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			px := onImg.RGBAAt(x, y)
+			// Coral fill or white glyph inside the enabled badge.
+			if px.R > 190 && px.G < 140 && px.B < 120 {
+				if y < boxTop {
+					boxTop = y
+				}
+				if y > boxBot {
+					boxBot = y
+				}
+			}
+			// White glyph strokes of 弹 inside the coral badge.
+			if px.R > 215 && px.G > 215 && px.B > 215 {
+				if y < glyphTop {
+					glyphTop = y
+				}
+				if y > glyphBot {
+					glyphBot = y
+				}
+				if x < glyphLeft {
+					glyphLeft = x
+				}
+				if x > glyphRight {
+					glyphRight = x
+				}
+			}
+		}
+	}
+	if boxTop >= boxBot || glyphTop >= glyphBot {
+		t.Fatalf("failed to detect badge/glyph pixels: box=[%d..%d] glyph=[%d..%d]", boxTop, boxBot, glyphTop, glyphBot)
+	}
+	topGap := glyphTop - boxTop
+	botGap := boxBot - glyphBot
+	diff := topGap - botGap
+	if diff < 0 {
+		diff = -diff
+	}
+	if diff > scale { // <= 1 DIP tolerance at 4x scale
+		t.Fatalf("danmaku glyph vertically off-center: topGap=%dpx botGap=%dpx (scale=%d)", topGap, botGap, scale)
+	}
+	if topGap < 2*scale || botGap < 2*scale {
+		t.Fatalf("danmaku glyph too tight against badge border: topGap=%dpx botGap=%dpx", topGap, botGap)
+	}
+
+	if dumpDir := os.Getenv("XIAOMU_DANMAKU_DIALOG_DUMP_DIR"); dumpDir != "" {
+		offImg := renderBadge(false)
+		f1, _ := os.Create(filepath.Join(dumpDir, "dm-badge-on-4x.png"))
+		if f1 != nil {
+			_ = png.Encode(f1, onImg)
+			_ = f1.Close()
+		}
+		f2, _ := os.Create(filepath.Join(dumpDir, "dm-badge-off-4x.png"))
+		if f2 != nil {
+			_ = png.Encode(f2, offImg)
+			_ = f2.Close()
+		}
 	}
 }

@@ -483,6 +483,7 @@ func (a *app) shell(c *ui.Context) {
 			a.mediaServerDialog(c)
 			a.localPosterDialog(c)
 			a.localPosterSettingsDialog(c)
+			a.shareDialog(c)
 		})
 	})
 }
