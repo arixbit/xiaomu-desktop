@@ -274,10 +274,11 @@ func (a *app) openPanShare(ref pan.ShareRef) {
 		},
 	}
 	a.title = &titlePage{
-		name:   item.Video.Name,
-		seeds:  []library.Item{item},
-		auto:   false,
-		failed: map[string]string{},
+		name:    item.Video.Name,
+		seeds:   []library.Item{item},
+		pending: item,
+		auto:    false,
+		failed:  map[string]string{},
 	}
 	a.push(routeDetail)
 	originTitle := a.title
