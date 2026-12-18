@@ -133,3 +133,32 @@ func TestOpenReusesProbedScriptWithoutDoubleFetch(t *testing.T) {
 		t.Fatalf("probed FongMi script was downloaded %d times, want 1", hits.Load())
 	}
 }
+
+func TestOpenCatVodScript(t *testing.T) {
+	const script = `export function __jsEvalReturn() {
+  return {
+    async init() {},
+    async home() { return JSON.stringify({class: [{type_id: "9", type_name: "剧集"}]}); },
+    async category() { return JSON.stringify({list: [{vod_id: "3", vod_name: "示例"}]}); }
+  };
+}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript")
+		fmt.Fprint(w, script)
+	}))
+	defer srv.Close()
+	// A CatVodOpen script arrives classified as a FongMi candidate; Open must
+	// detect __jsEvalReturn and route it to the CatVod entry.
+	s, categories, err := Open(context.Background(), config.Site{Kind: config.KindFongMi, Type: 3, API: srv.URL + "/spider.js"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if len(categories) != 1 || categories[0].ID != "9" {
+		t.Fatalf("categories: %+v", categories)
+	}
+	page, err := s.Category(context.Background(), "9", 1)
+	if err != nil || len(page.Videos) != 1 || page.Videos[0].ID != "3" {
+		t.Fatalf("page: %+v, %v", page, err)
+	}
+}

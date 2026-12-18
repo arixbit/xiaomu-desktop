@@ -1,4 +1,5 @@
-// Package fongmi adapts FongMi class spiders to the catalog data model.
+// Package fongmi adapts FongMi class spiders and CatVodOpen
+// __jsEvalReturn scripts to the catalog data model.
 package fongmi
 
 import (
@@ -19,58 +20,65 @@ type Session struct {
 	mu     sync.Mutex
 	engine *drpy.Engine
 	home   catalog.Page
+	label  string // "fongmi" or "catvod", for error messages
 }
 
 // Open loads a FongMi module, initializes its Spider subclass and reads categories.
 func Open(ctx context.Context, site config.Site, assets string) (*Session, []catalog.Category, error) {
-	if site.Kind != config.KindFongMi {
+	if site.Kind != config.KindFongMi && site.Kind != config.KindCatVod {
 		return nil, nil, fmt.Errorf("fongmi: unsupported site kind %s", site.Kind)
 	}
 	if site.API == "" {
 		return nil, nil, fmt.Errorf("fongmi: site has no script URL")
 	}
+	label := "fongmi"
+	wrapper := spiderWrapper
+	if site.Kind == config.KindCatVod {
+		label = "catvod"
+		wrapper = catvodWrapper
+	}
 	key, _ := json.Marshal(site.Key)
 	api, _ := json.Marshal(site.API)
 	shim := fmt.Sprintf(catvodModule, key)
-	wrapperURL := site.API + "#xiaomu-fongmi"
+	wrapperURL := site.API + "#xiaomu-" + label
 	modules := map[string]string{
 		"catvod":                    shim,
 		"assets://js/lib/catvod.js": shim,
-		wrapperURL:                  fmt.Sprintf(spiderWrapper, api),
+		wrapperURL:                  fmt.Sprintf(wrapper, api),
 	}
 	eng, err := drpy.Open(drpy.Options{AssetsDir: assets, Modules: modules})
 	if err != nil {
 		return nil, nil, err
 	}
-	s := &Session{engine: eng}
+	s := &Session{engine: eng, label: label}
 	if err := eng.LoadContext(ctx, wrapperURL); err != nil {
 		s.Close()
-		return nil, nil, fmt.Errorf("fongmi: load %s: %w", site.API, err)
+		return nil, nil, fmt.Errorf("%s: load %s: %w", label, site.API, err)
 	}
 	var ext any = site.Ext
 	if strings.HasPrefix(strings.TrimSpace(site.Ext), "{") || strings.HasPrefix(strings.TrimSpace(site.Ext), "[") {
 		if err := json.Unmarshal([]byte(site.Ext), &ext); err != nil {
 			s.Close()
-			return nil, nil, fmt.Errorf("fongmi: invalid ext JSON: %w", err)
+			return nil, nil, fmt.Errorf("%s: invalid ext JSON: %w", label, err)
 		}
 	}
 	if _, err := eng.CallAwait(ctx, "init", ext); err != nil {
 		s.Close()
-		return nil, nil, fmt.Errorf("fongmi: initialize %s: %w", site.API, err)
+		return nil, nil, fmt.Errorf("%s: initialize %s: %w", label, site.API, err)
 	}
 	raw, err := eng.CallAwait(ctx, "home", false)
 	if err != nil {
 		s.Close()
-		return nil, nil, fmt.Errorf("fongmi: home %s: %w", site.API, err)
+		return nil, nil, fmt.Errorf("%s: home %s: %w", label, site.API, err)
 	}
 	var home struct {
 		Categories []catalog.Category `json:"class"`
 	}
 	if err := json.Unmarshal([]byte(raw), &home); err != nil {
 		s.Close()
-		return nil, nil, fmt.Errorf("fongmi: categories %s: %w", site.API, err)
+		return nil, nil, fmt.Errorf("%s: categories %s: %w", label, site.API, err)
 	}
-	s.home, _ = readPage(raw, 1, nil) // A class spider may include home videos here.
+	s.home, _ = s.readPage(raw, 1, nil) // A class spider may include home videos here.
 	return s, home.Categories, nil
 }
 
@@ -80,7 +88,7 @@ func (s *Session) Home(ctx context.Context) (catalog.Page, error) {
 		return s.home, ctx.Err()
 	}
 	raw, err := s.call(ctx, "homeVod")
-	return readPage(raw, 1, err)
+	return s.readPage(raw, 1, err)
 }
 
 // Close releases the script runtime.
@@ -106,7 +114,7 @@ func (s *Session) call(ctx context.Context, name string, args ...any) (string, e
 		return "", err
 	}
 	if s.engine == nil {
-		return "", fmt.Errorf("fongmi: site is closed")
+		return "", fmt.Errorf("%s: site is closed", s.label)
 	}
 	return s.engine.CallAwait(ctx, name, args...)
 }
@@ -114,22 +122,22 @@ func (s *Session) call(ctx context.Context, name string, args ...any) (string, e
 // Category returns one page of videos.
 func (s *Session) Category(ctx context.Context, id string, page int) (catalog.Page, error) {
 	raw, err := s.call(ctx, "category", id, page, false, map[string]any{})
-	return readPage(raw, page, err)
+	return s.readPage(raw, page, err)
 }
 
 // Search returns one page of matching videos.
 func (s *Session) Search(ctx context.Context, query string, page int) (catalog.Page, error) {
 	raw, err := s.call(ctx, "search", query, false, page)
-	return readPage(raw, page, err)
+	return s.readPage(raw, page, err)
 }
 
-func readPage(raw string, page int, err error) (catalog.Page, error) {
+func (s *Session) readPage(raw string, page int, err error) (catalog.Page, error) {
 	if err != nil {
 		return catalog.Page{}, err
 	}
 	out, err := catalog.DecodePage([]byte(raw), page)
 	if err != nil {
-		return catalog.Page{}, fmt.Errorf("fongmi: video list: %w", err)
+		return catalog.Page{}, fmt.Errorf("%s: video list: %w", s.label, err)
 	}
 	if len(out.Videos) == 0 {
 		out.Videos = nil
@@ -145,13 +153,13 @@ func (s *Session) Detail(ctx context.Context, id string) (catalog.Detail, error)
 	}
 	detail, found, err := catalog.DecodeDetail([]byte(raw))
 	if err != nil {
-		return catalog.Detail{}, fmt.Errorf("fongmi: detail: %w", err)
+		return catalog.Detail{}, fmt.Errorf("%s: detail: %w", s.label, err)
 	}
 	if !found {
-		return catalog.Detail{}, fmt.Errorf("fongmi: site returned no detail")
+		return catalog.Detail{}, fmt.Errorf("%s: site returned no detail", s.label)
 	}
 	if len(detail.Sources) == 0 {
-		return catalog.Detail{}, fmt.Errorf("fongmi: video has no playable episodes")
+		return catalog.Detail{}, fmt.Errorf("%s: video has no playable episodes", s.label)
 	}
 	return detail, nil
 }
@@ -186,6 +194,36 @@ export default {
   async detail(id) { return output(spider.detailContent([id])); },
   async play(flag, id, vipFlags) { return output(spider.playerContent(flag, id, vipFlags)); },
   async destroy() { await spider.destroy(); return ''; }
+};
+`
+
+// CatVodOpen scripts export __jsEvalReturn() instead of a Spider subclass.
+// Call it directly and adapt the returned object's methods, which already
+// match the TVBox spider surface; results may be JSON strings or objects.
+const catvodWrapper = `
+import { __jsEvalReturn } from %s;
+if (typeof __jsEvalReturn !== 'function') {
+  throw new TypeError('CatVodOpen script must export __jsEvalReturn()');
+}
+const spider = __jsEvalReturn();
+if (!spider || typeof spider !== 'object') {
+  throw new TypeError('__jsEvalReturn() must return a spider object');
+}
+async function output(value) {
+  const result = await value;
+  if (typeof result === 'string') return result;
+  if (!result || typeof result !== 'object') throw new TypeError('CatVodOpen method must return a JSON string or object');
+  return JSON.stringify(result);
+}
+export default {
+  async init(ext) { if (spider.init) await spider.init(ext); return ''; },
+  async home(filter) { return output(spider.home(filter)); },
+  async homeVod() { return spider.homeVod ? output(spider.homeVod()) : JSON.stringify({list: []}); },
+  async category(id, page, filter, extend) { return output(spider.category(id, String(page), filter, extend)); },
+  async search(query, quick, page) { return output(spider.search(query, quick, String(page))); },
+  async detail(id) { return output(spider.detail(id)); },
+  async play(flag, id, vipFlags) { return output(spider.play(flag, id, vipFlags)); },
+  async destroy() { if (spider.destroy) await spider.destroy(); return ''; }
 };
 `
 
