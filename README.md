@@ -13,6 +13,18 @@
 </p>
 
 <p align="center">
+  <strong>📱 小幕移动版 · Xiaomu Mobile</strong><br>
+  小幕移动版专为触屏设计，在 Android 和 iOS 上都能跨站搜索、选集续播、看弹幕和 IPTV 直播。<br>
+  Designed for touchscreens, Xiaomu Mobile lets you search across sources, choose episodes, resume playback, view danmaku, and stream live IPTV on Android and iOS.
+</p>
+
+<p align="center">
+  <a href="https://github.com/arixbit/xiaomu-mobile">移动版仓库 · Mobile Repository</a> ·
+  <a href="https://ai.arixbit.me/xiaomu/#android">下载 Android 版 · Download for Android</a> ·
+  <a href="https://ai.arixbit.me/xiaomu/#ios">下载 iOS 版 · Download for iOS</a>
+</p>
+
+<p align="center">
   <a href="https://github.com/arixbit/xiaomu-desktop/releases/latest"><img src="https://img.shields.io/github/v/release/arixbit/xiaomu-desktop" alt="最新版本"></a>
   <img src="https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&amp;logoColor=white" alt="macOS 13+">
   <img src="https://img.shields.io/badge/Windows-10%2F11-0078D6?logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCAyNCAyNCc%2BPHBhdGggZmlsbD0nd2hpdGUnIGQ9J00zIDUuNiAxMC42IDQuNXY3SDN6TTEyLjEgNC4zIDIxIDN2OC41aC04Ljl6TTMgMTNoNy42djdMMyAxOC45ek0xMi4xIDEzSDIxdjguNWwtOC45LTEuM3onLz48L3N2Zz4%3D" alt="Windows 10/11">
@@ -65,6 +77,21 @@ curl -fsSL https://github.com/arixbit/xiaomu-desktop/releases/latest/download/in
 ```
 
 打开小幕即可播放本地视频。需要使用自备片源时，可在「片源管理」导入配置，或在「直播」页导入自己的频道列表。
+
+### 移动版 · Mobile
+
+小幕移动版沿用桌面版的片源解析、播放代理和弹幕核心，并针对手机和平板优化了触控操作和播放体验。
+
+Xiaomu Mobile shares the desktop app’s source parsing, playback proxy, and danmaku engine, with an interface designed for phones and tablets.
+
+| 平台 · Platform | 安装方式 · Installation | 下载 · Download |
+|---|---|---|
+| Android | 直接安装 APK · Install the APK directly | [Android APK](https://ai.arixbit.me/xiaomu/#android) |
+| iOS | 需自行签名安装 · Self-signing required | [iOS IPA](https://ai.arixbit.me/xiaomu/#ios) |
+
+移动版独立维护和发布，更多功能及使用说明请访问 [xiaomu-mobile](https://github.com/arixbit/xiaomu-mobile)。
+
+Xiaomu Mobile is maintained and released independently. Visit [xiaomu-mobile](https://github.com/arixbit/xiaomu-mobile) for features and documentation.
 
 ## 界面预览
 
