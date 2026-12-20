@@ -23,11 +23,13 @@ const (
 	posterPixelLimit     = 8 << 20
 	posterDimensionLimit = 4096
 	posterTimeout        = 10 * time.Second
+	doubanPrimaryTimeout = 3 * time.Second
 )
 
 var (
 	posterClient     = httpx.NewClient(posterTimeout)
 	posterClientOnce sync.Once
+	slowDoubanHosts  sync.Map // Known image host -> time to try it first again.
 	posterNetClient  = &http.Client{Transport: posterRoundTripper{}, Timeout: posterTimeout}
 )
 
@@ -98,6 +100,19 @@ func (a *app) poster(c *ui.Context, raw string) ui.ImageSource {
 type posterRoundTripper struct{}
 
 func (posterRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, data, err := downloadPoster(req)
+	if err != nil {
+		return nil, err
+	}
+	out := *resp
+	out.Body = io.NopCloser(bytes.NewReader(data))
+	out.ContentLength = int64(len(data))
+	return &out, nil
+}
+
+// The grid consumes the validated bytes directly. Only HTTP clients need
+// them wrapped in a new response body.
+func downloadPoster(req *http.Request) (*http.Response, []byte, error) {
 	ctx := req.Context()
 	if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > posterTimeout {
 		var cancel context.CancelFunc
@@ -123,18 +138,40 @@ func (posterRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		stripMediaPosterQuery(cloned.URL)
 	}
-	resp, err := fetchValidatedPosterResponse(cloned)
-	if err == nil || ctx.Err() != nil {
-		return resp, err
-	}
+
 	altHost, ok := doubanAlternateHost(cloned.URL, host)
 	if !ok {
-		return nil, err
+		return fetchValidatedPosterResponse(cloned)
 	}
+
+	// Reuse a working alternate for the rest of a slow grid load.
+	primaryTimeout := doubanPrimaryTimeout
+	until, known := slowDoubanHosts.Load(host)
+	preferAlternate := known && time.Now().Before(until.(time.Time))
+	if preferAlternate {
+		primaryTimeout = posterTimeout
+		cloned.URL.Host, altHost = altHost, cloned.URL.Host
+		cloned.Host = cloned.URL.Host
+	}
+
+	// A slow body can consume the entire deadline even after HTTP 200.
+	// Reserve time for one alternate within the original request budget.
+	primary, cancel := context.WithTimeout(ctx, primaryTimeout)
+	resp, data, err := fetchValidatedPosterResponse(cloned.WithContext(primary))
+	timedOut := primary.Err() == context.DeadlineExceeded
+	cancel()
+	if err == nil || ctx.Err() != nil {
+		return resp, data, err
+	}
+
 	retry := cloned.Clone(ctx)
 	retry.URL.Host = altHost
 	retry.Host = altHost
-	return fetchValidatedPosterResponse(retry)
+	resp, data, err = fetchValidatedPosterResponse(retry)
+	if err == nil && timedOut && !preferAlternate {
+		slowDoubanHosts.Store(host, time.Now().Add(30*time.Second))
+	}
+	return resp, data, err
 }
 
 func isDoubanImageHost(host string) bool {
@@ -152,42 +189,41 @@ func doubanAlternateHost(u *url.URL, host string) (string, bool) {
 	switch host {
 	case "img1.doubanio.com":
 		return "img3.doubanio.com", true
-	case "img2.doubanio.com", "img3.doubanio.com", "img9.doubanio.com":
-		return "img1.doubanio.com", true
+	case "img2.doubanio.com":
+		return "img9.doubanio.com", true
+	case "img3.doubanio.com", "img9.doubanio.com":
+		return "img2.doubanio.com", true
 	default:
 		return "", false
 	}
 }
 
-func fetchValidatedPosterResponse(req *http.Request) (*http.Response, error) {
+func fetchValidatedPosterResponse(req *http.Request) (*http.Response, []byte, error) {
 	resp, err := posterClient.Do(req)
 	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode == http.StatusNotModified {
-		return resp, nil
+		return nil, nil, err
 	}
 	defer httpx.DrainAndClose(resp.Body)
+	if resp.StatusCode == http.StatusNotModified {
+		return resp, nil, nil
+	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("海报 HTTP %d", resp.StatusCode)
+		return nil, nil, fmt.Errorf("海报 HTTP %d", resp.StatusCode)
 	}
 	data, exceeded, err := httpx.ReadLimit(resp.Body, resp.ContentLength, maxPosterBytes)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if exceeded {
-		return nil, fmt.Errorf("海报超过 %d 字节", maxPosterBytes)
+		return nil, nil, fmt.Errorf("海报超过 %d 字节", maxPosterBytes)
 	}
 	if err := req.Context().Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := validatePosterBytes(data); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	out := *resp
-	out.Body = io.NopCloser(bytes.NewReader(data))
-	out.ContentLength = int64(len(data))
-	return &out, nil
+	return resp, data, nil
 }
 
 func validatePosterBytes(data []byte) error {
@@ -216,20 +252,20 @@ func fetchPoster(ctx context.Context, raw string) (ui.ImageSource, error) {
 	if err != nil {
 		return nil, err
 	}
-	resp, err := posterNetClient.Do(req)
+	_, data, err := downloadPoster(req)
 	if err != nil {
 		return nil, err
 	}
-	defer httpx.DrainAndClose(resp.Body)
-	data, exceeded, err := httpx.ReadLimit(resp.Body, resp.ContentLength, maxPosterBytes)
-	if err != nil {
-		return nil, err
-	}
-	if exceeded {
-		return nil, fmt.Errorf("海报超过 %d 字节", maxPosterBytes)
-	}
+	return decodePoster(data)
+}
+
+func decodePoster(data []byte) (ui.ImageSource, error) {
 	if img, err := ui.DecodeBitmapScaled(data, posterMaxSide); err == nil {
 		return img, nil
 	}
-	return ui.ParseSVG(data)
+	svg, err := ui.ParseSVG(data)
+	if err != nil {
+		return nil, err
+	}
+	return svg, nil
 }

@@ -95,10 +95,10 @@ func MergePage(base, page Feed) Feed {
 	if page.Total > 0 {
 		merged.Total = page.Total
 	}
-	if page.Next > base.Next {
+	if page.Next > base.Next && len(merged.Subjects) > len(base.Subjects) {
 		merged.Next = page.Next
 	} else {
-		// Pagination did not advance; mark exhausted so callers never loop.
+		// Some endpoints repeat the same page at successive offsets.
 		merged.Next = max(base.Next, merged.Total)
 	}
 	return merged

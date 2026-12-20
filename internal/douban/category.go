@@ -98,9 +98,11 @@ func MergeCategoryPage(base CategoryFeed, page CategoryPage) CategoryFeed {
 	combined := make([]Subject, 0, len(base.Subjects)+len(page.Subjects))
 	combined = append(combined, base.Subjects...)
 	combined = append(combined, page.Subjects...)
-	base.Subjects = cleanSubjects(combined)
+	subjects := cleanSubjects(combined)
+	advanced := page.Next > base.Next && len(subjects) > len(base.Subjects)
+	base.Subjects = subjects
 	base.Next = page.Next
-	base.HasMore = page.HasMore && page.Next > 0 && len(base.Subjects) < maxSubjects
+	base.HasMore = page.HasMore && advanced && len(subjects) < maxSubjects
 	return base
 }
 

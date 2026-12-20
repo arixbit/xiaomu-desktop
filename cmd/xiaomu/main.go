@@ -217,6 +217,7 @@ type app struct {
 
 func (a *app) view(c *ui.Context) {
 	a.marquee.beginFrame()
+	defer a.discovery.posters.endFrame()
 	defer a.observeNowPlaying()
 	defer a.syncPlaybackPower(time.Now())
 	a.handleKeyboard(c)
