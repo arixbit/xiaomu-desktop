@@ -29,6 +29,7 @@ const (
 	routePrivateSeries
 	routeWebDAV
 	routeOpenList
+	routeDoubanCategories
 )
 
 var tabs = []struct {
@@ -198,6 +199,8 @@ func (a *app) pop() {
 		a.privateSearch.series = privateSearchResult{}
 		a.privateSearch.episodes = nil
 		a.privateSearch.seriesErr = ""
+	case routeDoubanCategories:
+		a.stopDoubanCategory()
 	}
 	a.clearStatus()
 }
@@ -239,6 +242,9 @@ func (a *app) switchTab(kind routeKind) {
 // selection and page layout already identify the section, keeping the
 // macOS traffic-light area uncluttered when the sidebar is collapsed.
 func (a *app) toolbarTitle() string {
+	if a.route() == routeDoubanCategories {
+		return ""
+	}
 	if !a.canGoBack() {
 		return ""
 	}
@@ -269,6 +275,8 @@ func (a *app) pageTitle() string {
 		return "WebDAV"
 	case routeOpenList:
 		return a.openList.server.displayName()
+	case routeDoubanCategories:
+		return "豆瓣分类"
 	}
 	for _, tab := range tabs {
 		if tab.kind == a.route() {
@@ -464,6 +472,8 @@ func (a *app) shell(c *ui.Context) {
 								a.webDAVView(c)
 							case routeOpenList:
 								a.openListView(c)
+							case routeDoubanCategories:
+								a.doubanCategoryView(c)
 							case routePrivateSeries:
 								a.privateSeriesView(c)
 							default:

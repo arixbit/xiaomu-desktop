@@ -299,6 +299,7 @@ func (a *app) close() {
 	a.stopScan(&a.library.feed)
 	a.stopScan(&a.library.search)
 	a.stopDiscovery()
+	a.stopDoubanCategory()
 	a.jobsMu.Lock()
 	for i := range a.jobs {
 		if cancel := a.jobs[i].cancel; cancel != nil {
