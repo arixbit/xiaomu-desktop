@@ -88,11 +88,7 @@ func TestDoubanPosterRetriesOneAlternateHost(t *testing.T) {
 				if !ok {
 					t.Fatal("poster request has no deadline")
 				}
-				if calls == 1 && tt.alternate != "" {
-					if time.Until(gotDeadline) > 3*time.Second {
-						t.Fatal("no time reserved for alternate")
-					}
-				} else if !gotDeadline.Equal(deadline) {
+				if !gotDeadline.Equal(deadline) {
 					t.Fatal("request escaped caller deadline")
 				}
 				if calls == 2 && (r.URL.Host != tt.alternate || r.Host != tt.alternate) {
@@ -154,6 +150,64 @@ func TestDoubanPosterHeadersOnlyReachDoubanHosts(t *testing.T) {
 		if _, err := fetchPoster(context.Background(), raw); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestDoubanPosterIdleTimeout(t *testing.T) {
+	img := fixPNG(t, 48, 72)
+	for _, tc := range []struct {
+		name    string
+		chunks  int
+		want    time.Duration
+		calls   int
+		success bool
+	}{
+		{"steady progress", 4, 8 * time.Second, 1, true},
+		{"stalled body", 1, 5 * time.Second, 2, true},
+		{"total deadline", 6, 10 * time.Second, 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const host = "img3.doubanio.com"
+				defer slowDoubanHosts.Delete(host)
+				previous := posterClient
+				defer func() { posterClient = previous }()
+				var calls int
+				posterClient = &http.Client{Transport: posterTestTransport(func(r *http.Request) (*http.Response, error) {
+					calls++
+					if r.URL.Host != host {
+						return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(img))}, nil
+					}
+					reader, writer := io.Pipe()
+					go func() {
+						defer writer.Close()
+						for i := range tc.chunks {
+							select {
+							case <-r.Context().Done():
+								return
+							case <-time.After(2 * time.Second):
+							}
+							if _, err := writer.Write(img[i*len(img)/6 : (i+1)*len(img)/6]); err != nil {
+								return
+							}
+						}
+						if tc.chunks == 1 {
+							<-r.Context().Done()
+							return
+						}
+						writer.Write(img[tc.chunks*len(img)/6:])
+					}()
+					return &http.Response{StatusCode: http.StatusOK, Body: reader}, nil
+				})}
+
+				started := time.Now()
+				src, err := fetchPoster(t.Context(), "https://"+host+"/view/photo/example.png")
+				success := err == nil && src != nil
+				if success != tc.success || calls != tc.calls || time.Since(started) != tc.want {
+					t.Fatalf("calls=%d elapsed=%v error=%v", calls, time.Since(started), err)
+				}
+			})
+		})
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -128,11 +129,32 @@ func TestPosterBudgetAndNetImageCache(t *testing.T) {
 	}
 }
 
-func TestDiscoveryPosterDecodeAndDiskCache(t *testing.T) {
+func isolatePosterCache(t *testing.T) {
+	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	t.Setenv("XDG_CACHE_HOME", dir)
 	t.Setenv("LocalAppData", dir)
+	cache, err := os.UserCacheDir()
+	rel, relErr := filepath.Rel(dir, cache)
+	if err != nil || relErr != nil || !filepath.IsLocal(rel) {
+		t.Fatalf("poster cache outside test directory: %q", cache)
+	}
+}
+
+func diskTestPosters(t *testing.T, raw string) (*discoveryPosters, string) {
+	t.Helper()
+	isolatePosterCache(t)
+	path, _, _ := cachedDiscoveryPoster(raw)
+	p := &discoveryPosters{decodeSlots: make(chan struct{}, discoveryDecodes)}
+	// Run pruning synchronously before TempDir cleanup, which needs exclusive access on Windows.
+	p.pruneOnce.Do(func() {
+		t.Cleanup(func() { pruneDiscoveryPosters(filepath.Dir(path)) })
+	})
+	return p, path
+}
+
+func TestDiscoveryPosterDecodeAndDiskCache(t *testing.T) {
 	img := fixPNG(t, 48, 72)
 	var hits atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -141,7 +163,7 @@ func TestDiscoveryPosterDecodeAndDiskCache(t *testing.T) {
 		w.Write(img)
 	}))
 	defer srv.Close()
-	p := &discoveryPosters{decodeSlots: make(chan struct{}, discoveryDecodes)}
+	p, path := diskTestPosters(t, srv.URL)
 	for range 4 {
 		p.decodeSlots <- struct{}{}
 	}
@@ -171,7 +193,6 @@ func TestDiscoveryPosterDecodeAndDiskCache(t *testing.T) {
 		t.Fatal("canceled disk hit should skip decoding and downloading")
 	}
 
-	path, _, _ := cachedDiscoveryPoster(srv.URL)
 	if err := os.WriteFile(path, []byte("not an image"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -213,11 +234,39 @@ func TestDiscoveryPosterCancelWhileWaitingToDecode(t *testing.T) {
 	})
 }
 
+func TestDiscoveryPosterEvictsBrokenFreshCache(t *testing.T) {
+	img := fixPNG(t, 48, 72)
+	for _, mode := range []string{"offline", "no-store"} {
+		t.Run(mode, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if mode == "offline" {
+					http.Error(w, "unavailable", http.StatusServiceUnavailable)
+					return
+				}
+				w.Header().Set("Cache-Control", "no-store")
+				w.Write(img)
+			}))
+			defer srv.Close()
+			p, path := diskTestPosters(t, srv.URL)
+			for _, data := range [][]byte{img[:len(img)/2], []byte("broken")} {
+				if !(posterMetadata{}).save(path, http.Header{}, data) {
+					t.Fatal("could not seed damaged cache")
+				}
+				src := p.fetch(t.Context(), srv.URL)
+				if (src != nil) != (mode == "no-store") {
+					t.Fatal("wrong recovery result")
+				}
+				for _, file := range []string{path, path + ".json"} {
+					if _, err := os.Stat(file); !os.IsNotExist(err) {
+						t.Fatalf("bad cache retained: %s (%v)", file, err)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestDiscoveryPosterRepairsTruncatedCacheAfter304(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("HOME", dir)
-	t.Setenv("XDG_CACHE_HOME", dir)
-	t.Setenv("LocalAppData", dir)
 	img := fixPNG(t, 48, 72)
 	var hits, revalidations atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -236,11 +285,10 @@ func TestDiscoveryPosterRepairsTruncatedCacheAfter304(t *testing.T) {
 		w.Write(img)
 	}))
 	defer srv.Close()
-	p := &discoveryPosters{decodeSlots: make(chan struct{}, discoveryDecodes)}
+	p, path := diskTestPosters(t, srv.URL)
 	if p.fetch(t.Context(), srv.URL) == nil || p.fetch(t.Context(), srv.URL) == nil {
 		t.Fatal("valid poster should survive revalidation")
 	}
-	path, _, _ := cachedDiscoveryPoster(srv.URL)
 	if err := os.WriteFile(path, img[:len(img)/2], 0600); err != nil {
 		t.Fatal(err)
 	}

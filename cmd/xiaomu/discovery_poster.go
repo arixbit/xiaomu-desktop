@@ -246,7 +246,11 @@ func cachedDiscoveryPoster(raw string) (string, []byte, posterMetadata) {
 
 	path := filepath.Join(dir, "mygo-netimage", fmt.Sprintf("%x", sha256.Sum256([]byte(raw))))
 	data, err := os.ReadFile(path)
-	if err != nil || validatePosterBytes(data) != nil {
+	if err != nil {
+		return path, nil, posterMetadata{}
+	}
+	if validatePosterBytes(data) != nil {
+		removeDiscoveryPoster(path)
 		return path, nil, posterMetadata{}
 	}
 
@@ -256,13 +260,26 @@ func cachedDiscoveryPoster(raw string) (string, []byte, posterMetadata) {
 	return path, data, meta
 }
 
+func removeDiscoveryPoster(path string) {
+	os.Remove(path + ".json")
+	os.Remove(path)
+}
+
 func (p *discoveryPosters) fetch(ctx context.Context, raw string) ui.ImageSource {
 	if ctx.Err() != nil {
 		return nil
 	}
 	path, cached, meta := cachedDiscoveryPoster(raw)
+	decodeCached := func() ui.ImageSource {
+		src := p.decode(ctx, cached)
+		if src == nil && len(cached) > 0 && ctx.Err() == nil {
+			removeDiscoveryPoster(path)
+		}
+		return src
+	}
+
 	if time.Now().Before(meta.FreshUntil) {
-		if src := p.decode(ctx, cached); src != nil || ctx.Err() != nil {
+		if src := decodeCached(); src != nil || ctx.Err() != nil {
 			return src
 		}
 		cached, meta = nil, posterMetadata{}
@@ -282,7 +299,7 @@ func (p *discoveryPosters) fetch(ctx context.Context, raw string) ui.ImageSource
 
 	resp, data, err := downloadPoster(req)
 	if err == nil && resp.StatusCode == http.StatusNotModified {
-		src := p.decode(ctx, cached)
+		src := decodeCached()
 		if src != nil {
 			meta.save(path, resp.Header, nil)
 			return src
@@ -292,19 +309,17 @@ func (p *discoveryPosters) fetch(ctx context.Context, raw string) ui.ImageSource
 		}
 
 		// A 304 confirms the server's version, not the integrity of our file.
-		os.Remove(path + ".json")
-		os.Remove(path)
 		cached = nil
 		req.Header.Del("If-None-Match")
 		req.Header.Del("If-Modified-Since")
 		resp, data, err = downloadPoster(req)
 	}
 	if err != nil {
-		return p.decode(ctx, cached)
+		return decodeCached()
 	}
 	src := p.decode(ctx, data)
 	if src == nil {
-		return p.decode(ctx, cached)
+		return decodeCached()
 	}
 
 	if (posterMetadata{}).save(path, resp.Header, data) {

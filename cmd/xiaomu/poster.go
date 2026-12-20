@@ -23,7 +23,7 @@ const (
 	posterPixelLimit     = 8 << 20
 	posterDimensionLimit = 4096
 	posterTimeout        = 10 * time.Second
-	doubanPrimaryTimeout = 3 * time.Second
+	doubanIdleTimeout    = 3 * time.Second
 )
 
 var (
@@ -141,24 +141,27 @@ func downloadPoster(req *http.Request) (*http.Response, []byte, error) {
 
 	altHost, ok := doubanAlternateHost(cloned.URL, host)
 	if !ok {
-		return fetchValidatedPosterResponse(cloned)
+		return fetchValidatedPosterResponse(cloned, nil)
 	}
 
 	// Reuse a working alternate for the rest of a slow grid load.
-	primaryTimeout := doubanPrimaryTimeout
+	primary, cancel := context.WithCancel(ctx)
+	var idle *time.Timer
 	until, known := slowDoubanHosts.Load(host)
 	preferAlternate := known && time.Now().Before(until.(time.Time))
 	if preferAlternate {
-		primaryTimeout = posterTimeout
 		cloned.URL.Host, altHost = altHost, cloned.URL.Host
 		cloned.Host = cloned.URL.Host
+	} else {
+		// Keep slow transfers that are making progress within the caller's deadline.
+		idle = time.AfterFunc(doubanIdleTimeout, cancel)
 	}
 
-	// A slow body can consume the entire deadline even after HTTP 200.
-	// Reserve time for one alternate within the original request budget.
-	primary, cancel := context.WithTimeout(ctx, primaryTimeout)
-	resp, data, err := fetchValidatedPosterResponse(cloned.WithContext(primary))
-	timedOut := primary.Err() == context.DeadlineExceeded
+	resp, data, err := fetchValidatedPosterResponse(cloned.WithContext(primary), idle)
+	if idle != nil {
+		idle.Stop()
+	}
+	stalled := primary.Err() != nil
 	cancel()
 	if err == nil || ctx.Err() != nil {
 		return resp, data, err
@@ -167,8 +170,8 @@ func downloadPoster(req *http.Request) (*http.Response, []byte, error) {
 	retry := cloned.Clone(ctx)
 	retry.URL.Host = altHost
 	retry.Host = altHost
-	resp, data, err = fetchValidatedPosterResponse(retry)
-	if err == nil && timedOut && !preferAlternate {
+	resp, data, err = fetchValidatedPosterResponse(retry, nil)
+	if err == nil && stalled {
 		slowDoubanHosts.Store(host, time.Now().Add(30*time.Second))
 	}
 	return resp, data, err
@@ -198,7 +201,20 @@ func doubanAlternateHost(u *url.URL, host string) (string, bool) {
 	}
 }
 
-func fetchValidatedPosterResponse(req *http.Request) (*http.Response, []byte, error) {
+type posterProgressReader struct {
+	io.Reader
+	idle *time.Timer
+}
+
+func (r posterProgressReader) Read(buf []byte) (int, error) {
+	n, err := r.Reader.Read(buf)
+	if n > 0 {
+		r.idle.Reset(doubanIdleTimeout)
+	}
+	return n, err
+}
+
+func fetchValidatedPosterResponse(req *http.Request, idle *time.Timer) (*http.Response, []byte, error) {
 	resp, err := posterClient.Do(req)
 	if err != nil {
 		return nil, nil, err
@@ -210,7 +226,12 @@ func fetchValidatedPosterResponse(req *http.Request) (*http.Response, []byte, er
 	if resp.StatusCode != http.StatusOK {
 		return nil, nil, fmt.Errorf("海报 HTTP %d", resp.StatusCode)
 	}
-	data, exceeded, err := httpx.ReadLimit(resp.Body, resp.ContentLength, maxPosterBytes)
+	var body io.Reader = resp.Body
+	if idle != nil {
+		idle.Reset(doubanIdleTimeout)
+		body = posterProgressReader{Reader: body, idle: idle}
+	}
+	data, exceeded, err := httpx.ReadLimit(body, resp.ContentLength, maxPosterBytes)
 	if err != nil {
 		return nil, nil, err
 	}

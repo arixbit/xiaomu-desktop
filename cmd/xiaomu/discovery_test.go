@@ -160,10 +160,10 @@ func TestDoubanCardsSearchUserLibraryAndPlay(t *testing.T) {
 			t.Fatalf("tab %q mismatch: %v", tc.tab, tt.Texts())
 		}
 
-		// The fixture repeats page one. A duplicate-only page must stop automatic paging.
+		// Skip one duplicate page, then stop if the next offset repeats it too.
 		want := int32(1)
 		if tc.hasMore {
-			want++
+			want += 2
 		}
 		if hits[i+1].Load() != want || a.discovery.current().feed.HasMore() {
 			t.Fatalf("tab %q got %d requests, want %d and no more pages", tc.tab, hits[i+1].Load(), want)
@@ -602,6 +602,7 @@ func TestFreshCacheRendersBeforeRefreshCompletes(t *testing.T) {
 }
 
 func TestDiscoveryPosterViewport(t *testing.T) {
+	isolatePosterCache(t)
 	first := make(chan string, 48)
 	canceled := make(chan string, 48)
 	release := make(chan struct{})
@@ -674,6 +675,7 @@ func TestDiscoveryPosterViewport(t *testing.T) {
 }
 
 func TestDetailKeepsPendingDiscoveryPoster(t *testing.T) {
+	isolatePosterCache(t)
 	img := fixPNG(t, 40, 60)
 	var hits atomic.Int32
 	release := make(chan struct{})
@@ -712,6 +714,7 @@ func TestDetailKeepsPendingDiscoveryPoster(t *testing.T) {
 }
 
 func TestDiscoveryPosterPrefetch(t *testing.T) {
+	isolatePosterCache(t)
 	img := fixPNG(t, 48, 72)
 	visible := make(chan struct{})
 	release := make(chan struct{})

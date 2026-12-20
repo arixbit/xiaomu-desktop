@@ -218,6 +218,29 @@ func TestFetchPageAndMergePagination(t *testing.T) {
 	}
 }
 
+func TestOneRepeatedPageDoesNotHideLaterSubjects(t *testing.T) {
+	var feed Feed
+	var category CategoryFeed
+	for i, id := range []string{"a", "a", "b", "b", "b"} {
+		items := []Subject{{ID: id, Title: id}}
+		next := i + 1
+		feed = MergePage(feed, Feed{Kind: Movie, Subjects: items, Next: next, Total: 10})
+		category = MergeCategoryPage(category, CategoryPage{
+			Filter: CategoryFilter{Tags: "电影"}, Subjects: items, Next: next, HasMore: true,
+		})
+
+		wantMore := next < 5
+		if feed.HasMore() != wantMore || category.HasMore != wantMore {
+			t.Fatalf("page %d: feed=%+v category=%+v", next, feed, category)
+		}
+	}
+	for _, items := range [][]Subject{feed.Subjects, category.Subjects} {
+		if len(items) != 2 || items[0].ID != "a" || items[1].ID != "b" {
+			t.Fatalf("unexpected merged subjects: %+v", items)
+		}
+	}
+}
+
 func TestBadResponsesLeavePreviousCacheIntact(t *testing.T) {
 	for _, tt := range []struct {
 		name, body, want string
