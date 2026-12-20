@@ -665,13 +665,17 @@ func liveGroupRow(c *ui.Context, key, label, a11yLabel string, count int, select
 	return row
 }
 
-func liveChannelMeta(channel iptv.Channel) string {
+func liveChannelMeta(channel iptv.Channel, selectedGroup string) string {
+	group := strings.TrimSpace(channel.Group)
+	if group != "" && group == strings.TrimSpace(selectedGroup) {
+		group = ""
+	}
 	streamCount := len(channel.Streams)
 	switch {
-	case channel.Group != "" && streamCount > 0:
-		return fmt.Sprintf("%s · %d 条线路", channel.Group, streamCount)
-	case channel.Group != "":
-		return channel.Group
+	case group != "" && streamCount > 0:
+		return fmt.Sprintf("%s · %d 条线路", group, streamCount)
+	case group != "":
+		return group
 	case streamCount > 0:
 		return fmt.Sprintf("%d 条线路", streamCount)
 	default:
@@ -679,9 +683,18 @@ func liveChannelMeta(channel iptv.Channel) string {
 	}
 }
 
+func liveChannelDisplayName(name string) string {
+	trimmed := strings.TrimSpace(name)
+	if _, err := time.Parse("2006-01-02 15:04:05", trimmed); err == nil {
+		return "未命名频道"
+	}
+	return name
+}
+
 func (a *app) liveChannelCard(c *ui.Context, index int, isLast bool) {
 	live := &a.live
 	channel := live.channels[index]
+	displayName := liveChannelDisplayName(channel.Name)
 	p := paletteFor(c)
 	fav := live.state.isFavorite(channel.Name)
 
@@ -693,12 +706,15 @@ func (a *app) liveChannelCard(c *ui.Context, index int, isLast bool) {
 	}
 	card.Children(func() {
 		mainArea := ui.Row(c).Grow(1).MinWidth(0).FillHeight().Gap(10).AlignItems(ui.Center).
-			Cursor(ui.CursorPointer).Label("播放 " + channel.Name)
+			Cursor(ui.CursorPointer).Label("播放 " + displayName)
 		applyPressPose(mainArea)
 		mainArea.Children(func() {
 			a.renderChannelLogo(c, channel, 38)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, channel.Name).FontSize(13.5).Bold().TextColor(p.text).SingleLine()
+				nameText := ui.Text(c, displayName).FontSize(13.5).Bold().TextColor(p.text).SingleLine()
+				if displayName != channel.Name {
+					nameText.Tooltip(channel.Name)
+				}
 				if cur, _ := a.channelEPGCurrent(channel); cur != nil {
 					dotColor := p.success
 					if isLast {
@@ -709,7 +725,7 @@ func (a *app) liveChannelCard(c *ui.Context, index int, isLast bool) {
 						ui.Text(c, "正在播出："+cur.Title).FontSize(11.5).TextColor(p.textMuted).SingleLine().Grow(1).MinWidth(0)
 					})
 				}
-				if meta := liveChannelMeta(channel); meta != "" {
+				if meta := liveChannelMeta(channel, live.group); meta != "" {
 					ui.Text(c, meta).FontSize(10.5).TextColor(p.textFaint).SingleLine()
 				}
 			})
@@ -718,7 +734,7 @@ func (a *app) liveChannelCard(c *ui.Context, index int, isLast bool) {
 			a.playLiveChannel(index, 0)
 		}
 		starIcon := iconStarOutline
-		starLabel := "收藏 " + channel.Name
+		starLabel := "收藏 " + displayName
 		starBg := p.surfaceSubtle
 		starBorder := p.border
 		starFg := p.textMuted

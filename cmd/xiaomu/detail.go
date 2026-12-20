@@ -1485,43 +1485,50 @@ func (a *app) detailSourceStrip(c *ui.Context, candidates []library.Item) {
 			}
 		})
 		if len(candidates) > 0 {
-			ui.ScrollHorizontal(c.Key("detail-source-chips")).Label("片源列表").FillWidth().
-				Padding(0, 0, 12, 0).Gap(8).AlignItems(ui.Center).ScrollbarStyle(appScrollbar).Children(func() {
-				for _, item := range candidates {
-					if a.title != t {
-						return
-					}
-					key := itemKey(item)
-					loading := a.running(jobTitle) && itemKey(t.pending) == key
-					state := detailSourceChipState(t, item, a.playFailure)
-					isPan := isPanSiteKind(item.Entry.Site.Kind)
-					latencyText := ""
-					tier := 0
-					tip := item.Entry.Label()
-					switch {
-					case loading:
-						latencyText = "读取中…"
-					case state == sourceChipFailed || state == sourceChipSelectedFailed:
-						msg := t.failed[key]
-						if msg == "" && a.playFailure != nil && a.playFailure.err != nil {
-							msg = a.playFailure.err.Error()
+			ui.Row(c.Key("detail-source-viewport")).FillWidth().Height(36).AlignItems(ui.Center).Children(func() {
+				ui.ScrollHorizontal(c.Key("detail-source-chips")).Label("片源列表").Tooltip("横向滚动查看更多片源").Grow(1).MinWidth(0).Height(36).
+					Padding(0, 4, 0, 0).Gap(8).AlignItems(ui.Center).Scrollbars(false).Children(func() {
+					for _, item := range candidates {
+						if a.title != t {
+							return
 						}
-						latencyText = detailSourceFailBadge(msg)
-						if msg != "" {
-							tip = msg
+						key := itemKey(item)
+						loading := a.running(jobTitle) && itemKey(t.pending) == key
+						state := detailSourceChipState(t, item, a.playFailure)
+						isPan := isPanSiteKind(item.Entry.Site.Kind)
+						latencyText := ""
+						tier := 0
+						tip := item.Entry.Label()
+						switch {
+						case loading:
+							latencyText = "读取中…"
+						case state == sourceChipFailed || state == sourceChipSelectedFailed:
+							msg := t.failed[key]
+							if msg == "" && a.playFailure != nil && a.playFailure.err != nil {
+								msg = a.playFailure.err.Error()
+							}
+							latencyText = detailSourceFailBadge(msg)
+							if msg != "" {
+								tip = msg
+							}
+						default:
+							if d, ok := a.latency.get(item.Entry.Key()); ok {
+								latencyText = formatLatency(d)
+								tier = latencyTier(d.Milliseconds())
+							}
 						}
-					default:
-						if d, ok := a.latency.get(item.Entry.Key()); ok {
-							latencyText = formatLatency(d)
-							tier = latencyTier(d.Milliseconds())
+						chipEl := sourceStatusChip(c, "src-"+key, item.Entry.Label(), isPan, latencyText, tier, state).
+							Label("来源 " + item.Entry.Label()).Tooltip(tip)
+						if chipEl.Clicked() {
+							t.auto = false
+							a.openCandidate(item)
 						}
 					}
-					chipEl := sourceStatusChip(c, "src-"+key, item.Entry.Label(), isPan, latencyText, tier, state).
-						Label("来源 " + item.Entry.Label()).Tooltip(tip)
-					if chipEl.Clicked() {
-						t.auto = false
-						a.openCandidate(item)
-					}
+				})
+				if len(candidates) > 1 {
+					ui.Box(c.Key("detail-source-more")).Width(20).Height(36).Shrink(0).Center().PassThrough().Children(func() {
+						ui.Text(c, "›").FontSize(18).TextColor(p.accent).PassThrough()
+					})
 				}
 			})
 		} else if searching {
@@ -1625,7 +1632,10 @@ func (a *app) detailPlaybackSection(c *ui.Context) {
 	showLines := len(t.detail.Sources) > 1 || !isGenericLineName(line.Name)
 	showChunks := count > episodeChunk
 	if showLines || showChunks {
-		ui.Column(c).FillWidth().Gap(0).Children(func() {
+		ui.Column(c).FillWidth().Gap(7).Children(func() {
+			if count > 1 {
+				ui.Text(c, "选集").FontSize(14).Bold().TextColor(p.text).SingleLine()
+			}
 			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 				if showLines {
 					ui.ScrollHorizontal(c.Key("detail-line-tabs")).Grow(1).MinWidth(0).Gap(18).Scrollbars(false).Children(func() {
@@ -1771,12 +1781,12 @@ func (a *app) detailEpisodeButton(c *ui.Context, key int, episode catalog.Episod
 	border := p.border
 	fg := p.text
 	if active {
-		bg = p.accent
-		border = p.accent
-		fg = p.accentText
+		bg = p.accentSoft
+		border = p.accentBorder
+		fg = p.text
 		if hovered {
-			bg = p.accentHover
-			border = p.accentHover
+			bg = p.surfaceSelected
+			border = p.accent
 		}
 	} else {
 		if watched {
@@ -1809,6 +1819,8 @@ func (a *app) detailEpisodeButton(c *ui.Context, key int, episode catalog.Episod
 			knownWidth: innerW,
 		})
 		if active {
+			ui.Box(c.Key(fmt.Sprintf("detail-episode-selected-%d", key))).Size(5, 5).Radius(3).
+				Absolute().Left(8).Top(16).Background(p.accent).PassThrough()
 			if progress > 0 {
 				ui.Progress(c, progress).Absolute().Left(5).Right(5).Bottom(3).Height(2).Radius(1).
 					Background(ui.RGBA(255, 255, 255, 0.30)).TextColor(p.accentText).PassThrough()

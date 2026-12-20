@@ -454,9 +454,8 @@ func TestDiscoveryHeaderLayoutWideAndCompact(t *testing.T) {
 		if !ok {
 			t.Fatalf("width=%d missing refresh button", width)
 		}
-		meta, ok := tt.Find("豆瓣榜单 · 更新于 " + a.discovery.hot.feed.Updated.Local().Format("01-02 15:04"))
-		if !ok {
-			t.Fatalf("width=%d missing updated timestamp", width)
+		if tt.HasText("豆瓣榜单 · 更新于 " + a.discovery.hot.feed.Updated.Local().Format("01-02 15:04")) {
+			t.Fatalf("width=%d kept the low-value inline updated timestamp", width)
 		}
 		if btn.X+btn.W > float32(width)+1 {
 			t.Fatalf("width=%d refresh button overflow: btn=%+v", width, btn)
@@ -467,10 +466,14 @@ func TestDiscoveryHeaderLayoutWideAndCompact(t *testing.T) {
 		if width >= 960 && lastTab.X+lastTab.W > float32(width)+1 {
 			t.Fatalf("width=%d last tab outside window: lastTab=%+v", width, lastTab)
 		}
-		// Updated time and refresh button must not overlap tabs on the same row.
+		// Category and refresh controls must not overlap tabs on the same row.
 		sameRow := btn.Y < tabsEl.Y+tabsEl.H && tabsEl.Y < btn.Y+btn.H
-		if sameRow && (meta.X < tabsEl.X+tabsEl.W-0.5 || btn.X < meta.X+meta.W-0.5) {
-			t.Fatalf("width=%d header items overlap: tabs=%+v meta=%+v btn=%+v", width, tabsEl, meta, btn)
+		category, categoryOK := tt.Find("全部分类 ›")
+		if !categoryOK {
+			t.Fatalf("width=%d missing category entry", width)
+		}
+		if sameRow && (category.X < tabsEl.X+tabsEl.W-0.5 || btn.X < category.X+category.W-0.5) {
+			t.Fatalf("width=%d header items overlap: tabs=%+v category=%+v btn=%+v", width, tabsEl, category, btn)
 		}
 		if lastTab.X+lastTab.W > tabsEl.X+tabsEl.W {
 			tt.Scroll(tabsEl.X+tabsEl.W/2, tabsEl.Y+tabsEl.H/2, 400, 0)

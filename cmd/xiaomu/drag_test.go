@@ -15,9 +15,15 @@ func TestWindowedOverlayHandsPressToNativeWindowDrag(t *testing.T) {
 	a := &app{}
 	pressed := false
 	tt := ui.NewTester(func(c *ui.Context) {
-		screen := ui.Box(c).Fill().DragWindow()
+		screen := ui.Box(c).Fill().DragWindow().HandleInput(func(ev ui.InputEvent) bool {
+			if ev.Kind == ui.InputPointerMove && ev.Button < 0 {
+				a.notePlayerPointerActivity(ev.Time)
+				return true
+			}
+			return false
+		})
 		if !a.playerOverlaysVisible(c, screen) {
-			t.Error("windowed controls must stay visible")
+			t.Error("windowed controls should be visible on first frame")
 		}
 		// Read active state while painting: unlike reading it during layout,
 		// this does not turn the drag region into a clickable control.

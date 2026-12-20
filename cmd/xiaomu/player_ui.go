@@ -91,6 +91,7 @@ type playerOverlayState struct {
 	hideAt             time.Time
 	pointerX, pointerY float32
 	pointerOver        bool
+	pointerElement     uint64
 	keepVisible        bool
 }
 
@@ -327,21 +328,45 @@ func computePlayerStageLayout(
 	}
 }
 
-func (a *app) playerOverlaysVisible(c *ui.Context, screen ui.Element) bool {
-	// PointerPosition makes the element consume presses, which prevents
-	// DragWindow from handing them to the system. Only fullscreen needs pointer
-	// tracking: windowed controls are always visible and must remain draggable.
-	if !a.fullScreen {
-		a.playerOverlay.keepVisible = false
-		return true
+func (a *app) notePlayerPointerActivity(now time.Time) {
+	a.playerOverlay.hideAt = now.Add(playerOverlayIdle)
+}
+
+func (a *app) trackPlayerOverlayElement(c *ui.Context, el ui.Element) {
+	if a.fullScreen {
+		return
+	}
+	x, y, over := el.PointerPosition()
+	if !over {
+		return
 	}
 	s := &a.playerOverlay
-	x, y, over := screen.PointerPosition()
+	id := el.ID()
+	if s.pointerElement != id || !s.pointerOver || x != s.pointerX || y != s.pointerY {
+		s.hideAt = c.Now().Add(playerOverlayIdle)
+	}
+	s.pointerX, s.pointerY = x, y
+	s.pointerOver = true
+	s.pointerElement = id
+}
+
+func (a *app) playerOverlaysVisible(c *ui.Context, screen ui.Element) bool {
+	s := &a.playerOverlay
 	now := c.Now()
-	if s.hideAt.IsZero() || s.keepVisible || a.playerPopovers.anyOpen() || a.share.open || over && (!s.pointerOver || x != s.pointerX || y != s.pointerY) {
+	if a.fullScreen {
+		x, y, over := screen.PointerPosition()
+		moved := s.pointerElement != screen.ID() || s.pointerOver != over || over && (x != s.pointerX || y != s.pointerY)
+		if s.hideAt.IsZero() || s.keepVisible || a.playerPopovers.anyOpen() || a.share.open || moved {
+			s.hideAt = now.Add(playerOverlayIdle)
+		}
+		s.pointerX, s.pointerY, s.pointerOver = x, y, over
+		s.pointerElement = screen.ID()
+	} else if s.hideAt.IsZero() || s.keepVisible || a.playerPopovers.anyOpen() || a.share.open {
+		// Windowed pointer movement is tracked by the video, header, controls,
+		// and the non-interactive background handler below. Keeping the
+		// DragWindow element free of PointerPosition preserves native dragging.
 		s.hideAt = now.Add(playerOverlayIdle)
 	}
-	s.pointerX, s.pointerY, s.pointerOver = x, y, over
 	s.keepVisible = false
 	if now.Before(s.hideAt) {
 		c.After(s.hideAt.Sub(now))
@@ -394,6 +419,12 @@ func (a *app) playerScreen(c *ui.Context) {
 			if ev.Kind == ui.InputKeyDown {
 				a.playerPointer.clickAt = time.Time{}
 			}
+		}).HandleInput(func(ev ui.InputEvent) bool {
+			if ev.Kind == ui.InputPointerMove && ev.Button < 0 {
+				a.notePlayerPointerActivity(ev.Time)
+				return true
+			}
+			return false
 		})
 		if !a.fullScreen && dragStripHeight(c) > 0 {
 			screen.DragWindow().Label("拖动窗口（播放页空白）")
@@ -780,6 +811,7 @@ func (a *app) playerHeader(c *ui.Context, hasEpisodes, compact bool, floatingRec
 		left := max(float32(88), c.TitleBar().Left+14)
 		row.Top(top).Left(left).Right(16).Gap(10)
 	}
+	a.trackPlayerOverlayElement(c, row)
 	pillRadius := barH / 2
 	row.Children(func() {
 		backBtn := ui.ButtonBase(c.Key("player-back")).Size(barH, barH).Center().
@@ -806,8 +838,6 @@ func (a *app) playerHeader(c *ui.Context, hasEpisodes, compact bool, floatingRec
 		title := ui.Row(c).Height(barH).Padding(0, titlePadX).AlignItems(ui.Center).Grow(1).MinWidth(0)
 		if floatingRect != nil {
 			stylePlayerFloatingPill(c, title, pillRadius, false)
-		} else {
-			title.Radius(20).Material(glass.Glass{Style: glass.Clear})
 		}
 		if dragStripHeight(c) > 0 {
 			title.DragWindow().Label("拖动窗口")
@@ -1416,6 +1446,7 @@ func (a *app) playerControls(c *ui.Context, p mediaPlayer, hasEpisodes, compact 
 			Left(dockRect.X).Bottom(dockBottom).Width(dockRect.W).
 			Padding(padY, padX).Gap(colGap).Label("播放控制条").
 			Transition(transHUDBottom))
+		a.trackPlayerOverlayElement(c, dock)
 		dock.Children(buildDockBody)
 		return
 	}
@@ -1428,6 +1459,7 @@ func (a *app) playerControls(c *ui.Context, p mediaPlayer, hasEpisodes, compact 
 		Transition(transHUDBottom).Children(func() {
 		dock := stylePlayerFloatingSurface(c, ui.Column(c).FillWidth().MaxWidth(920).
 			Padding(padY, padX).Gap(colGap).Label("播放控制条"))
+		a.trackPlayerOverlayElement(c, dock)
 		dock.Children(buildDockBody)
 	})
 }

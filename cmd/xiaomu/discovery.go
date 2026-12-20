@@ -316,7 +316,7 @@ func (a *app) homeView(c *ui.Context) {
 	d := &a.discovery
 	list := d.current()
 	hasMeta := d.tab != "sites" && !list.feed.Updated.IsZero()
-	showMeta := d.tab != "sites" && (hasMeta || list.message == "")
+	showMeta := d.tab != "sites" && list.message == ""
 	separateMetaRow := showMeta && width < 1080
 	headerReserve := float32(160)
 	if separateMetaRow {
@@ -335,6 +335,9 @@ func (a *app) homeView(c *ui.Context) {
 			return
 		}
 		tip := "刷新榜单"
+		if hasMeta {
+			tip += " · 上次更新 " + list.feed.Updated.Local().Format("01-02 15:04")
+		}
 		iconColor := p.textMuted
 		if list.loading {
 			tip = "刷新中…"
@@ -366,19 +369,16 @@ func (a *app) homeView(c *ui.Context) {
 		if d.tab == "sites" || list.message != "" {
 			return
 		}
-		btn := ui.Button(c, "全部分类 ›").Key("discovery-categories").Height(30).Padding(0, 10).Radius(8).Shrink(0).
+		btn := ui.ButtonBase(c.Key("discovery-categories")).Height(30).Padding(0, 2).Gap(3).AlignItems(ui.Center).Shrink(0).
 			Cursor(ui.CursorPointer).Tooltip("打开影视分类")
-		bg := p.controlBg
-		border := p.borderControl
 		fg := p.textMuted
 		if btn.Hovered() {
-			bg = p.accentSoft
-			border = ui.RGBA(255, 126, 112, 0.56)
 			fg = p.text
 		}
-		btn.Background(btn.AnimateColor("category-bg", bg, animColor)).
-			Border(1, btn.AnimateColor("category-bd", border, animColor)).
-			TextColor(animateButtonChrome(btn, "category-fg", bg, border, fg))
+		btn.Label("全部分类 ›").Children(func() {
+			ui.Text(c, "全部分类").FontSize(12).TextColor(btn.AnimateColor("category-fg", fg, animColor)).SingleLine().PassThrough()
+			ui.Text(c, "›").FontSize(15).TextColor(p.accent).SingleLine().PassThrough()
+		})
 		applyPressPose(btn)
 		if btn.Clicked() {
 			a.push(routeDoubanCategories)
@@ -388,10 +388,6 @@ func (a *app) homeView(c *ui.Context) {
 	renderDiscoveryMeta := func(separateRow bool) {
 		if d.tab == "sites" {
 			return
-		}
-		if hasMeta {
-			ui.Text(c, "豆瓣榜单 · 更新于 "+list.feed.Updated.Local().Format("01-02 15:04")).
-				FontSize(12).TextColor(p.textMuted).SingleLine().Shrink(0)
 		}
 		if separateRow {
 			ui.Spacer(c)

@@ -977,7 +977,11 @@ func (a *app) mediaLibraryView(c *ui.Context) {
 			}
 			m.skeletonSince = time.Time{}
 			if m.err != "" {
-				emptyStateWithAction(c, "没有读到内容", m.err, "重试", a.readMediaPage)
+				if strings.Contains(m.err, "登录已失效") && m.activeID != "" {
+					a.mediaLibraryAuthError(c, m.err)
+				} else {
+					emptyStateWithAction(c, "没有读到内容", m.err, "重试", a.readMediaPage)
+				}
 			} else if len(m.stack) <= 1 {
 				emptyState(c, "没有可浏览的影视库", "音乐、照片和直播库不会出现在这里。")
 			} else {
@@ -1024,6 +1028,27 @@ func (a *app) mediaLibraryView(c *ui.Context) {
 					a.readMediaPage()
 				}
 			})
+		}
+	})
+}
+
+func (a *app) mediaLibraryAuthError(c *ui.Context, hint string) {
+	p := paletteFor(c)
+	activeID := a.media.activeID
+	ui.Column(c).Grow(1).FillWidth().Center().Gap(12).Children(func() {
+		ui.Text(c, "没有读到内容").FontSize(22).Bold()
+		ui.Text(c, hint).TextColor(p.textMuted)
+		if primaryButton(c, "重新登录").Clicked() {
+			a.openAddMediaServer(activeID)
+		}
+		retry := ui.ButtonBase(c.Key("media-auth-retry")).Padding(4, 2).Cursor(ui.CursorPointer).Label("重试")
+		retryColor := p.textMuted
+		if retry.Hovered() {
+			retryColor = p.text
+		}
+		retry.TextColor(retry.AnimateColor("media-auth-retry-fg", retryColor, animColor))
+		if retry.Clicked() {
+			a.readMediaPage()
 		}
 	})
 }

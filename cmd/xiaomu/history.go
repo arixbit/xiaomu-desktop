@@ -921,7 +921,7 @@ func (a *app) historyRow(c *ui.Context, i int, e historyEntry) {
 			a.resume(e)
 		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			if e.isLocal() && glassButton(c, "匹配封面").Height(34).Padding(0, 10).FontSize(12.5).Label("匹配封面 "+e.Name).Clicked() {
+			if available && e.isLocal() && glassButton(c, "匹配封面").Height(34).Padding(0, 10).FontSize(12.5).Label("匹配封面 "+e.Name).Clicked() {
 				a.openLocalPosterDialog(e)
 			}
 			switch {

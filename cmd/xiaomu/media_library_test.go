@@ -147,6 +147,33 @@ func TestPrivateMediaLibrarySidebarAndDirectories(t *testing.T) {
 	}
 }
 
+func TestPrivateMediaLibraryAuthErrorOffersRelogin(t *testing.T) {
+	a := &app{}
+	defer a.close()
+	a.media.servers = []savedMediaServer{{
+		ID:          "home",
+		Name:        "家庭影院",
+		Product:     string(mediaserver.ProductEmby),
+		BaseURL:     "https://example.com/emby",
+		Username:    "viewer",
+		AccessToken: "expired-token",
+	}}
+	a.media.activeID = "home"
+	a.media.stack = []mediaCrumb{{Title: "家庭影院"}}
+	a.media.err = "读取媒体库失败：登录已失效，请重新登录"
+	a.nav = []routeKind{routeHome, routeMedia}
+	tt := ui.NewTester(a.view, 1120, 760)
+	if !tt.HasText("重新登录") || !tt.HasText("重试") {
+		t.Fatalf("auth failure should offer relogin and retry: %v", tt.Texts())
+	}
+	if err := tt.Click("重新登录"); err != nil {
+		t.Fatal(err)
+	}
+	if !a.media.addOpen || a.media.replaceID != "home" {
+		t.Fatalf("relogin did not open the active server dialog: addOpen=%v replaceID=%q", a.media.addOpen, a.media.replaceID)
+	}
+}
+
 func TestHomeContinueWatchingResumesPrivateMediaLocalAndSite(t *testing.T) {
 	const embyToken = "fixture-viewer"
 	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -243,6 +270,7 @@ func TestHomeContinueWatchingResumesPrivateMediaLocalAndSite(t *testing.T) {
 		// Advance the UI clock so the normal player history recorder writes a newer position.
 		tt.Advance(3 * time.Second)
 		tt.Frame()
+		tt.Move(500, 300)
 		click("返回")
 		saved, err := readHistory(a.history.path)
 		if err != nil {
