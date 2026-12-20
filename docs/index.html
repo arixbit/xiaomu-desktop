@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>小幕 Xiaomu — 原生多源桌面播放器</title>
-<meta name="description" content="小幕是一款支持 macOS 和 Windows 的免费开源桌面播放器。导入自备的 TVBox 配置和 IPTV 列表，打开网盘分享或本地视频，使用跨站搜索、弹幕、字幕、续播和追剧。">
+<title>小幕 Xiaomu — 原生多源播放器（桌面与移动）</title>
+<meta name="description" content="小幕是一款支持 macOS、Windows、Linux、Android 和 iOS 的免费开源播放器。本地视频直接播，也可导入自备的 TVBox 配置和 IPTV 列表，连接自己的 Emby 媒体库，使用跨站搜索、弹幕、字幕、续播和追剧。">
 <link rel="icon" href="assets/icon.svg">
 <link rel="stylesheet" href="assets/style.css">
 </head>
@@ -31,14 +31,14 @@
     <div class="wrap hero-inner">
       <img class="hero-icon" src="assets/icon.svg" alt="小幕图标" width="96" height="96">
       <h1>小幕 <span class="latin">Xiaomu</span></h1>
-      <p class="tagline">原生多源桌面播放器</p>
-      <p class="lede">导入自备的 TVBox 配置和 IPTV 列表，或直接打开视频链接、网盘分享和本地文件。支持跨站搜索、弹幕、多音轨、字幕、续播和追剧。</p>
+      <p class="tagline">原生多源播放器，桌面与移动都有</p>
+      <p class="lede">本地视频直接播，也可导入自备的 TVBox 配置和 IPTV 列表，打开视频链接、网盘分享，或连接自己的 Emby 媒体库。支持跨站搜索、弹幕、多音轨、字幕、续播和追剧。</p>
       <div class="cta">
-        <a class="btn btn-primary" href="#install">免费下载（macOS / Windows）</a>
+        <a class="btn btn-primary" href="https://ai.arixbit.me/xiaomu/">免费下载（桌面 / 移动）</a>
         <a class="btn btn-ghost" href="https://github.com/arixbit/xiaomu-desktop/releases/latest">GitHub Releases</a>
         <a class="btn btn-ghost" href="https://github.com/arixbit/xiaomu-desktop">查看源码</a>
       </div>
-      <p class="meta">macOS 13+（Apple Silicon / Intel）· Windows 10/11（x64 / ARM64）· 免费开源</p>
+      <p class="meta">macOS 13+ · Windows 10/11 · Linux · Android · iOS（自签）· 免费开源</p>
       <figure class="hero-shot">
         <img src="screenshots/1.webp" alt="小幕首页，展示继续观看、追剧更新和热门榜单" width="1493" height="1077">
       </figure>
@@ -78,6 +78,10 @@
         <article class="card">
           <h3>IPTV 直播、节目单与回看</h3>
           <p>支持 M3U/M3U8、TXT 频道表和 TVBox 直播，可显示台标、收藏频道和恢复上次观看。可读取直播源提供的 XMLTV / DIYP 节目单，并在支持回看的频道播放往期节目。<code>libmpv</code> 后端支持 HLS、HTTP-FLV、RTSP 和 RTMP。</p>
+        </article>
+        <article class="card">
+          <h3>Emby 媒体库</h3>
+          <p>桌面版可登录自己的 Emby / Jellyfin 服务器，浏览媒体库并播放原文件，和本地视频、片源搜索放在同一个入口里。</p>
         </article>
         <article class="card">
           <h3>系统原生集成</h3>
@@ -129,7 +133,7 @@
   <section id="install" class="section">
     <div class="wrap">
       <h2>下载与安装</h2>
-      <p class="section-intro">选择你的桌面平台下载最新版。安装包内置 <code>libmpv</code> 播放组件，下载页提供 <code>SHA256SUMS</code> 校验文件。</p>
+      <p class="section-intro">所有平台的最新版都汇总在<a href="https://ai.arixbit.me/xiaomu/">小幕下载页</a>，桌面版当前 v0.11.5、移动版当前 v0.1.8。桌面安装包内置 <code>libmpv</code> 播放组件，发布页提供 <code>SHA256SUMS</code> 校验文件。GitHub 下载慢时，桌面版也可以从 <a href="https://gitee.com/arixbit/xiaomu-desktop">Gitee 镜像</a>下载（镜像版本可能稍晚于 GitHub）。</p>
       <div class="install-grid">
         <div class="platform-card">
           <h3>macOS（13+ Apple Silicon / Intel）</h3>
@@ -162,6 +166,32 @@
             </li>
           </ol>
         </div>
+        <div class="platform-card">
+          <h3>Linux（x64 / ARM64）</h3>
+          <p class="platform-meta">提供 <code>.deb</code>、<code>.rpm</code> 与 <code>.tar.gz</code> 三种包，x64 与 ARM64 都有。</p>
+          <p><a class="btn btn-primary btn-sm" href="https://ai.arixbit.me/xiaomu/">下载 Linux 版</a></p>
+          <ol class="steps">
+            <li>
+              <h4>选择包格式</h4>
+              <p>Debian / Ubuntu 用 <code>xiaomu_*_amd64.deb</code>（ARM64 选 <code>arm64</code>），Fedora / RHEL 系用 <code>.rpm</code>，其他发行版解压 <code>-linux-*.tar.gz</code> 后直接运行。</p>
+            </li>
+          </ol>
+        </div>
+        <div class="platform-card">
+          <h3>移动版（Android / iOS）</h3>
+          <p class="platform-meta">移动版在独立仓库 <a href="https://github.com/arixbit/xiaomu-mobile">xiaomu-mobile</a> 发布，下载统一走<a href="https://ai.arixbit.me/xiaomu/">小幕下载页</a>。</p>
+          <p><a class="btn btn-primary btn-sm" href="https://ai.arixbit.me/xiaomu/">下载移动版</a></p>
+          <ol class="steps">
+            <li>
+              <h4>Android</h4>
+              <p>下载 APK 后直接安装；如系统拦截，在设置里允许浏览器「安装未知应用」再装。</p>
+            </li>
+            <li>
+              <h4>iOS</h4>
+              <p>不上架 App Store，提供未签名 IPA，用 AltStore / SideStore 等工具配合自己的 Apple ID 自签安装；免费签名 7 天过期，需要定期续签。</p>
+            </li>
+          </ol>
+        </div>
       </div>
       <p class="start">打开小幕后，可点「打开本地视频」选择文件，也可以双击已关联的视频文件或把视频拖进窗口。打开视频直链或网盘分享时，可用左侧「打开链接」。本地视频和视频链接都无需配置片源。想从自备片源搜索影片时，可在「片源管理」导入配置地址，再搜索片名和选集播放。</p>
     </div>
@@ -182,7 +212,7 @@
 
 <footer>
   <div class="wrap foot-inner">
-    <p>小幕 Xiaomu · 免费开源 · <a href="https://github.com/arixbit/xiaomu-desktop">GitHub</a> · <a href="https://github.com/arixbit/xiaomu-desktop/releases/latest">下载最新版</a></p>
+    <p>小幕 Xiaomu · 免费开源 · <a href="https://ai.arixbit.me/xiaomu/">下载页</a> · <a href="https://github.com/arixbit/xiaomu-desktop">GitHub</a> · <a href="https://gitee.com/arixbit/xiaomu-desktop">Gitee 镜像</a></p>
     <p class="foot-small">Copyright (c) 2026 arixbit · MIT License</p>
   </div>
 </footer>

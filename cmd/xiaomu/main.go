@@ -84,6 +84,7 @@ type app struct {
 	title             *titlePage
 	library           libraryBrowser
 	discovery         discoveryBrowser
+	doubanCategory    doubanCategoryBrowser
 	live              liveBrowser
 	history           historyStore
 	localPoster       localPosterState
