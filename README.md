@@ -45,7 +45,7 @@
 
 ## 下载与安装
 
-v0.11.5 修复了打开网盘分享链接时可能发生的闪退和本地视频封面缓存清理问题，新增影视分享卡片、豆瓣影视分类筛选和「关于小幕」，并优化了启动流程。macOS、Windows 和 Linux 均提供 `x64` 与 `ARM64` 安装包。`v0.3.0–v0.9.7` 的 macOS 用户可以通过桥接清单两跳升级。下载页附有 `SHA256SUMS` 校验文件。[最新版下载](https://github.com/arixbit/xiaomu-desktop/releases/latest) · [v0.11.5 版本说明](https://github.com/arixbit/xiaomu-desktop/releases/tag/v0.11.5)
+v0.11.5 修复了打开网盘分享链接时可能发生的闪退和本地视频封面缓存清理问题，新增影视分享卡片、豆瓣影视分类筛选和「关于小幕」，并优化了启动流程。macOS、Windows 和 Linux 均提供 `x64` 与 `ARM64` 安装包。`v0.3.0–v0.9.7` 的 macOS 用户可以通过桥接清单两跳升级。下载页附有 `SHA256SUMS` 校验文件。[最新版下载](https://github.com/arixbit/xiaomu-desktop/releases/latest) · [v0.11.5 版本说明](docs/releases/v0.11.5.md)
 
 ### macOS
 
