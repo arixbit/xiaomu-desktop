@@ -38,11 +38,14 @@ type Drive struct {
 	Search    bool
 }
 
-// Session implements source.Session for a TVBox csp_Alist / alist.min.js site.
+// Session implements source.Session for TVBox and directly added OpenList servers.
 type Session struct {
-	drives []Drive
-	vodPic string
-	client *http.Client
+	drives   []Drive
+	vodPic   string
+	client   *http.Client
+	direct   bool
+	token    string
+	basePath string
 }
 
 // Open parses the site's AList ext (shorthand map, standard drives array, or
@@ -195,17 +198,33 @@ type fsEntry struct {
 }
 
 func (s *Session) apiPost(ctx context.Context, server, endpoint string, payload any, out any) error {
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return err
+	return s.apiRequest(ctx, http.MethodPost, server, endpoint, payload, out)
+}
+
+func (s *Session) apiRequest(ctx context.Context, method, server, endpoint string, payload any, out any) error {
+	var reader *bytes.Reader
+	if payload == nil {
+		reader = bytes.NewReader(nil)
+	} else {
+		body, err := json.Marshal(payload)
+		if err != nil {
+			return err
+		}
+		reader = bytes.NewReader(body)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, server+endpoint, bytes.NewReader(body))
+	if s.direct {
+		ctx = httpx.WithoutTracing(ctx)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, server+endpoint, reader)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json;charset=UTF-8")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "xiaomu/1.0")
+	if s.token != "" {
+		req.Header.Set("Authorization", s.token)
+	}
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return err
@@ -216,6 +235,9 @@ func (s *Session) apiPost(ctx context.Context, server, endpoint string, payload 
 		return err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		if s.token != "" && resp.StatusCode == http.StatusUnauthorized {
+			return fmt.Errorf("OpenList 登录已失效，请重新连接")
+		}
 		return fmt.Errorf("AList 返回 HTTP %d", resp.StatusCode)
 	}
 	var env struct {
@@ -227,7 +249,16 @@ func (s *Session) apiPost(ctx context.Context, server, endpoint string, payload 
 		return err
 	}
 	if env.Code != 200 && env.Code != 0 {
+		if s.token != "" && env.Code == http.StatusUnauthorized {
+			return fmt.Errorf("OpenList 登录已失效，请重新连接")
+		}
 		if env.Message != "" {
+			if s.direct && s.drives[0].Password != "" {
+				env.Message = strings.ReplaceAll(env.Message, s.drives[0].Password, "•••")
+			}
+			if s.token != "" {
+				env.Message = strings.ReplaceAll(env.Message, s.token, "•••")
+			}
 			return fmt.Errorf("AList 返回错误：%s", env.Message)
 		}
 		return fmt.Errorf("AList 返回错误码 %d", env.Code)
@@ -310,8 +341,12 @@ func (s *Session) Category(ctx context.Context, id string, page int) (catalog.Pa
 	if err != nil || idx < 0 || idx >= len(s.drives) {
 		return catalog.Page{}, fmt.Errorf("无效的 AList 站点编号")
 	}
+	return s.directoryPage(ctx, idx, s.drives[idx].StartPath, page)
+}
+
+func (s *Session) directoryPage(ctx context.Context, idx int, directory string, page int) (catalog.Page, error) {
 	d := s.drives[idx]
-	entries, total, err := s.listDir(ctx, d, d.StartPath, page, pageSize)
+	entries, total, err := s.listDir(ctx, d, directory, page, pageSize)
 	if err != nil {
 		return catalog.Page{}, err
 	}
@@ -320,7 +355,7 @@ func (s *Session) Category(ctx context.Context, id string, page int) (catalog.Pa
 		if !e.IsDir && !pan.IsVideoFilename(e.Name) {
 			continue
 		}
-		full := path.Join(d.StartPath, e.Name)
+		full := path.Join(directory, e.Name)
 		remarks := d.Name
 		if e.IsDir {
 			remarks = "目录 · " + d.Name
@@ -362,6 +397,7 @@ func (s *Session) Search(ctx context.Context, query string, page int) (catalog.P
 	type hit struct {
 		videos []catalog.Video
 		more   bool
+		err    error
 	}
 	results := make([]hit, len(searchable))
 	var wg sync.WaitGroup
@@ -373,6 +409,7 @@ func (s *Session) Search(ctx context.Context, query string, page int) (catalog.P
 			select {
 			case sem <- struct{}{}:
 			case <-ctx.Done():
+				results[slot].err = ctx.Err()
 				return
 			}
 			defer func() { <-sem }()
@@ -392,6 +429,7 @@ func (s *Session) Search(ctx context.Context, query string, page int) (catalog.P
 				"password": d.Password,
 			}, &data)
 			if err != nil {
+				results[slot].err = err
 				return
 			}
 			var videos []catalog.Video
@@ -402,6 +440,14 @@ func (s *Session) Search(ctx context.Context, query string, page int) (catalog.P
 				parent := e.Parent
 				if parent == "" {
 					parent = d.StartPath
+				} else if s.basePath != "" && s.basePath != "/" {
+					// OpenList returns index paths relative to the server, while
+					// list/get expect paths relative to the signed-in user.
+					if parent == s.basePath {
+						parent = "/"
+					} else if relative, ok := strings.CutPrefix(parent, s.basePath+"/"); ok {
+						parent = "/" + relative
+					}
 				}
 				full := path.Join(parent, e.Name)
 				remarks := d.Name
@@ -430,6 +476,9 @@ func (s *Session) Search(ctx context.Context, query string, page int) (catalog.P
 	var all []catalog.Video
 	hasNext := false
 	for _, r := range results {
+		if s.direct && r.err != nil {
+			return catalog.Page{}, r.err
+		}
 		all = append(all, r.videos...)
 		hasNext = hasNext || r.more
 	}
@@ -513,7 +562,11 @@ func (s *Session) Play(ctx context.Context, _ string, ep catalog.Episode) (catal
 		return catalog.Playback{}, fmt.Errorf("无效的 AList 文件路径")
 	}
 	d := s.drives[idx]
-	var info fsEntry
+	var info struct {
+		fsEntry
+		Header  json.RawMessage `json:"header"`
+		Headers json.RawMessage `json:"headers"`
+	}
 	if err := s.apiPost(ctx, d.Server, "/api/fs/get", map[string]any{
 		"path":     fullPath,
 		"password": d.Password,
@@ -521,12 +574,19 @@ func (s *Session) Play(ctx context.Context, _ string, ep catalog.Episode) (catal
 		return catalog.Playback{}, fmt.Errorf("获取 AList 播放直链失败：%w", err)
 	}
 	rawURL := strings.TrimSpace(info.RawURL)
+	var headers map[string]string
 	if rawURL == "" {
 		// Fallback to AList's standard /d/ download redirect path.
-		rawURL = d.Server + "/d" + escapePath(fullPath)
+		downloadPath := fullPath
+		if s.basePath != "" {
+			downloadPath = path.Join(s.basePath, fullPath)
+		}
+		rawURL = d.Server + "/d" + escapePath(downloadPath)
 		if info.Sign != "" {
 			rawURL += "?sign=" + url.QueryEscape(info.Sign)
 		}
+	} else if s.direct {
+		headers = openListLinkHeaders(info.Header, info.Headers)
 	}
 	filename := info.Name
 	if filename == "" {
@@ -538,6 +598,7 @@ func (s *Session) Play(ctx context.Context, _ string, ep catalog.Episode) (catal
 		Label:          label,
 		Quality:        "original",
 		URL:            rawURL,
+		Headers:        headers,
 		Filename:       filename,
 		NativePlayable: native,
 		IsHLS:          strings.EqualFold(path.Ext(filename), ".m3u8"),
@@ -546,6 +607,7 @@ func (s *Session) Play(ctx context.Context, _ string, ep catalog.Episode) (catal
 	}
 	return catalog.Playback{
 		URL:      rawURL,
+		Headers:  headers,
 		Filename: filename,
 		Streams:  []catalog.Stream{stream},
 	}, nil

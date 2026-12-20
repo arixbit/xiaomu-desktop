@@ -169,6 +169,7 @@ type historyListRow struct {
 type historyStore struct {
 	entries      []historyEntry
 	path         string
+	readErr      error
 	dirty        bool
 	noted        time.Time
 	saved        time.Time
@@ -339,6 +340,10 @@ func (h *historyStore) flush() error {
 	if !h.dirty || h.path == "" {
 		return nil
 	}
+	if h.readErr != nil {
+		// Preserve the original file if startup could not load it.
+		return h.readErr
+	}
 	if err := writeJSONFile(h.path, h.entries); err != nil {
 		return err
 	}
@@ -369,6 +374,7 @@ func (a *app) restoreHistory() {
 	}
 	a.history.path = filepath.Join(filepath.Dir(sourcePath), "history.json")
 	entries, err := readHistory(a.history.path)
+	a.history.readErr = err
 	if err != nil {
 		a.status = err.Error()
 		return
@@ -537,6 +543,47 @@ type localFileCheck struct {
 	at time.Time
 }
 
+func checkLocalFile(path string) localFileCheck {
+	info, err := os.Stat(path)
+	return localFileCheck{ok: err == nil && !info.IsDir(), at: time.Now()}
+}
+
+func (a *app) cacheLocalFileCheck(path string, check localFileCheck) {
+	if a.localFileChecks == nil {
+		a.localFileChecks = make(map[string]localFileCheck)
+	}
+	a.localFileChecks[path] = check
+}
+
+// The first frame must not wait for a sleeping drive or a disconnected mount.
+// Keep the previous answer during refresh. A click still rechecks the file.
+func (a *app) resumeAvailability(e historyEntry) (available, checking bool) {
+	if !e.isLocal() || e.VideoID == "" {
+		return a.historyAvailable(e), false
+	}
+	path := e.VideoID
+	last, known := a.localFileChecks[path]
+	if known && time.Since(last.at) < localFileCheckTTL {
+		return last.ok, false
+	}
+	if a.homeResumeCheck == path && a.running(jobResumeFile) {
+		return last.ok, !known
+	}
+	a.homeResumeCheck = path
+	save := func(check localFileCheck) {
+		// A history row or an explicit resume may have checked it since.
+		if a.localFileChecks[path] == last {
+			a.cacheLocalFileCheck(path, check)
+		}
+	}
+	a.run(jobResumeFile, "", func(context.Context) (jobResult, error) {
+		check := checkLocalFile(path)
+		return jobResult{apply: func() { save(check) }}, nil
+	}, func(error) { save(localFileCheck{at: time.Now()}) })
+	current, known := a.localFileChecks[path]
+	return current.ok, !known
+}
+
 // historyAvailable reports whether the entry's source or local file is still available.
 func (a *app) historyAvailable(e historyEntry) bool {
 	if e.isNAS() {
@@ -547,17 +594,12 @@ func (a *app) historyAvailable(e historyEntry) bool {
 		if e.VideoID == "" {
 			return false
 		}
-		now := time.Now()
-		if c, ok := a.localFileChecks[e.VideoID]; ok && now.Sub(c.at) < localFileCheckTTL {
+		if c, ok := a.localFileChecks[e.VideoID]; ok && time.Since(c.at) < localFileCheckTTL {
 			return c.ok
 		}
-		info, err := os.Stat(e.VideoID)
-		ok := err == nil && !info.IsDir()
-		if a.localFileChecks == nil {
-			a.localFileChecks = map[string]localFileCheck{}
-		}
-		a.localFileChecks[e.VideoID] = localFileCheck{ok: ok, at: now}
-		return ok
+		check := checkLocalFile(e.VideoID)
+		a.cacheLocalFileCheck(e.VideoID, check)
+		return check.ok
 	}
 	if e.isMedia() {
 		_, ok := a.mediaServerForHistory(e)

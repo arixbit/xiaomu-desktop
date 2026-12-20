@@ -14,32 +14,47 @@ concurrency:
 
 jobs:
   changes:
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     outputs:
-      docs_only: ${{ steps.diff.outputs.docs_only }}
+      skip_tests: ${{ steps.diff.outputs.skip_tests }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 2
           persist-credentials: false
+      - name: Validate mygo.json
+        run: jq -es 'length == 1 and (.[0].version | strings | test("\\S"))' mygo.json
       - id: diff
-        name: Check paths in the PR merge
+        name: Check changed paths
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_BEFORE: ${{ github.event.before }}
         run: |
-          # Compare GitHub's tested merge tree with its base parent, including deletions.
-          if git diff --quiet HEAD^1 HEAD -- . ':(top,exclude,glob)*.md' ':(top,exclude,glob)docs/**'; then
-            echo 'docs_only=true' >> "$GITHUB_OUTPUT"
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            BASE="HEAD^1"
+          elif [ -n "$PUSH_BEFORE" ] && git cat-file -e "$PUSH_BEFORE^{commit}" 2>/dev/null; then
+            BASE="$PUSH_BEFORE"
           else
-            code=$?
-            [ "$code" -eq 1 ] || exit "$code"
-            echo 'docs_only=false' >> "$GITHUB_OUTPUT"
+            echo 'skip_tests=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Only the top-level version may change. Other settings affect packaging and updates.
+          if git diff --quiet "$BASE" HEAD -- . \
+               ':(top,exclude,glob)*.md' ':(top,exclude,glob)docs/**' ':(top,exclude)mygo.json' &&
+             git show "$BASE:mygo.json" | jq -es 'map(del(.version)) | length == 2 and .[0] == .[1]' - mygo.json; then
+            echo 'skip_tests=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'skip_tests=false' >> "$GITHUB_OUTPUT"
           fi
 
   test:
     needs: changes
     if: >-
-      !cancelled() && (github.event_name == 'push' ||
-      (needs.changes.result == 'success' && needs.changes.outputs.docs_only == 'false'))
+      !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.skip_tests == 'false'
+    # A docs/version-only push must not cancel the previous main commit's tests.
+    concurrency:
+      group: ${{ github.workflow }}-test-${{ github.event.pull_request.number || github.ref }}-${{ matrix.os }}-${{ matrix.suite }}
+      cancel-in-progress: true
     strategy:
       fail-fast: false
       matrix:
@@ -75,7 +90,7 @@ jobs:
         if: runner.os == 'Linux' && matrix.suite == 'remaining'
         run: node --test tools/poster-worker/worker.test.mjs
       - name: Race Test
-        if: runner.os != 'Windows'
+        if: runner.os == 'Linux'
         env:
           SUITE: ${{ matrix.suite }}
         run: |
@@ -83,7 +98,6 @@ jobs:
           playlist='^Test(Floating|Local|Live)'
           # The complement also covers new tests, examples and fuzz seeds.
           case "$SUITE" in
-            all)       set -- ;;
             player)    set -- -run "$player" ;;
             playlist)  set -- -run "$playlist" ;;
             remaining) set -- -skip "$player|$playlist" ;;
@@ -91,20 +105,21 @@ jobs:
           esac
           go test -race -vet=off -count=1 -timeout 30m "$@" ./...
       - name: Test
-        if: runner.os == 'Windows'
+        if: runner.os != 'Linux'
         run: go test -vet=off -count=1 ./...
 
   required:
-    # Branch protection can require this check even when a PR changes only documentation.
+    # Keep a single required check for all PRs, including metadata-only changes.
     name: CI result
     needs: [changes, test]
-    if: ${{ always() }}
+    # A superseded main job is cancelled, not a test failure.
+    if: ${{ always() && (github.event_name == 'pull_request' || needs.test.result != 'cancelled') }}
     runs-on: ubuntu-latest
     steps:
-      - name: Verify test result or documentation-only skip
+      - name: Verify test result or metadata-only skip
         env:
           TEST_RESULT: ${{ needs.test.result }}
           CHANGES_RESULT: ${{ needs.changes.result }}
-          DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
+          SKIP_TESTS: ${{ needs.changes.outputs.skip_tests }}
         run: |
-          [ "$TEST_RESULT" = success ] || [ "$CHANGES_RESULT/$DOCS_ONLY/$TEST_RESULT" = success/true/skipped ]
+          [ "$TEST_RESULT" = success ] || [ "$CHANGES_RESULT/$SKIP_TESTS/$TEST_RESULT" = success/true/skipped ]

@@ -14,6 +14,7 @@ import (
 	"github.com/arixbit/xiaomu-desktop/internal/catalog"
 	"github.com/arixbit/xiaomu-desktop/internal/config"
 	"github.com/arixbit/xiaomu-desktop/internal/library"
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -71,6 +72,30 @@ func TestHistoryFileRoundTrip(t *testing.T) {
 	}
 	if _, err := readHistory(path); err == nil {
 		t.Fatal("a broken file was read as empty history")
+	}
+}
+
+func TestHistoryDoesNotOverwriteUnreadableFile(t *testing.T) {
+	dir := t.TempDir()
+	mygo.App.SetPath(mygo.PathUserData, dir)
+	t.Cleanup(func() { mygo.App.SetPath(mygo.PathUserData, "") })
+	path := filepath.Join(dir, "history.json")
+	const unreadable = `[{"name":"旧记录"}`
+	if err := os.WriteFile(path, []byte(unreadable), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	a := &app{}
+	a.restoreHistory()
+	if a.status == "" {
+		t.Fatal("loading invalid history did not report an error")
+	}
+	a.history.note(historyEntry{Name: "本次播放"})
+	a.flushHistory()
+
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != unreadable {
+		t.Fatalf("invalid history was modified: %q, %v", data, err)
 	}
 }
 

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"path/filepath"
 	"runtime"
 	"testing"
 	"time"
@@ -19,7 +20,7 @@ func TestSidebarAbout(t *testing.T) {
 			tt.SetTitleBar(ui.TitleBar{Height: 32, Bottom: 32, Right: 138})
 			tt.Frame()
 			btn, ok := tt.Find("关于小幕")
-			if ok != (runtime.GOOS == "windows") {
+			if ok != (runtime.GOOS == "windows" && width >= sidebarRailAt) {
 				t.Fatalf("unexpected About entry on %s: %v", runtime.GOOS, ok)
 			}
 			if !ok {
@@ -285,5 +286,241 @@ func TestSidebarPlacesSourcesManagementWithBottomUtilities(t *testing.T) {
 	}
 	if a.route() != routeSources || a.pageTitle() != "片源管理" {
 		t.Fatalf("clicking 片源管理 did not open sources page: route=%v title=%q", a.route(), a.pageTitle())
+	}
+}
+
+func TestSidebarLayoutManualCollapse(t *testing.T) {
+	a := &app{}
+	for _, tc := range []struct {
+		winW      float32
+		collapsed bool
+		wantW     float32
+		wantRail  bool
+	}{
+		{1120, false, sidebarWidth, false},
+		{1120, true, sidebarRailWidth, true},
+		{700, false, sidebarCompactWidth, false},
+		{700, true, sidebarRailWidth, true},
+		{560, false, sidebarRailWidth, true},
+		{560, true, sidebarRailWidth, true},
+	} {
+		a.sidebarCollapsed = tc.collapsed
+		w, rail := a.sidebarLayout(tc.winW)
+		if w != tc.wantW || rail != tc.wantRail {
+			t.Fatalf("winW=%v collapsed=%v: got (%v,%v), want (%v,%v)",
+				tc.winW, tc.collapsed, w, rail, tc.wantW, tc.wantRail)
+		}
+	}
+}
+
+func TestSidebarManualCollapseToggle(t *testing.T) {
+	_, doc := suggestionTestServer(t)
+	a := newSuggestionTestApp(t, doc)
+	tt := ui.NewTester(a.view, 1120, 760)
+	tt.Frame()
+
+	if err := tt.Click("收起侧边栏"); err != nil {
+		t.Fatal(err)
+	}
+	if !a.sidebarCollapsed {
+		t.Fatal("clicking 收起侧边栏 did not collapse")
+	}
+	tt.Advance(500 * time.Millisecond)
+	// Rail keeps every entry reachable by its label (tooltip).
+	for _, label := range []string{"展开侧边栏", "首页", "直播", "历史", "追剧", "片源管理", "打开文件", "打开链接"} {
+		if _, ok := tt.Find(label); !ok {
+			t.Fatalf("rail is missing %s", label)
+		}
+	}
+	if err := tt.Click("展开侧边栏"); err != nil {
+		t.Fatal(err)
+	}
+	if a.sidebarCollapsed {
+		t.Fatal("clicking 展开侧边栏 did not expand")
+	}
+	tt.Advance(500 * time.Millisecond)
+	if _, ok := tt.Find("收起侧边栏"); !ok {
+		t.Fatal("expanded sidebar lost its collapse toggle")
+	}
+}
+
+func TestSidebarCollapseShortcut(t *testing.T) {
+	_, doc := suggestionTestServer(t)
+	a := newSuggestionTestApp(t, doc)
+	tt := ui.NewTester(a.view, 1120, 760)
+	tt.Frame()
+
+	tt.Key(ui.Cmd, ui.KeyBackslash)
+	if !a.sidebarCollapsed {
+		t.Fatal("Cmd+\\ did not collapse the sidebar")
+	}
+	tt.Advance(500 * time.Millisecond)
+	tt.Key(ui.Cmd, ui.KeyBackslash)
+	if a.sidebarCollapsed {
+		t.Fatal("Cmd+\\ did not expand the sidebar")
+	}
+	tt.Advance(500 * time.Millisecond)
+
+	// A focused text field keeps the key.
+	if err := tt.Click("片名"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(ui.Cmd, ui.KeyBackslash)
+	if a.sidebarCollapsed {
+		t.Fatal("Cmd+\\ toggled the sidebar while typing in search")
+	}
+}
+
+func TestSidebarNarrowWindowStillRails(t *testing.T) {
+	_, doc := suggestionTestServer(t)
+	a := newSuggestionTestApp(t, doc)
+	tt := ui.NewTester(a.view, 560, 760)
+	tt.Frame()
+
+	if _, ok := tt.Find("展开侧边栏"); !ok {
+		t.Fatal("narrow window did not force the icon rail")
+	}
+	// Toggling under a forced rail must not latch the manual preference:
+	// widening the window expands again.
+	if err := tt.Click("展开侧边栏"); err != nil {
+		t.Fatal(err)
+	}
+	if a.sidebarCollapsed {
+		t.Fatal("toggle under forced rail latched the manual preference")
+	}
+	tt.SetSize(1120, 760)
+	tt.Frame()
+	if _, ok := tt.Find("收起侧边栏"); !ok {
+		t.Fatal("widening the window did not expand the sidebar")
+	}
+}
+
+func TestSidebarCollapsedPersists(t *testing.T) {
+	a := &app{preferencesPath: filepath.Join(t.TempDir(), "preferences.json")}
+	a.toggleSidebar(1120)
+	if !a.sidebarCollapsed {
+		t.Fatal("toggleSidebar did not collapse")
+	}
+	p, err := readPlayerPreferences(a.preferencesPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.SidebarCollapsed {
+		t.Fatal("collapsed state was not persisted")
+	}
+	a.toggleSidebar(1120)
+	p, err = readPlayerPreferences(a.preferencesPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.SidebarCollapsed {
+		t.Fatal("expanded state was not persisted")
+	}
+}
+
+func TestSidebarMediaMonogram(t *testing.T) {
+	for _, tc := range []struct {
+		in, want string
+	}{
+		{"new", "N"},
+		{"  emby  ", "E"},
+		{"群晖", "群"},
+		{"家里NAS", "家"},
+		{"", "M"},
+		{"   ", "M"},
+	} {
+		if got := sidebarMediaMonogram(tc.in); got != tc.want {
+			t.Fatalf("sidebarMediaMonogram(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestSidebarRailPrivateLibrariesUseMonogramBadges(t *testing.T) {
+	_, doc := suggestionTestServer(t)
+	a := newSuggestionTestApp(t, doc)
+	a.media.servers = []savedMediaServer{
+		{ID: "srv-new", Name: "new"},
+		{ID: "srv-nas", Name: "群晖"},
+	}
+	tt := ui.NewTester(a.view, 1120, 760)
+	tt.Frame()
+	if !tt.HasText("私人媒体库") {
+		t.Fatalf("expanded sidebar missing 私人媒体库 heading: %v", tt.Texts())
+	}
+	if err := tt.Click("收起侧边栏"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(500 * time.Millisecond)
+	tt.Frame()
+	if tt.HasText("私人媒体库") {
+		t.Fatalf("collapsed rail should replace 私人媒体库 text with divider: %v", tt.Texts())
+	}
+	if !tt.HasText("N") || !tt.HasText("群") {
+		t.Fatalf("collapsed rail missing monogram badges: %v", tt.Texts())
+	}
+	if _, ok := tt.Find("new"); !ok {
+		t.Fatal("collapsed rail lost accessible label for server 'new'")
+	}
+	if _, ok := tt.Find("群晖"); !ok {
+		t.Fatal("collapsed rail lost accessible label for server '群晖'")
+	}
+}
+
+func TestToolbarOmitsTopLevelTabTitles(t *testing.T) {
+	_, doc := suggestionTestServer(t)
+	a := newSuggestionTestApp(t, doc)
+	tt := ui.NewTester(a.view, 1120, 760)
+	if err := tt.Click("收起侧边栏"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(500 * time.Millisecond)
+
+	for _, tc := range []struct {
+		route routeKind
+		label string
+	}{
+		{routeHome, "首页"},
+		{routeLive, "直播"},
+		{routeHistory, "历史"},
+		{routeFavorites, "追剧"},
+		{routeSources, "片源管理"},
+	} {
+		a.switchTab(tc.route)
+		tt.Frame()
+		if got := a.toolbarTitle(); got != "" {
+			t.Fatalf("route %v toolbarTitle() = %q, want empty", tc.route, got)
+		}
+		// Only the sidebar rail button's accessibility label should match;
+		// no second heading node should appear in the top toolbar.
+		count := 0
+		for _, txt := range tt.Texts() {
+			if txt == tc.label {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Fatalf("collapsed rail top-level route %v expected only sidebar label for %q, got %d occurrences: %v", tc.route, tc.label, count, tt.Texts())
+		}
+		if r, ok := tt.Find(tc.label); !ok || r.X >= 10+sidebarRailWidth {
+			t.Fatalf("expected %q only inside sidebar rail, got ok=%v rect=%+v", tc.label, ok, r)
+		}
+	}
+
+	// Private media library roots omit the toolbar heading too, while
+	// deeper folders keep it alongside the back button.
+	a.media.stack = []mediaCrumb{{Title: "new"}}
+	a.switchTab(routeMedia)
+	if got := a.toolbarTitle(); got != "" {
+		t.Fatalf("routeMedia root toolbarTitle() = %q, want empty", got)
+	}
+	a.media.stack = append(a.media.stack, mediaCrumb{ID: "movies", Title: "电影"})
+	if got := a.toolbarTitle(); got != "new" {
+		t.Fatalf("routeMedia subfolder toolbarTitle() = %q, want new", got)
+	}
+
+	// Subpages keep their contextual heading in the toolbar.
+	a.push(routeSearch)
+	if got := a.toolbarTitle(); got != "搜索结果" {
+		t.Fatalf("routeSearch toolbarTitle() = %q, want 搜索结果", got)
 	}
 }

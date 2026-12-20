@@ -87,10 +87,62 @@ func TestCacheEvictsOldImageKeysAndKeepsNewPoster(t *testing.T) {
 	}
 }
 
+func TestCacheHitRefreshesRecency(t *testing.T) {
+	dir := t.TempDir()
+	first := fixturePNG(t, 2, 3)
+	second := fixturePatternPNG(t, 32, 32)
+	if len(second) <= len(first) {
+		t.Fatalf("fixture sizes: first=%d second=%d", len(first), len(second))
+	}
+	key, err := Save(dir, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstPath := filepath.Join(dir, key)
+	oldTime := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(firstPath, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+	otherPath := filepath.Join(dir, strings.Repeat("b", 64))
+	writeFixture(t, otherPath, nil)
+	if err := os.Truncate(otherPath, cacheLimit-int64(len(first))); err != nil {
+		t.Fatal(err)
+	}
+	otherTime := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(otherPath, otherTime, otherTime); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Save(dir, first); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Save(dir, second); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(firstPath); err != nil {
+		t.Fatalf("re-saved poster was evicted: %v", err)
+	}
+	if _, err := os.Stat(otherPath); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("older cache entry should have been evicted, got %v", err)
+	}
+}
+
 func fixturePNG(t *testing.T, width, height int) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, image.NewGray(image.Rect(0, 0, width, height))); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func fixturePatternPNG(t *testing.T, width, height int) []byte {
+	t.Helper()
+	img := image.NewGray(image.Rect(0, 0, width, height))
+	for i := range img.Pix {
+		img.Pix[i] = byte(i*37 + i/5)
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
 		t.Fatal(err)
 	}
 	return buf.Bytes()

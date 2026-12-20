@@ -31,6 +31,31 @@ func TestImportM3UShowsLiveChannels(t *testing.T) {
 	}
 }
 
+func TestLiveUnsupportedChannelKeepsCurrentPlaybackState(t *testing.T) {
+	a := &app{}
+	t.Cleanup(a.close)
+	a.open = func(string) (*ui.VideoPlayer, error) { return ui.NewVideoPlayer(&stillVideo{}) }
+	a.live.channels = []iptv.Channel{
+		{Name: "频道甲", Streams: []iptv.Stream{
+			{URL: "https://example.com/a.m3u8"}, {URL: "https://example.com/a-backup.m3u8"},
+		}},
+		{Name: "频道乙", Streams: []iptv.Stream{
+			{URL: "ftp://example.com/b"}, {URL: "ftp://example.com/b-backup"},
+		}},
+	}
+	a.playLiveChannel(0, 0)
+	original := a.player
+	if original == nil {
+		t.Fatal("the original live channel did not open")
+	}
+
+	a.playLiveChannel(1, 0)
+	if a.player != original || a.nowPlayingTitle() != "频道甲" || a.live.playingStream != 0 || a.live.attempts != 1 {
+		t.Fatalf("unsupported switch left same player=%t, channel=%q, stream=%d, attempts=%d",
+			a.player == original, a.nowPlayingTitle(), a.live.playingStream, a.live.attempts)
+	}
+}
+
 func TestLiveImportPlaybackAndChannelControls(t *testing.T) {
 	var mediaRequests []string
 	var requestsMu sync.Mutex

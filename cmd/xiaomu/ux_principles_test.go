@@ -1207,8 +1207,8 @@ func TestLiveRemovedChannelFromLoadedSourceAndMissingPendingResume(t *testing.T)
 	}
 	// Channel was removed from the ALREADY-LOADED source A: must not show dead resume bar.
 	a.live.state.last = &liveLastChannel{ChannelName: "已删频道", SourceName: "直播A", SourceURL: "https://example.com/a.m3u"}
-	if a.canResumeLastLiveChannel() {
-		t.Fatal("canResumeLastLiveChannel returned true for channel absent from already-loaded source")
+	if source, channel := a.lastLiveChannelTarget(a.live.state.last); source >= 0 || channel >= 0 {
+		t.Fatal("resume target returned for a channel absent from its loaded source")
 	}
 
 	// Pending resume onto another source that lacks the channel must notify instead of failing silently.
@@ -1446,7 +1446,7 @@ func TestRound2GPTReviewEdgeCases(t *testing.T) {
 	a.live.selectedSource = 0
 	a.live.channels = []iptv.Channel{{Name: "现存频道", Streams: []iptv.Stream{{URL: "https://example.com/1.m3u8"}}}}
 	a.live.state.last = &liveLastChannel{ChannelName: "已删频道", SourceName: "IPTV 直播", SourceURL: "https://example.com/list-1.m3u"}
-	if a.canResumeLastLiveChannel() {
+	if source, channel := a.lastLiveChannelTarget(a.live.state.last); source >= 0 || channel >= 0 {
 		t.Fatal("same-name different-URL or inline source matched dead last-watched channel")
 	}
 

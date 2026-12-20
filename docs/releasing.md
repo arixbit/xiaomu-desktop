@@ -24,7 +24,7 @@ sh scripts/build-release.sh -o build/releases/v0.3.0
 
 默认构建还会把仓库内固化的 2 KB `v0.9.8` 签名桥接清单（`scripts/update-darwin-universal-bridge.json`，其 `url` 固定指向 `v0.9.8` Release 内保留的 `xiaomu-0.9.8-darwin-universal.tar.gz`）自动复制到 `<输出目录>/darwin-universal/update-darwin-universal.json`。后续版本（`v0.9.9+`）**无需再构建或上传 47 MB Universal 更新包**，只需在每次 Release 一并上传这份 2 KB 的 `update-darwin-universal.json`（且不删除 `v0.9.8` Release），即可让仍停留在 `v0.3.0–v0.9.7` 的旧版 macOS 用户永久自动两跳升级（先升 `v0.9.8` 桥梁版，重启后再自动升至最新单架构轻量版），不会遇到 404 断更；而已升至 `v0.9.8+` 的用户会优先请求单架构清单，不会回退或降级。仅当需要重新为当前版本构建完整 Universal 更新包时，才显式传入 `--with-universal-bridge`。
 
-Windows 发布用 `sh scripts/build-release-windows.sh -o build/releases/vX.Y.Z`，同样需要上述更新签名密钥。脚本固定构建 `windows/amd64` 与 `windows/arm64`（均由 `mygo-player v0.6.0` 自动随包内置对应架构的 `mpv-2.dll`），并在所选输出目录检查安装包、签名更新包及更新清单，缺少任一产物都会失败。验证后按下节上传附件。
+Windows 发布用 `sh scripts/build-release-windows.sh -o build/releases/vX.Y.Z`，同样需要上述更新签名密钥。脚本固定构建 `windows/amd64` 与 `windows/arm64`（均由 `mygo-player v0.6.2` 自动随包内置对应架构的 `mpv-2.dll`），并在所选输出目录检查安装包、签名更新包及更新清单，缺少任一产物都会失败。验证后按下节上传附件。
 
 Linux 发布用 `sh scripts/build-release-linux.sh -o build/releases/vX.Y.Z`，同样需要上述更新签名密钥。脚本固定构建 `linux/amd64` 与 `linux/arm64`，并在所选输出目录检查 `.deb`、`.rpm`、`tar.gz`、`install.sh`、签名更新包、更新清单与 ELF 架构，缺少或架构不符都会失败。
 

@@ -145,6 +145,60 @@ func TestContinueWatchingMissingLocalPosterAction(t *testing.T) {
 	}
 }
 
+func TestHomeChecksLocalResumeOffUIThread(t *testing.T) {
+	for _, exists := range []bool{true, false} {
+		t.Run(fmt.Sprintf("exists=%v", exists), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "movie.mp4")
+			if exists {
+				if err := os.WriteFile(path, []byte("fixture"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			updates := make(chan func(), 4)
+			a := &app{dispatch: func(update func()) { updates <- update }}
+			defer a.close()
+			a.history.note(historyEntry{Kind: historyKindLocal, Name: "示例", VideoID: path, Position: 5, Duration: 120})
+			tt := ui.NewTester(a.view, 1120, 760)
+			tt.Frame()
+			if _, checked := a.localFileChecks[path]; checked || a.busy() || !tt.HasText("正在检查文件…") || tt.HasText("文件已移除") {
+				t.Fatal("first frame must not wait for the disk or report the file missing while checking")
+			}
+			nextNavigationUpdate(t, updates)()
+			tt.Frame()
+			if check, ok := a.localFileChecks[path]; !ok || check.ok != exists || tt.HasText("文件已移除") == exists {
+				t.Fatalf("file check = %+v, cached = %v, texts = %v", check, ok, tt.Texts())
+			}
+		})
+	}
+}
+
+func TestHomeResumeFileCheckCannotReplaceNewerResult(t *testing.T) {
+	updates := make(chan func(), 2)
+	a := &app{dispatch: func(update func()) { updates <- update }}
+	defer a.close()
+	dir := t.TempDir()
+	first := historyEntry{Kind: historyKindLocal, VideoID: filepath.Join(dir, "a.mp4")}
+	second := historyEntry{Kind: historyKindLocal, VideoID: filepath.Join(dir, "b.mp4")}
+	a.resumeAvailability(first)
+	stale := nextNavigationUpdate(t, updates)
+	a.resumeAvailability(second)
+	late := nextNavigationUpdate(t, updates)
+	stale()
+	if _, ok := a.localFileChecks[first.VideoID]; ok {
+		t.Fatal("switching titles did not cancel the previous check")
+	}
+	if err := os.WriteFile(second.VideoID, []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !a.historyAvailable(second) {
+		t.Fatal("newly created file not found")
+	}
+	late()
+	if ok, checking := a.resumeAvailability(second); !ok || checking {
+		t.Fatal("late shortcut check replaced the newer disk result")
+	}
+}
+
 func TestHomeH1SplitFocusSwitcherAndZeroEpisodeFollowing(t *testing.T) {
 	a := &app{}
 	defer a.close()

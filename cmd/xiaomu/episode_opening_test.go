@@ -99,18 +99,18 @@ func TestPlayerConfirmsLineSwitchAfterResume(t *testing.T) {
 	a.selectPanelLine(a.title.detail, 1)
 	tt := ui.NewTester(a.view, 1120, 760)
 	tt.Frame()
-	if a.player != newPlayer || a.playerOSD.text != "" || !tt.HasText("正在打开：备用线路 · 第1集") || tt.HasText("示例片 · 第1集") {
-		t.Fatalf("accepted Open should still be pending: OSD=%q, UI=%v", a.playerOSD.text, tt.Texts())
+	if _, ok := tt.Find("缓冲加载指示"); a.player != newPlayer || a.playerOSD.text != "" || !ok || tt.HasText("正在打开：备用线路 · 第1集") || tt.HasText("示例片 · 第1集") {
+		t.Fatalf("accepted Open should show center buffering overlay without opening pill: OSD=%q, UI=%v", a.playerOSD.text, tt.Texts())
 	}
 	newPlayer.ready = true
 	tt.Frame()
-	if a.playerOSD.text != "" || !tt.HasText("正在打开：备用线路 · 第1集") {
-		t.Fatalf("before the resume seek completes, switch should still be pending: OSD=%q, UI=%v", a.playerOSD.text, tt.Texts())
+	if _, ok := tt.Find("缓冲加载指示"); a.playerOSD.text != "" || !ok || tt.HasText("正在打开：备用线路 · 第1集") {
+		t.Fatalf("before the resume seek completes, switch should keep center buffering overlay: OSD=%q, UI=%v", a.playerOSD.text, tt.Texts())
 	}
 	newPlayer.pos = resumeAt
 	newPlayer.Pause()
 	tt.Frame()
-	if a.playerOSD.text != "已切换：备用线路" || tt.HasText("正在打开：备用线路 · 第1集") {
+	if _, ok := tt.Find("缓冲加载指示"); a.playerOSD.text != "已切换：备用线路" || ok || tt.HasText("正在打开：备用线路 · 第1集") {
 		t.Fatalf("ready at the resume position should confirm switch while paused: OSD=%q, UI=%v", a.playerOSD.text, tt.Texts())
 	}
 }

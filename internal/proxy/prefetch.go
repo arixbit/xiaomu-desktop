@@ -9,14 +9,16 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/arixbit/xiaomu-desktop/internal/httpx"
 )
 
 const (
-	prefetchChunkSize = 1 << 20 // 1 MiB per ranged upstream chunk
-	prefetchWorkers   = 3       // bounded concurrency to avoid rate-limit bans
-	prefetchWindow    = 6       // max in-flight/buffered chunks (~6 MiB cap per stream)
+	prefetchChunkSize    = 1 << 20 // 1 MiB per ranged upstream chunk
+	prefetchWorkers      = 6       // 6 independent HTTP/1.1 TCP lanes for per-connection throttled hosts
+	prefetchWindow       = 16      // max in-flight/buffered chunks (~16 MiB cap per stream)
+	prefetchChunkRetries = 2       // bounded retries on transient errors or 429/503
 )
 
 // servePrefetch accelerates large non-HLS range streams (such as cloud-drive 4K MP4/MKV
@@ -40,7 +42,7 @@ func (p *Proxy) servePrefetch(w http.ResponseWriter, r *http.Request, sess *prox
 		firstEnd = reqEnd
 	}
 	firstRange := fmt.Sprintf("bytes=%d-%d", reqStart, firstEnd)
-	resp, err := p.doSessionRequest(r.Context(), http.MethodGet, target, headers, firstRange, false)
+	resp, err := p.doPrefetchRequest(r.Context(), target, headers, firstRange)
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			return true
@@ -51,7 +53,7 @@ func (p *Proxy) servePrefetch(w http.ResponseWriter, r *http.Request, sess *prox
 		if newURL, newHdr, refreshed := sess.tryRefresh(r.Context()); refreshed {
 			httpx.DrainAndClose(resp.Body)
 			target, headers = newURL, newHdr
-			resp, err = p.doSessionRequest(r.Context(), http.MethodGet, target, headers, firstRange, false)
+			resp, err = p.doPrefetchRequest(r.Context(), target, headers, firstRange)
 			if err != nil {
 				return errors.Is(err, context.Canceled)
 			}
@@ -98,6 +100,7 @@ func (p *Proxy) servePrefetch(w http.ResponseWriter, r *http.Request, sess *prox
 	if _, err := w.Write(firstData); err != nil {
 		return true
 	}
+	_ = http.NewResponseController(w).Flush()
 	nextOffset := actualEnd + 1
 	if nextOffset > finalEnd {
 		return true
@@ -191,32 +194,109 @@ func (p *Proxy) servePrefetch(w http.ResponseWriter, r *http.Request, sess *prox
 }
 
 func (p *Proxy) fetchChunk(ctx context.Context, sess *proxySession, target string, headers boundHeaders, start, end, total int64) ([]byte, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
 	rng := fmt.Sprintf("bytes=%d-%d", start, end)
-	resp, err := p.doSessionRequest(ctx, http.MethodGet, target, headers, rng, false)
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		if newURL, newHdr, refreshed := sess.tryRefresh(ctx); refreshed {
-			httpx.DrainAndClose(resp.Body)
-			resp, err = p.doSessionRequest(ctx, http.MethodGet, newURL, newHdr, rng, false)
-			if err != nil {
+	var lastErr error
+	for attempt := 0; attempt <= prefetchChunkRetries; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if attempt > 0 {
+			target, headers = sess.snapshot()
+		}
+		resp, err := p.doPrefetchRequest(ctx, target, headers, rng)
+		if err != nil {
+			lastErr = err
+			if ctx.Err() != nil || attempt == prefetchChunkRetries {
 				return nil, err
 			}
+			if !sleepWithContext(ctx, prefetchRetryDelay(attempt, 0)) {
+				return nil, ctx.Err()
+			}
+			continue
 		}
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			if newURL, newHdr, refreshed := sess.tryRefresh(ctx); refreshed {
+				httpx.DrainAndClose(resp.Body)
+				resp, err = p.doPrefetchRequest(ctx, newURL, newHdr, rng)
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
+		if resp.StatusCode != http.StatusPartialContent {
+			status := resp.StatusCode
+			httpx.DrainAndClose(resp.Body)
+			lastErr = fmt.Errorf("upstream chunk HTTP %d", status)
+			if isRetryableChunkStatus(status) && attempt < prefetchChunkRetries {
+				if !sleepWithContext(ctx, prefetchRetryDelay(attempt, status)) {
+					return nil, ctx.Err()
+				}
+				continue
+			}
+			return nil, lastErr
+		}
+		gotStart, gotEnd, gotTotal, ok := parseContentRange(resp.Header.Get("Content-Range"))
+		if !ok || gotStart != start || gotEnd != end || gotTotal != total {
+			httpx.DrainAndClose(resp.Body)
+			return nil, fmt.Errorf("upstream chunk content range does not match %d-%d/%d", start, end, total)
+		}
+		data, err := readPrefetchBody(resp, end-start+1)
+		httpx.DrainAndClose(resp.Body)
+		if err != nil {
+			lastErr = err
+			// Protocol length mismatch (e.g. truncated/oversized body) must not
+			// retry blindly; only retry transport-level read failures.
+			if isRetryableChunkReadErr(err) && ctx.Err() == nil && attempt < prefetchChunkRetries {
+				if !sleepWithContext(ctx, prefetchRetryDelay(attempt, 0)) {
+					return nil, ctx.Err()
+				}
+				continue
+			}
+			return nil, err
+		}
+		return data, nil
 	}
-	defer httpx.DrainAndClose(resp.Body)
-	if resp.StatusCode != http.StatusPartialContent {
-		return nil, fmt.Errorf("upstream chunk HTTP %d", resp.StatusCode)
+	return nil, lastErr
+}
+
+func isRetryableChunkStatus(code int) bool {
+	switch code {
+	case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	default:
+		return false
 	}
-	gotStart, gotEnd, gotTotal, ok := parseContentRange(resp.Header.Get("Content-Range"))
-	if !ok || gotStart != start || gotEnd != end || gotTotal != total {
-		return nil, fmt.Errorf("upstream chunk content range does not match %d-%d/%d", start, end, total)
+}
+
+func isRetryableChunkReadErr(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return false
 	}
-	return readPrefetchBody(resp, end-start+1)
+	return !strings.Contains(err.Error(), "does not match expected length")
+}
+
+func prefetchRetryDelay(attempt, status int) time.Duration {
+	if status == http.StatusTooManyRequests {
+		if attempt == 0 {
+			return 700 * time.Millisecond
+		}
+		return 1500 * time.Millisecond
+	}
+	if attempt == 0 {
+		return 250 * time.Millisecond
+	}
+	return 600 * time.Millisecond
+}
+
+func sleepWithContext(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
 }
 
 func readPrefetchBody(resp *http.Response, expected int64) ([]byte, error) {
