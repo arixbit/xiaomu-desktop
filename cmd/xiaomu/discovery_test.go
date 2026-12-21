@@ -138,6 +138,25 @@ func TestDoubanCardsSearchUserLibraryAndPlay(t *testing.T) {
 			t.Fatalf("click %q: %v; texts=%v", label, err, tt.Texts())
 		}
 	}
+	clickTab := func(label string) {
+		t.Helper()
+		// Platform font metrics can put a tab outside the horizontal viewport.
+		if tab, ok := tt.Find(label); ok && tab.W == 0 {
+			bar, ok := tt.Find("榜单")
+			if !ok {
+				t.Fatal("missing discovery tab bar")
+			}
+			centerX := bar.X + bar.W/2
+			tt.Scroll(
+				centerX,
+				bar.Y+bar.H/2,
+				tab.X-centerX,
+				0,
+			)
+		}
+		click(label)
+	}
+
 	// Default tab lands on 实时热门 and hides 加载更多 when total is exhausted.
 	if !tt.HasText("演示热播") || !tt.HasText("豆瓣 8.6") || tt.HasText("加载更多") {
 		t.Fatalf("missing default hot metadata or unexpected load-more: %v", tt.Texts())
@@ -154,7 +173,7 @@ func TestDoubanCardsSearchUserLibraryAndPlay(t *testing.T) {
 		{"热门纪录片", "演示纪录片", "豆瓣 9.2", false},
 		{"Top 250", "演示经典", "#1 · 豆瓣 9.7", true},
 	} {
-		click(tc.tab)
+		clickTab(tc.tab)
 		tt.Frame()
 		if !tt.HasText(tc.title) || !tt.HasText(tc.badge) || tt.HasText("加载更多") {
 			t.Fatalf("tab %q mismatch: %v", tc.tab, tt.Texts())
@@ -169,7 +188,7 @@ func TestDoubanCardsSearchUserLibraryAndPlay(t *testing.T) {
 			t.Fatalf("tab %q got %d requests, want %d and no more pages", tc.tab, hits[i+1].Load(), want)
 		}
 	}
-	click("实时热门")
+	clickTab("实时热门")
 	if hits[0].Load() != 1 {
 		t.Fatalf("fresh tab was reloaded: hits=%d", hits[0].Load())
 	}
