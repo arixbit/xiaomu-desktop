@@ -399,3 +399,75 @@ func TestPreviewBypassesPrefetchAndCachesVODPlaylist(t *testing.T) {
 		t.Fatalf("live playlist was wrongly cached: upstream hits=%d, want 2", got)
 	}
 }
+
+func TestSessionSubRequestPreservesRangeForSingleFileHLS(t *testing.T) {
+	var ranges []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/stream.m3u8":
+			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+			_, _ = io.WriteString(w, "#EXTM3U\n#EXT-X-TARGETDURATION:5\n#EXTINF:5,\n#EXT-X-BYTERANGE:4@0\nclip.ts\n#EXT-X-ENDLIST\n")
+		case "/clip.ts":
+			ranges = append(ranges, r.Header.Get("Range"))
+			http.ServeContent(w, r, "clip.ts", time.Unix(0, 0), strings.NewReader("AAAABBBB"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+
+	p, err := Start(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+
+	_, localURL := p.RegisterSession(SessionConfig{
+		URL:      upstream.URL + "/stream.m3u8",
+		Filename: "stream.m3u8",
+	})
+	playlistResp, err := http.Get(localURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	playlistBody, err := io.ReadAll(playlistResp.Body)
+	playlistResp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var segmentURL string
+	for _, line := range strings.Split(string(playlistBody), "\n") {
+		if strings.HasPrefix(line, "http://") {
+			segmentURL = strings.TrimSpace(line)
+			break
+		}
+	}
+	if segmentURL == "" {
+		t.Fatalf("rewritten playlist has no segment URL: %q", playlistBody)
+	}
+
+	req, err := http.NewRequest(http.MethodGet, segmentURL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Range", "bytes=4-7")
+	segmentResp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	segmentBody, err := io.ReadAll(segmentResp.Body)
+	segmentResp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("status=%d upstreamRanges=%v body=%q", segmentResp.StatusCode, ranges, segmentBody)
+	if segmentResp.StatusCode != http.StatusPartialContent {
+		t.Fatalf("status=%d, want 206", segmentResp.StatusCode)
+	}
+	if got, want := string(segmentBody), "BBBB"; got != want {
+		t.Fatalf("body=%q, want %q", got, want)
+	}
+	if len(ranges) != 1 || ranges[0] != "bytes=4-7" {
+		t.Fatalf("upstream ranges=%v, want [bytes=4-7]", ranges)
+	}
+}
