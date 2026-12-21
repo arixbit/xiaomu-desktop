@@ -66,7 +66,7 @@ func Open(ctx context.Context, site config.Site, assets string) (catalog.SiteSes
 		"catvod":                    hostExport,
 		"assets://js/lib/catvod.js": hostExport,
 	}
-	eng, err := drpy.OpenModule(ctx, site.API, probe, opt, host)
+	eng, err := drpy.OpenModule(ctx, site.API, probe, opt, host, site.Kind == config.KindDRPY2)
 	if err != nil {
 		return nil, nil, err
 	}

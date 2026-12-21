@@ -7,11 +7,12 @@ import (
 
 // ES imports must be bound before QuickJS can evaluate the default export.
 // Inspect only exported bindings, so comments, strings and unrelated classes
-// cannot change the asset loader. Leave unknown syntax to the host.
-func usesDrpyAssets(source string) bool {
+// cannot change the asset loader. For unresolved or external bindings,
+// keep the site's original classification without following imports.
+func usesDrpyAssets(source string, fallback bool) bool {
 	module, err := js.Parse(parse.NewInputString(source), js.Options{})
 	if err != nil {
-		return false
+		return fallback
 	}
 	bindings := make(map[string]js.IExpr)
 	var def js.IExpr
@@ -25,7 +26,9 @@ func usesDrpyAssets(source string) bool {
 				case "__jsEvalReturn":
 					return false
 				case "default":
-					name = string(alias.Name)
+					if decl.Module == nil {
+						name = string(alias.Name)
+					}
 				}
 			}
 			expr = decl.Decl
@@ -79,5 +82,5 @@ func usesDrpyAssets(source string) bool {
 	case *js.ObjectExpr:
 		return len(d.List) != 0
 	}
-	return def != nil || name != ""
+	return fallback
 }

@@ -130,7 +130,7 @@ func Open(opt Options) (*Engine, error) {
 // OpenModule links a site through its probe. Only inspect the entry when
 // QuickJS actually requests a host module. A drpy entry keeps the ordinary
 // module loader, including local overrides and sibling resolution.
-func OpenModule(ctx context.Context, entry, probe string, opt Options, host map[string]string) (*Engine, error) {
+func OpenModule(ctx context.Context, entry, probe string, opt Options, host map[string]string, defaultDrpy bool) (*Engine, error) {
 	e, err := Open(opt)
 	if err != nil {
 		return nil, err
@@ -144,7 +144,7 @@ func OpenModule(ctx context.Context, entry, probe string, opt Options, host map[
 		return src, err
 	}, func(vm *quickjs.VM, base, name string) (string, error) {
 		if _, ok := host[name]; ok {
-			if !usesDrpyAssets(source) {
+			if !usesDrpyAssets(source, defaultDrpy) {
 				maps.Copy(e.modules, host)
 			}
 			host = nil
