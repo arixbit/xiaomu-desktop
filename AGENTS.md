@@ -46,6 +46,27 @@ go run ./cmd/xiaomu-probe -config '<配置URL>' -line '<线路名>' -n 3 -assets
   - `XIAOMU_NATIVE_MEDIA_DIR=/tmp/xiaomu-local-hls go test ./cmd/xiaomu -run '^TestNative' -v -count=1 -timeout=45s`（验证本地 HLS 直播、末尾自动切集与防睡眠断言）。
 - 第三方脚本依赖（如 `cheerio.min.js`、`crypto-js.js`、`jsencrypt.js`、`gbk.js`）保留在仓库外，由 `-assets` 或「脚本目录」按需读取，绝不提交。
 
+## 发布与 CNB 镜像同步
+
+发布操作先阅读 `docs/releasing.md`。GitHub 是权威发布源，CNB 只保存经过验证的公开下载副本。
+
+CNB 仓库地址是 `https://cnb.cool/arixbit/xiaomu-releases`。桌面端 Release 使用 `desktop-vX.Y.Z` 标签。移动端副本使用 `mobile-vX.Y.Z` 标签。
+
+每次正式发布必须完成以下检查：
+
+- 在干净的发布提交上完成测试和构建
+- 核对所有桌面端产物、更新清单、更新包和 `SHA256SUMS`
+- 将已验证文件的同字节副本上传到 CNB，不重新打包、不重新生成
+- 同步上传更新清单及其引用的更新包
+- 按 `xiaomu-website/README.md` 逐一验证全部 25 份 CNB 附件。匿名完整 GET 返回 200，大小、SHA-256 与 GitHub 草稿一致，`Range: bytes=0-0` 返回 206，核对 Content-Range 和首字节
+- 在 GitHub 仍为草稿时用 `-stage` 预置 16 条版本化包路由，保留全部历史路径、旧清单和当前 stable。两个域名共用同一份 `downloads/` 和 `_redirects`。在 `https://dl.arixbit.me` 和 `https://xiaomu.arixbit.me` 分别部署预置快照，各自逐条匿名验证全部 16 条 302、大小、哈希与 Range 206，任一失败则停止
+- 验证成功后才公开 GitHub latest，复核旧客户端升级，再用实际已部署的预置目录执行 `-promote`，验证两域清单字节一致及回退后同步切换 stable。保留 Universal 规则和各阶段快照。联网、部署和发布需另行授权
+- 发布后记录每个 CNB 附件的 `download_count`
+- 保留 GitHub 历史 Release、安装包、更新包和 `v0.9.8` 桥接资源
+- 不把 CNB 访问令牌写入仓库、日志或文档
+
+桌面端从 v0.11.6 起计划优先读取 `https://dl.arixbit.me/desktop/stable/update-<target>.json`，失败时先查 `https://xiaomu.arixbit.me` 同路径，再回退 GitHub 同架构清单。新清单的包地址固定写 dl，校验后按选中域使用同路径包，GitHub 同版本同名包最终兜底。v0.11.5 仍从 GitHub latest 查清单，但首次升级就按新清单中的 dl 地址下载。六份分架构清单在构建时定稿，之后生成最终 `SHA256SUMS`，发布和镜像同步都不得改写清单或签名。Universal 桥保持原样。移动端更新源独立迁移。
+
 ## 工作规矩
 
 改动小而简单，先删后加，不加没要的功能。不往 `main` 推，走 PR。交付前跑 `go test ./...` 和 `go vet ./...`（以及相关回归测试），并给出证据。没验证就写明没验证。

@@ -123,98 +123,172 @@ func TestUpdateButtonRemainsClickable(t *testing.T) {
 	}
 }
 
-func TestDarwinArchUpdateSourceRoutesByArchAndFallsBackOn404(t *testing.T) {
-	if src := newDarwinArchUpdateSource("ppc64"); src != nil {
-		t.Fatalf("unexpected source for unsupported arch: %+v", src)
+// Serve the actual request URLs entirely in process, with no DNS or network.
+func localUpdateSource(t *testing.T, platform, arch string, pub ed25519.PublicKey, handler http.HandlerFunc) *desktopUpdateSource {
+	t.Helper()
+	s := newDesktopUpdateSource(platform, arch)
+	s.client = &http.Client{Transport: updateRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		w := httptest.NewRecorder()
+		handler(w, r)
+		return w.Result(), nil
+	}), CheckRedirect: updateResumeRedirect}
+	s.archive = s.client
+	s.pub = pub
+	s.delays = nil
+	s.partial = newTestStore(t)
+	return s
+}
+
+func TestDesktopUpdateSources(t *testing.T) {
+	if newDesktopUpdateSource("darwin", "ppc64") != nil || newDesktopUpdateSource("freebsd", "amd64") != nil {
+		t.Fatal("unsupported target")
 	}
-
-	for _, arch := range []string{"arm64", "amd64"} {
-		t.Run(arch, func(t *testing.T) {
-			var gotPath, gotUA string
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				gotPath = r.URL.Path
-				gotUA = r.Header.Get("User-Agent")
-				fmt.Fprintf(w, `{"version":"0.9.9","url":"%s/pkg.tar.gz"}`, "https://example.com")
-			}))
-			defer srv.Close()
-
-			src := &darwinArchUpdateSource{
-				baseURL: srv.URL,
-				arch:    arch,
-				client:  srv.Client(),
-				delays:  []time.Duration{time.Millisecond},
-			}
-			rc, err := src.Manifest(context.Background(), false)
-			if err != nil {
-				t.Fatal(err)
-			}
-			body, err := io.ReadAll(rc)
-			rc.Close()
-			if err != nil {
-				t.Fatal(err)
-			}
-			wantPath := "/update-darwin-" + arch + ".json"
-			if gotPath != wantPath {
-				t.Fatalf("requested %q, want %q", gotPath, wantPath)
-			}
-			if gotUA != "xiaomu-updater" {
-				t.Fatalf("User-Agent = %q, want ASCII xiaomu-updater", gotUA)
-			}
-			if !strings.Contains(string(body), `"0.9.9"`) {
-				t.Fatalf("body=%s", body)
-			}
-		})
-	}
-
-	// Missing per-arch manifest (404) falls back to universal manifest.
-	var paths []string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		paths = append(paths, r.URL.Path)
-		if r.URL.Path == "/update-darwin-amd64.json" {
-			http.NotFound(w, r)
-			return
+	pub, priv := updateTestKey(t)
+	for _, platform := range []string{"darwin", "windows", "linux"} {
+		for _, arch := range []string{"arm64", "amd64"} {
+			target := platform + "-" + arch
+			t.Run(target, func(t *testing.T) {
+				const base = "https://dl.arixbit.me/desktop/"
+				name := "update-" + target + ".json"
+				path := "v0.11.6/xiaomu-0.11.6-" + target + ".tar.gz"
+				payload := packageBytes(70)
+				art := signedPackage("0.11.6", base+path, payload, pub, priv)
+				calls := 0
+				src := localUpdateSource(t, platform, arch, pub, func(w http.ResponseWriter, r *http.Request) {
+					calls++
+					if r.UserAgent() != "xiaomu-updater" {
+						t.Errorf("UA %q", r.UserAgent())
+					}
+					switch r.URL.String() {
+					case base + "stable/" + name:
+						if calls == 1 {
+							http.NotFound(w, r)
+							return
+						}
+						json.NewEncoder(w).Encode(art)
+					case "https://xiaomu.arixbit.me/desktop/stable/" + name:
+						http.NotFound(w, r)
+					case updateReleaseDownloadBase + name:
+						if calls != 3 {
+							t.Fatal("unexpected manifest fallback")
+						}
+						json.NewEncoder(w).Encode(art)
+					case base + path:
+						http.Redirect(w, r, "https://example.com/cdn", 302)
+					case "https://example.com/cdn":
+						w.Write(payload[:25])
+					case "https://xiaomu.arixbit.me/desktop/" + path:
+						if r.Header.Get("Range") != "bytes=25-" {
+							t.Fatal("website lost range")
+						}
+						w.WriteHeader(503)
+					case projectURL + "/releases/download/" + path:
+						if r.Header.Get("Range") != "bytes=25-" {
+							t.Fatal("lost range")
+						}
+						w.Header().Set("Content-Range", "bytes 25-69/70")
+						w.WriteHeader(206)
+						w.Write(payload[25:])
+					default:
+						t.Fatalf("unexpected %s", r.URL)
+					}
+				})
+				for _, want := range []int{3, 4} {
+					body, err := src.Manifest(t.Context(), false)
+					if err != nil {
+						t.Fatal(err)
+					}
+					var got updateArtifact
+					err = json.NewDecoder(body).Decode(&got)
+					body.Close()
+					if calls != want || err != nil || got.URL != art.URL || got.Signature != art.Signature {
+						t.Fatalf("manifest %+v calls=%d err=%v", got, calls, err)
+					}
+				}
+				body, err := src.Open(t.Context(), art.URL)
+				if err != nil {
+					t.Fatal(err)
+				}
+				data, err := readResume(t, body)
+				if err != nil || string(data) != string(payload) || calls != 8 {
+					t.Fatalf("download = %q calls=%d err=%v", data, calls, err)
+				}
+			})
 		}
-		fmt.Fprint(w, `{"version":"0.9.8","url":"https://example.com/universal.tar.gz"}`)
-	}))
-	defer srv.Close()
-
-	src := &darwinArchUpdateSource{
-		baseURL: srv.URL,
-		arch:    "amd64",
-		client:  srv.Client(),
-		delays:  []time.Duration{time.Millisecond},
-	}
-	rc, err := src.Manifest(context.Background(), false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	data, _ := io.ReadAll(rc)
-	rc.Close()
-	if len(paths) != 2 || paths[0] != "/update-darwin-amd64.json" || paths[1] != "/update-darwin-universal.json" {
-		t.Fatalf("fallback paths=%v", paths)
-	}
-	if !strings.Contains(string(data), "universal.tar.gz") {
-		t.Fatalf("fallback body=%s", data)
 	}
 }
 
-func TestDarwinArchUpdateSourceReportsUniversalFallbackFailure(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/update-darwin-universal.json" {
-			http.Error(w, "temporary", http.StatusServiceUnavailable)
-			return
-		}
-		http.NotFound(w, r)
-	}))
-	defer srv.Close()
-
-	src := &darwinArchUpdateSource{baseURL: srv.URL, arch: "arm64", client: srv.Client()}
-	body, err := src.Manifest(context.Background(), false)
-	if body != nil {
-		body.Close()
+func TestDesktopUpdateManifestFailures(t *testing.T) {
+	for _, mode := range []string{"network", "oversize", "cancel", "downgrade"} {
+		t.Run(mode, func(t *testing.T) {
+			s := newDesktopUpdateSource("linux", "amd64")
+			s.delays = []time.Duration{0, 0}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			calls := 0
+			s.client = &http.Client{Transport: updateRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				calls++
+				if _, ok := r.Context().Deadline(); !ok {
+					t.Fatal("unbounded request")
+				}
+				if mode == "cancel" {
+					cancel()
+					return nil, context.Canceled
+				}
+				if mode == "network" {
+					return nil, io.ErrUnexpectedEOF
+				}
+				w := httptest.NewRecorder()
+				if mode == "downgrade" {
+					http.Redirect(w, r, "http://example.com/manifest", 302)
+				} else {
+					w.Write(make([]byte, updateMaxManifestSize+1))
+				}
+				return w.Result(), nil
+			})}
+			if _, err := s.Manifest(ctx, false); err == nil {
+				t.Fatal("accepted broken manifest")
+			}
+			want := map[string]int{"network": 5, "oversize": 3, "cancel": 1, "downgrade": 1}
+			if calls != want[mode] {
+				t.Fatalf("requests=%d, want %d", calls, want[mode])
+			}
+		})
 	}
-	if err == nil || !strings.Contains(err.Error(), "update-darwin-universal.json: 503") {
-		t.Fatalf("manifest error = %v, want the universal fallback failure", err)
+}
+
+type updateRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f updateRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestDesktopUpdateBridge(t *testing.T) {
+	for _, platform := range []string{"darwin", "linux", "windows"} {
+		for _, status := range []int{404, 503} {
+			var urls []string
+			s := localUpdateSource(t, platform, "arm64", updateSigningKey(), func(w http.ResponseWriter, r *http.Request) {
+				urls = append(urls, r.URL.String())
+				if r.URL.String() == updateReleaseDownloadBase+"update-darwin-universal.json" {
+					data, err := os.ReadFile("../../scripts/update-darwin-universal-bridge.json")
+					if err != nil {
+						t.Fatal(err)
+					}
+					w.Write(data)
+					return
+				}
+				w.WriteHeader(status)
+			})
+			body, err := s.Manifest(t.Context(), false)
+			if body != nil {
+				body.Close()
+			}
+			if platform == "darwin" && status == 404 {
+				if err != nil || len(urls) != 4 {
+					t.Fatalf("bridge %v %v", urls, err)
+				}
+			} else if err == nil || len(urls) != 3 {
+				t.Fatalf("unexpected fallback %v %v", urls, err)
+			}
+		}
 	}
 }
 
@@ -232,13 +306,8 @@ func TestDarwinArchUpdateSourceRetriesTransientErrorsAndRequiresHTTPS(t *testing
 	}))
 	defer srv.Close()
 
-	src := &darwinArchUpdateSource{
-		baseURL: srv.URL,
-		arch:    "arm64",
-		client:  srv.Client(),
-		delays:  []time.Duration{time.Millisecond},
-	}
-	rc, err := src.Manifest(context.Background(), false)
+	src := &desktopUpdateSource{client: srv.Client(), delays: []time.Duration{time.Millisecond}}
+	rc, _, err := src.get(t.Context(), srv.URL)
 	if err != nil {
 		t.Fatalf("retry failed: %v", err)
 	}
@@ -247,12 +316,12 @@ func TestDarwinArchUpdateSourceRetriesTransientErrorsAndRequiresHTTPS(t *testing
 		t.Fatalf("attempts=%d, want 2", attempts.Load())
 	}
 
-	if _, err := src.Open(context.Background(), "http://example.com/xiaomu.tar.gz"); err == nil || !strings.Contains(err.Error(), "HTTPS") {
+	if _, _, err := src.get(context.Background(), "http://example.com/xiaomu.tar.gz"); err == nil || !strings.Contains(err.Error(), "HTTPS") {
 		t.Fatalf("plain HTTP update URL was not rejected: %v", err)
 	}
 
 	// Loopback HTTP is allowed for local tests.
-	rc, err = src.Open(context.Background(), srv.URL+"/update-darwin-arm64.json")
+	rc, _, err = src.get(context.Background(), srv.URL+"/update-darwin-arm64.json")
 	if err != nil {
 		t.Fatalf("loopback Open failed: %v", err)
 	}
@@ -285,8 +354,8 @@ func TestDarwinArchUpdateSourceKeepsHTTPSAcrossRedirects(t *testing.T) {
 	}))
 	defer upgrade.Close()
 
-	src := &darwinArchUpdateSource{client: secure.Client(), delays: []time.Duration{time.Millisecond}}
-	body, err := src.Open(context.Background(), secure.URL+"/download")
+	src := &desktopUpdateSource{client: secure.Client(), delays: []time.Duration{time.Millisecond}}
+	body, _, err := src.get(context.Background(), secure.URL+"/download")
 	if err != nil {
 		t.Fatalf("HTTPS redirect failed: %v", err)
 	}
@@ -296,7 +365,7 @@ func TestDarwinArchUpdateSourceKeepsHTTPSAcrossRedirects(t *testing.T) {
 		t.Fatalf("HTTPS redirect response = %q, %v", data, err)
 	}
 	for _, start := range []string{secure.URL + "/reject", upgrade.URL} {
-		body, err = src.Open(context.Background(), start)
+		body, _, err = src.get(context.Background(), start)
 		if body != nil {
 			body.Close()
 		}
@@ -359,5 +428,209 @@ func TestUniversalBridgeManifestValidForTwoHopMigration(t *testing.T) {
 	pub, err := base64.StdEncoding.DecodeString(cfg.Updates.PublicKey)
 	if err != nil || len(pub) != ed25519.PublicKeySize {
 		t.Fatalf("invalid mygo.json updates.publicKey: len=%d err=%v", len(pub), err)
+	}
+}
+
+func TestDesktopUpdatePinnedStable(t *testing.T) {
+	pub, priv := updateTestKey(t)
+	const name = "update-linux-arm64.json"
+	const release = projectURL + "/releases/download/v0.11.5/"
+	art := signedPackage("0.11.5", release+"xiaomu-0.11.5-linux-arm64.tar.gz", []byte("fixture"), pub, priv)
+	s := localUpdateSource(t, "linux", "arm64", pub, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.String() {
+		case "https://dl.arixbit.me/desktop/stable/" + name:
+			http.Redirect(w, r, release+name, http.StatusFound)
+		case release + name:
+			json.NewEncoder(w).Encode(art)
+		default:
+			t.Fatalf("bypassed stable: %s", r.URL)
+		}
+	})
+	body, err := s.Manifest(t.Context(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer body.Close()
+	var got updateArtifact
+	if err := json.NewDecoder(body).Decode(&got); err != nil || got.URL != art.URL || got.Signature != art.Signature {
+		t.Fatalf("pinned manifest %+v: %v", got, err)
+	}
+}
+
+func TestDesktopUpdateManifestTypes(t *testing.T) {
+	pub, priv := updateTestKey(t)
+	art := signedPackage("0.11.6", "https://dl.arixbit.me/desktop/v0.11.6/xiaomu-0.11.6-linux-arm64.tar.gz", []byte("fixture"), pub, priv)
+	valid, err := json.Marshal(art)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for field, malformed := range map[string]string{
+		"notes":     `{"notes":{},` + string(valid[1:]),
+		"date":      `{"date":42,` + string(valid[1:]),
+		"deltas":    `{"deltas":{},` + string(valid[1:]),
+		"previous":  `{"previous":[{"size":"bad"}],` + string(valid[1:]),
+		"URL":       strings.Replace(string(valid), `"url"`, `"URL"`, 1),
+		"Signature": strings.Replace(string(valid), `"signature"`, `"Signature"`, 1),
+	} {
+		t.Run(field, func(t *testing.T) {
+			s := localUpdateSource(t, "linux", "arm64", pub, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.String() == updateReleaseDownloadBase+"update-linux-arm64.json" {
+					w.Write(valid)
+					return
+				}
+				io.WriteString(w, malformed)
+			})
+			body, err := s.Manifest(t.Context(), false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := readResume(t, body)
+			if err != nil || string(got) != string(valid) {
+				t.Fatalf("malformed stable reached MyGo: %s (%v)", got, err)
+			}
+		})
+	}
+}
+
+func TestDesktopUpdateMirrorOrder(t *testing.T) {
+	pub, priv := updateTestKey(t)
+	const dl = "https://dl.arixbit.me/desktop/"
+	const site = "https://xiaomu.arixbit.me/desktop/"
+	const name = "update-windows-arm64.json"
+	const path = "v0.11.6/xiaomu-0.11.6-windows-arm64.tar.gz"
+	const gh = projectURL + "/releases/download/"
+	payload := packageBytes(70)
+	art := signedPackage("0.11.6", dl+path, payload, pub, priv)
+	manifest, err := json.Marshal(art)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name            string
+		feeds, packages []string
+	}{
+		{"primary", []string{dl}, []string{dl}},
+		{"package mirror", []string{dl}, []string{dl, site}},
+		{"website first", []string{dl, site}, []string{site}},
+		{"website then GitHub", []string{dl, site}, []string{site, gh}},
+		{"GitHub only", []string{dl, site, gh}, []string{gh}},
+		{"all unavailable", []string{dl}, []string{dl, site, gh}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var want []string
+			for _, base := range tc.feeds {
+				if base == gh {
+					want = append(want, updateReleaseDownloadBase+name)
+				} else {
+					want = append(want, base+"stable/"+name)
+				}
+			}
+			for _, base := range tc.packages {
+				want = append(want, base+path)
+			}
+			calls := 0
+			s := localUpdateSource(t, "windows", "arm64", pub, func(w http.ResponseWriter, r *http.Request) {
+				if calls >= len(want) || r.URL.String() != want[calls] {
+					t.Fatalf("request %d: %s, expected %v", calls, r.URL, want)
+				}
+				calls++
+				if calls == len(tc.feeds) {
+					w.Write(manifest)
+					return
+				}
+				if calls > len(tc.feeds) && r.Header.Get("Range") != "bytes=25-" {
+					t.Fatal("lost partial across mirrors")
+				}
+				if calls < len(want) || tc.name == "all unavailable" {
+					w.WriteHeader(503)
+					return
+				}
+				w.Header().Set("Content-Range", "bytes 25-69/70")
+				w.WriteHeader(206)
+				w.Write(payload[25:])
+			})
+			writePartial(t, s.partial.dir, art.partialMeta(), payload[:25])
+			body, err := s.Manifest(t.Context(), false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := readResume(t, body)
+			if err != nil || string(raw) != string(manifest) {
+				t.Fatal("manifest was rewritten")
+			}
+			body, err = s.Open(t.Context(), art.URL)
+			if calls != len(want) {
+				t.Fatalf("requests=%d expected %v", calls, want)
+			}
+			if tc.name == "all unavailable" {
+				if err == nil {
+					body.Close()
+					t.Fatal("accepted unavailable package")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := readResume(t, body)
+			if err != nil || string(data) != string(payload) {
+				t.Fatalf("resumed %d bytes: %v", len(data), err)
+			}
+		})
+	}
+}
+
+func TestDesktopUpdateManifestRedirectHosts(t *testing.T) {
+	const name = "update-linux-arm64.json"
+	const stable = "https://dl.arixbit.me/desktop/stable/" + name
+	const pinned = projectURL + "/releases/download/v0.11.5/" + name
+	const latest = updateReleaseDownloadBase + name
+	const tagged = projectURL + "/releases/download/v0.11.6/" + name
+	const asset = "https://release-assets.githubusercontent.com/github-production-release-asset/fixture?download=1"
+	for _, tc := range []struct {
+		name  string
+		chain []string
+		allow bool
+	}{
+		{"stable", []string{stable, pinned, asset}, true},
+		{"latest", []string{latest, tagged, asset}, true},
+		{"objects", []string{latest, "https://objects.githubusercontent.com/fixture"}, true},
+		{"release CDN", []string{latest, "https://github-releases.githubusercontent.com/fixture"}, true},
+		{"external", []string{stable, "https://example.com/" + name}, false},
+		{"after GitHub", []string{stable, pinned, "https://example.com/" + name}, false},
+		{"after asset", []string{latest, tagged, asset, "https://example.com/fixture"}, false},
+		{"user content", []string{latest, "https://raw.githubusercontent.com/fixture"}, false},
+		{"lookalike", []string{latest, "https://release-assets.githubusercontent.com.example.com/fixture"}, false},
+		{"userinfo", []string{latest, "https://example.com@objects.githubusercontent.com/fixture"}, false},
+		{"port", []string{latest, "https://objects.githubusercontent.com:8443/fixture"}, false},
+		{"other repository", []string{latest, "https://github.com/example/other/releases/download/v0.11.6/" + name}, false},
+		{"other target", []string{latest, strings.Replace(tagged, "arm64", "amd64", 1)}, false},
+		{"bypass pin", []string{stable, tagged}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			s := localUpdateSource(t, "linux", "arm64", updateSigningKey(), func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.String() != tc.chain[calls] {
+					t.Fatalf("unexpected request %s", r.URL)
+				}
+				calls++
+				if calls < len(tc.chain) {
+					http.Redirect(w, r, tc.chain[calls], 302)
+					return
+				}
+				w.Write([]byte("fixture"))
+			})
+			body, _, err := s.get(t.Context(), tc.chain[0])
+			if body != nil {
+				body.Close()
+			}
+			if tc.allow {
+				if err != nil || calls != len(tc.chain) {
+					t.Fatalf("blocked redirect: calls=%d err=%v", calls, err)
+				}
+			} else if !errors.Is(err, errInsecureUpdateRedirect) || calls != len(tc.chain)-1 {
+				t.Fatalf("untrusted redirect: calls=%d err=%v", calls, err)
+			}
+		})
 	}
 }

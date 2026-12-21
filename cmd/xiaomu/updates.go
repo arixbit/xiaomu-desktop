@@ -4,36 +4,36 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"path"
 	"runtime"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/arixbit/xiaomu-desktop/internal/httpx"
+	"github.com/arixbit/xiaomu-desktop/internal/updatefeed"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/updater"
 	updatenative "github.com/egoist/mygo/plugins/updater/native"
 	"github.com/egoist/mygo/ui"
 )
 
-const projectURL = "https://github.com/arixbit/xiaomu-desktop"
+const projectURL = updatefeed.Project
+const updateWebsiteBase = "https://xiaomu.arixbit.me/desktop/"
 const updateReleaseDownloadBase = projectURL + "/releases/latest/download/"
 
-var errInsecureUpdateRedirect = errors.New("拒绝通过非 HTTPS 跳转下载更新")
+var errInsecureUpdateRedirect = errors.New("拒绝不安全的更新跳转")
 
-// darwinArchUpdateSource routes macOS update checks to the running CPU's
-// single-architecture manifest (update-darwin-arm64.json / amd64.json),
-// allowing legacy Universal installations upgraded to this bridge release to
-// migrate seamlessly onto per-architecture builds on the next update.
-type darwinArchUpdateSource struct {
-	baseURL   string
-	arch      string
+type desktopUpdateSource struct {
+	target    string
 	client    *http.Client
 	archive   *http.Client
 	delays    []time.Duration
@@ -43,13 +43,12 @@ type darwinArchUpdateSource struct {
 	artifacts map[string]updateArtifact
 }
 
-func newDarwinArchUpdateSource(arch string) *darwinArchUpdateSource {
-	if arch != "arm64" && arch != "amd64" {
+func newDesktopUpdateSource(platform, arch string) *desktopUpdateSource {
+	if (platform != "darwin" && platform != "windows" && platform != "linux") || (arch != "arm64" && arch != "amd64") {
 		return nil
 	}
-	return &darwinArchUpdateSource{
-		baseURL: updateReleaseDownloadBase,
-		arch:    arch,
+	return &desktopUpdateSource{
+		target:  platform + "-" + arch,
 		client:  httpx.NewStreamClient(30*time.Second, false),
 		archive: newUpdateDownloadClient(),
 		delays:  []time.Duration{time.Second, 2 * time.Second},
@@ -57,78 +56,122 @@ func newDarwinArchUpdateSource(arch string) *darwinArchUpdateSource {
 	}
 }
 
-func (s *darwinArchUpdateSource) Manifest(ctx context.Context, _ bool) (io.ReadCloser, error) {
-	base := strings.TrimRight(s.baseURL, "/") + "/"
-	primary := base + "update-darwin-" + s.arch + ".json"
-	body, status, err := s.get(ctx, primary)
-	if err != nil && status == http.StatusNotFound {
-		body, _, err = s.get(ctx, base+"update-darwin-universal.json")
-	}
-	if err != nil {
-		return nil, err
-	}
-	return s.noteManifest(body)
-}
-
-func (s *darwinArchUpdateSource) Open(ctx context.Context, rawURL string) (io.ReadCloser, error) {
-	if s.partial != nil {
-		if art, ok := s.knownArtifact(rawURL); ok {
-			return s.partial.Open(ctx, s.archiveClient(), art, "xiaomu-updater")
+func (s *desktopUpdateSource) Manifest(ctx context.Context, _ bool) (io.ReadCloser, error) {
+	for _, base := range []string{updatefeed.Base, updateWebsiteBase} {
+		body, _, err := s.readManifest(ctx, base, s.target)
+		if err == nil || ctx.Err() != nil || errors.Is(err, errInsecureUpdateRedirect) || errors.Is(err, errUpdateSignature) {
+			return body, err
 		}
 	}
-	body, _, err := s.get(ctx, rawURL)
+	body, status, err := s.readManifest(ctx, updateReleaseDownloadBase, s.target)
+	if status == http.StatusNotFound && strings.HasPrefix(s.target, "darwin-") && ctx.Err() == nil {
+		body, _, err = s.readManifest(ctx, updateReleaseDownloadBase, "darwin-universal")
+	}
 	return body, err
 }
 
-func (s *darwinArchUpdateSource) noteManifest(body io.ReadCloser) (io.ReadCloser, error) {
+func (s *desktopUpdateSource) readManifest(ctx context.Context, base, target string) (io.ReadCloser, int, error) {
+	address := base
+	if base != updateReleaseDownloadBase {
+		address += "stable/"
+	}
+	address += "update-" + target + ".json"
+	// Bound the entire read, including a server that sends headers and then stalls.
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	body, status, err := s.get(ctx, address)
+	if err != nil {
+		return nil, status, err
+	}
+	defer body.Close()
 	data, err := io.ReadAll(io.LimitReader(body, updateMaxManifestSize+1))
-	_ = body.Close()
+	if err != nil {
+		return nil, status, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, status, err
+	}
+	// Match MyGo's case-sensitive manifest fields before selecting a feed.
+	// Desktop releases only publish full archives.
+	var m struct {
+		updateArtifact
+		Notes    string     `json:"notes"`
+		Date     string     `json:"date"`
+		Deltas   []struct{} `json:"deltas"`
+		Previous []struct{} `json:"previous"`
+	}
+	if len(data) > updateMaxManifestSize || json.Unmarshal(data, &m) != nil || m.validate() != nil ||
+		m.Signature == "" || len(m.Deltas) != 0 || len(m.Previous) != 0 {
+		return nil, status, errors.New("更新清单无效或过大")
+	}
+	art := m.updateArtifact
+	sig, err := base64.StdEncoding.DecodeString(art.Signature)
+	if err != nil || len(sig) != ed25519.SignatureSize || len(s.pub) != ed25519.PublicKeySize {
+		return nil, status, errUpdateSignature
+	}
+	dl, github := updatefeed.Archives(art.Version, target)
+	switch {
+	case target == "darwin-universal":
+		if art.Version != "0.9.8" || art.URL != projectURL+"/releases/download/v0.9.8/xiaomu-0.9.8-darwin-universal.tar.gz" {
+			return nil, status, errors.New("过渡更新清单无效")
+		}
+	case art.URL == dl:
+		// Only reconstruct the host after validating the entire canonical URL.
+		// Keep the manifest URL as the cache key across mirror changes.
+		site := updateWebsiteBase + strings.TrimPrefix(dl, updatefeed.Base)
+		switch base {
+		case updatefeed.Base:
+			art.sources = []string{dl, site, github}
+		case updateWebsiteBase:
+			art.sources = []string{site, github}
+		case updateReleaseDownloadBase:
+			art.sources = []string{github}
+		}
+	// The initial stable routes and a rollback to them serve the original
+	// v0.11.5 manifests. Do not bypass that pin by consulting latest.
+	case art.URL != github || (base != updateReleaseDownloadBase && art.Version != "0.11.5"):
+		return nil, status, errors.New("更新包地址与版本或平台不符")
+	}
+	art.PublicKey = s.pub
+	s.mu.Lock()
+	if s.artifacts == nil {
+		s.artifacts = make(map[string]updateArtifact)
+	}
+	s.artifacts[art.URL] = art
+	s.mu.Unlock()
+	return io.NopCloser(bytes.NewReader(data)), status, nil
+}
+
+func (s *desktopUpdateSource) Open(ctx context.Context, rawURL string) (io.ReadCloser, error) {
+	s.mu.Lock()
+	art, ok := s.artifacts[rawURL]
+	s.mu.Unlock()
+	if !ok {
+		return nil, errors.New("更新包不在已读取的清单中")
+	}
+	if s.partial != nil {
+		return s.partial.Open(ctx, s.archiveClient(), art, "xiaomu-updater")
+	}
+	// Without a writable cache MyGo still verifies the full size and signature.
+	resp, err := openArchiveResponse(ctx, s.archiveClient(), art, "xiaomu-updater", 0)
 	if err != nil {
 		return nil, err
 	}
-	if int64(len(data)) <= updateMaxManifestSize {
-		s.rememberManifest(data)
+	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
+		return nil, fmt.Errorf("下载更新包失败: %s", resp.Status)
 	}
-	return io.NopCloser(bytes.NewReader(data)), nil
+	return resp.Body, nil
 }
 
-func (s *darwinArchUpdateSource) rememberManifest(data []byte) {
-	found := artifactsFromManifest(data, s.pub)
-	if len(found) == 0 {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.artifacts == nil {
-		s.artifacts = map[string]updateArtifact{}
-	}
-	for key, art := range found {
-		s.artifacts[key] = art
-	}
-}
-
-func (s *darwinArchUpdateSource) knownArtifact(raw string) (updateArtifact, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if art, ok := s.artifacts[raw]; ok {
-		return art, true
-	}
-	u, err := url.Parse(raw)
-	if err != nil {
-		return updateArtifact{}, false
-	}
-	art, ok := s.artifacts[u.String()]
-	return art, ok
-}
-
-func (s *darwinArchUpdateSource) archiveClient() *http.Client {
+func (s *desktopUpdateSource) archiveClient() *http.Client {
 	if s.archive != nil {
 		return s.archive
 	}
 	return newUpdateDownloadClient()
 }
 
-func (s *darwinArchUpdateSource) manifestClient() *http.Client {
+func (s *desktopUpdateSource) manifestClient() *http.Client {
 	base := s.client
 	if base == nil {
 		base = httpx.SharedStreamClient()
@@ -142,6 +185,9 @@ func (s *darwinArchUpdateSource) manifestClient() *http.Client {
 			if err := updateResumeRedirect(req, via); err != nil {
 				return err
 			}
+			if !allowedManifestRedirect(via[0].URL, via[len(via)-1].URL, req.URL) {
+				return errInsecureUpdateRedirect
+			}
 			if policy != nil {
 				return policy(req, via)
 			}
@@ -150,7 +196,35 @@ func (s *darwinArchUpdateSource) manifestClient() *http.Client {
 	}
 }
 
-func (s *darwinArchUpdateSource) get(ctx context.Context, rawURL string) (io.ReadCloser, int, error) {
+// Manifest metadata is not covered by the archive signature. Restrict each
+// redirect separately from archive downloads, which also use mirror CDNs.
+func allowedManifestRedirect(origin, previous, dst *url.URL) bool {
+	if dst.User != nil {
+		return false
+	}
+	if isUpdateLoopback(origin.Hostname()) {
+		return isUpdateLoopback(dst.Hostname())
+	}
+	if dst.Scheme != "https" || (dst.Port() != "" && dst.Port() != "443") {
+		return false
+	}
+	name := path.Base(origin.Path)
+	switch strings.ToLower(dst.Hostname()) {
+	case "dl.arixbit.me", "xiaomu.arixbit.me":
+		return origin.Path == "/desktop/stable/"+name && dst.EscapedPath() == origin.Path && dst.RawQuery == ""
+	case "github.com":
+		rest, ok := strings.CutPrefix(dst.String(), projectURL+"/releases/download/v")
+		version, file, _ := strings.Cut(rest, "/")
+		return ok && file == name && updatefeed.IsStableVersion(version) &&
+			(origin.String() == updateReleaseDownloadBase+name || version == "0.11.5")
+	case "release-assets.githubusercontent.com", "objects.githubusercontent.com", "github-releases.githubusercontent.com":
+		// GitHub supplies signed CDN URLs, including their query parameters.
+		return previous.Hostname() == "github.com" || strings.EqualFold(previous.Hostname(), dst.Hostname())
+	}
+	return false
+}
+
+func (s *desktopUpdateSource) get(ctx context.Context, rawURL string) (io.ReadCloser, int, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return nil, 0, err
@@ -158,10 +232,13 @@ func (s *darwinArchUpdateSource) get(ctx context.Context, rawURL string) (io.Rea
 	if !allowedUpdateURL(u) {
 		return nil, 0, fmt.Errorf("拒绝通过非 HTTPS 地址获取更新：%s", rawURL)
 	}
-	// The custom macOS source issues its own requests. Apply the same
+	// The custom source issues its own requests. Apply the same
 	// transport policy without changing the shared client.
 	client := s.manifestClient()
 	for try := 0; ; try++ {
+		if err := ctx.Err(); err != nil {
+			return nil, 0, err
+		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 		if err != nil {
 			return nil, 0, err
@@ -185,7 +262,7 @@ func (s *darwinArchUpdateSource) get(ctx context.Context, rawURL string) (io.Rea
 			attemptErr = fmt.Errorf("GET %s: %s", rawURL, resp.Status)
 			retryable = status == http.StatusTooManyRequests || status >= http.StatusInternalServerError
 		}
-		if !retryable || try >= len(s.delays) {
+		if !retryable || try >= len(s.delays) || strings.HasPrefix(rawURL, updatefeed.Base) || strings.HasPrefix(rawURL, updateWebsiteBase) {
 			return nil, status, attemptErr
 		}
 		timer := time.NewTimer(s.delays[try])
@@ -306,22 +383,9 @@ func updateRailButton(c *ui.Context, version string, height float32) ui.Element 
 // initUpdates runs before App.Run. The native plugin checks in the background
 // and asks before installing, unless the user opts into automatic downloads.
 func (a *app) initUpdates() {
-	// MyGo downloads an update into a new temp file and deletes that file when
-	// the transfer or the signature check fails. Resume state therefore lives
-	// in the app. macOS fetches the archive through its own source; Windows
-	// (and any other target without a custom source) uses MyGo's feed, which
-	// honors SetHTTPClient.
-	store := openUpdateResumeStore()
-	customSource := false
-	if runtime.GOOS == "darwin" {
-		if src := newDarwinArchUpdateSource(runtime.GOARCH); src != nil {
-			src.partial = store
-			mygo.Updater.SetSource(src)
-			customSource = true
-		}
-	}
-	if !customSource && store != nil {
-		mygo.Updater.SetHTTPClient(&http.Client{Transport: newUpdateResumeTransport(store, nil)})
+	if src := newDesktopUpdateSource(runtime.GOOS, runtime.GOARCH); src != nil {
+		src.partial = openUpdateResumeStore()
+		mygo.Updater.SetSource(src)
 	}
 	mygo.Use(updatenative.New(updater.Options{Language: "zh-Hans"}))
 	updater.OnInstalled(a.flushHistory)

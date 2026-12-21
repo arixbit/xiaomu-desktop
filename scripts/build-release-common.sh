@@ -133,6 +133,7 @@ if macos:
         bridge_dir.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(bridge_src, bridge_dir / "update-darwin-universal.json")
 
+release_files = []
 missing = []
 arch_errors = []
 lipo_bin = shutil.which("lipo") if macos else None
@@ -141,6 +142,7 @@ lipo_bin = shutil.which("lipo") if macos else None
 def check_artifacts(platform_dir, names):
     for filename in names:
         artifact = platform_dir / filename
+        release_files.append(artifact)
         if not artifact.is_file() or artifact.stat().st_size == 0:
             missing.append(str(artifact))
 
@@ -175,23 +177,28 @@ def check_linux_architecture(platform_dir, arch):
 
 
 # MyGo may skip NSIS without failing, so validate all platform installers too.
-for arch in architectures:
-    target = f"{platform}-{arch}"
-    if macos:
-        installers = (f"{slug}-{version}-{arch}.dmg", f"{slug}-{version}-macos-{arch}.zip")
-    elif linux:
-        rpm_arch = "x86_64" if arch == "amd64" else "aarch64"
-        installers = (f"{slug}_{version}_{arch}.deb", f"{slug}-{version}-1.{rpm_arch}.rpm", "install.sh")
-    else:
-        installers = (f"{slug}-setup-{version}-{arch}.exe",)
-    platform_dir = out / target
-    check_artifacts(platform_dir, (*installers, f"{slug}-{version}-{target}.tar.gz", f"update-{target}.json"))
-    if macos:
-        check_architectures(platform_dir, "arm64" if arch == "arm64" else "x86_64")
-    elif linux:
-        check_linux_architecture(platform_dir, arch)
+for system in ("darwin", "windows", "linux"):
+    if system != platform and not any((out / f"{system}-{arch}").is_dir() for arch in architectures):
+        continue
+    for arch in architectures:
+        target = f"{system}-{arch}"
+        if system == "darwin":
+            installers = (f"{slug}-{version}-{arch}.dmg", f"{slug}-{version}-macos-{arch}.zip")
+        elif system == "linux":
+            rpm_arch = "x86_64" if arch == "amd64" else "aarch64"
+            installers = (f"{slug}_{version}_{arch}.deb", f"{slug}-{version}-1.{rpm_arch}.rpm", "install.sh")
+        else:
+            installers = (f"{slug}-setup-{version}-{arch}.exe",)
+        platform_dir = out / target
+        check_artifacts(platform_dir, (*installers, f"{slug}-{version}-{target}.tar.gz", f"update-{target}.json"))
+        if system != platform:
+            continue
+        if macos:
+            check_architectures(platform_dir, "arm64" if arch == "arm64" else "x86_64")
+        elif system == "linux":
+            check_linux_architecture(platform_dir, arch)
 
-if macos:
+if macos or (out / "darwin-universal").is_dir():
     platform_dir = out / "darwin-universal"
     artifacts = ["update-darwin-universal.json"]
     if with_universal_bridge:
@@ -204,4 +211,9 @@ if missing:
     sys.exit("发布构建不完整，以下产物缺失或为空：\n  " + "\n  ".join(missing))
 if arch_errors:
     sys.exit("架构校验失败，产物包含非预期的二进制架构：\n  " + "\n  ".join(arch_errors))
+# MyGo's per-build checksums omit manifests and are overwritten by each build.
+# Finalize only local artifacts; the helper needs just the public key.
+os.environ.pop("MYGO_UPDATER_PRIVATE_KEY", None)
+subprocess.run(["go", "run", "./scripts/finalize-updates", out, version,
+                config["updates"]["publicKey"], *release_files], check=True)
 PYTHON

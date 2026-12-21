@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -19,7 +18,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/arixbit/xiaomu-desktop/internal/httpx"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/netproxy"
 )
@@ -38,6 +36,7 @@ const (
 // errUpdateSignature is returned after a finished download fails the manifest
 // signature check. The partial file is removed before this error is returned.
 var errUpdateSignature = errors.New("更新包签名校验失败")
+var errUpdateOversize = errors.New("更新包超出清单大小")
 
 // updateResumeRetries matches MyGo's archive download: one retry after a
 // second, another after three, for a dropped connection or a transient status.
@@ -46,17 +45,23 @@ var updateResumeRetries = []time.Duration{time.Second, 3 * time.Second}
 // updateArtifact is one file named by an update manifest. URL is the stable
 // address from the manifest, not a redirect target.
 type updateArtifact struct {
-	Version   string
-	URL       string
-	Size      int64
-	Signature string
-	PublicKey ed25519.PublicKey
+	Version   string            `json:"version"`
+	URL       string            `json:"url"`
+	Size      int64             `json:"size"`
+	Signature string            `json:"signature"`
+	PublicKey ed25519.PublicKey `json:"-"`
+	sources   []string
 }
 
 type updatePartialMeta struct {
-	Version string `json:"version"`
-	URL     string `json:"url"`
-	Size    int64  `json:"size"`
+	Version   string `json:"version"`
+	URL       string `json:"url"`
+	Size      int64  `json:"size"`
+	Signature string `json:"signature"`
+}
+
+func (a updateArtifact) partialMeta() updatePartialMeta {
+	return updatePartialMeta{Version: a.Version, URL: a.URL, Size: a.Size, Signature: a.Signature}
 }
 
 // updateResumeStore keeps one partial archive across failed downloads.
@@ -95,9 +100,9 @@ func (s *updateResumeStore) remove() {
 	_ = os.Remove(s.metaPath() + ".tmp")
 }
 
-// Open returns the full archive. A later call for the same version, URL and
-// size continues from the bytes already on disk. The request always uses
-// art.URL; redirects are followed for that attempt only.
+// Open returns the full archive. A later call for the same version, URL,
+// size and signature continues from the bytes already on disk. Redirects and mirrors
+// never replace the manifest URL in partial metadata.
 func (s *updateResumeStore) Open(ctx context.Context, client *http.Client, art updateArtifact, userAgent string) (io.ReadCloser, error) {
 	if s == nil {
 		return nil, errors.New("更新续传目录不可用")
@@ -133,6 +138,9 @@ func (a updateArtifact) validate() error {
 }
 
 func (s *updateResumeStore) open(ctx context.Context, client *http.Client, art updateArtifact, userAgent string) (*updateResumeReader, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	offset, err := s.prepare(art)
 	if err != nil {
 		return nil, err
@@ -152,7 +160,7 @@ func (s *updateResumeStore) open(ctx context.Context, client *http.Client, art u
 			}
 			_ = f.Close()
 			s.remove()
-			if err := s.saveMeta(updatePartialMeta{Version: art.Version, URL: art.URL, Size: art.Size}); err != nil {
+			if err := s.saveMeta(art.partialMeta()); err != nil {
 				return nil, err
 			}
 			offset = 0
@@ -165,6 +173,9 @@ func (s *updateResumeStore) open(ctx context.Context, client *http.Client, art u
 	body, prefixLeft, err := s.fetch(ctx, client, file, art, userAgent, offset)
 	if err != nil {
 		_ = file.Close()
+		if errors.Is(err, errUpdateOversize) {
+			s.remove()
+		}
 		return nil, err
 	}
 	r := &updateResumeReader{store: s, file: file, body: body, prefixLeft: prefixLeft, art: art}
@@ -174,14 +185,14 @@ func (s *updateResumeStore) open(ctx context.Context, client *http.Client, art u
 	return r, nil
 }
 
-// prepare keeps the partial only when it belongs to this version, URL and size.
+// prepare keeps the partial only when it belongs to this version, URL, size and signature.
 func (s *updateResumeStore) prepare(art updateArtifact) (int64, error) {
 	meta, n, ok := s.load()
-	if !ok || meta.Version != art.Version || meta.URL != art.URL || meta.Size != art.Size || n > art.Size {
+	if !ok || meta != art.partialMeta() || n > art.Size {
 		s.remove()
 		n = 0
 	}
-	if err := s.saveMeta(updatePartialMeta{Version: art.Version, URL: art.URL, Size: art.Size}); err != nil {
+	if err := s.saveMeta(art.partialMeta()); err != nil {
 		return 0, err
 	}
 	return n, nil
@@ -219,57 +230,51 @@ func (s *updateResumeStore) saveMeta(meta updatePartialMeta) error {
 // A 200, or a 206 that does not continue at offset, replaces the partial.
 func (s *updateResumeStore) fetch(ctx context.Context, client *http.Client, file *os.File, art updateArtifact, userAgent string, offset int64) (io.ReadCloser, int64, error) {
 	from := offset
-	restarted := false
 	attempt := 0
 	for {
-		resp, err := s.roundTrip(ctx, client, art.URL, userAgent, from)
+		resp, err := openArchiveResponse(ctx, client, art, userAgent, from)
 		if err != nil {
-			if !s.retry(ctx, err, attempt) {
+			if errors.Is(err, errUpdateOversize) || len(art.sources) > 0 || !s.retry(ctx, err, attempt) {
 				return nil, 0, err
 			}
 			attempt++
 			continue
 		}
-		switch resp.StatusCode {
-		case http.StatusPartialContent:
-			start, total, ok := parseContentRange(resp.Header.Get("Content-Range"))
-			if from > 0 && ok && start == from && (total < 0 || total == art.Size) {
-				if _, err := file.Seek(from, io.SeekStart); err != nil {
-					httpx.DrainAndClose(resp.Body)
-					return nil, 0, err
-				}
-				return resp.Body, from, nil
+		switch {
+		case validArchiveRange(resp, from, art.Size):
+			if _, err := file.Seek(from, io.SeekStart); err != nil {
+				resp.Body.Close()
+				return nil, 0, err
 			}
-			httpx.DrainAndClose(resp.Body)
-			if restarted {
+			return resp.Body, from, nil
+		case resp.StatusCode == http.StatusOK:
+			if err := resetUpdateFile(file); err != nil {
+				resp.Body.Close()
+				return nil, 0, err
+			}
+			return resp.Body, 0, nil
+		case resp.StatusCode == http.StatusPartialContent || resp.StatusCode == http.StatusRequestedRangeNotSatisfiable:
+			resp.Body.Close()
+			if err := ctx.Err(); err != nil {
+				return nil, 0, err
+			}
+			if from == 0 {
 				return nil, 0, fmt.Errorf("GET %s: 断点响应与已下载位置不符", art.URL)
 			}
 			if err := resetUpdateFile(file); err != nil {
 				return nil, 0, err
 			}
-			from = 0
-			restarted = true
-		case http.StatusOK:
-			if err := resetUpdateFile(file); err != nil {
-				httpx.DrainAndClose(resp.Body)
-				return nil, 0, err
-			}
-			return resp.Body, 0, nil
-		case http.StatusRequestedRangeNotSatisfiable:
-			httpx.DrainAndClose(resp.Body)
-			if restarted || from == 0 {
-				return nil, 0, fmt.Errorf("GET %s: %s", art.URL, resp.Status)
-			}
-			if err := resetUpdateFile(file); err != nil {
-				return nil, 0, err
+			// Only the last source can return a disputed range. Retry just
+			// that source from zero, without cycling back to either mirror.
+			if len(art.sources) > 0 {
+				art.sources = art.sources[len(art.sources)-1:]
 			}
 			from = 0
-			restarted = true
 		default:
 			status := resp.Status
 			code := resp.StatusCode
-			httpx.DrainAndClose(resp.Body)
-			if transientUpdateStatus(code) && s.retry(ctx, nil, attempt) {
+			resp.Body.Close()
+			if len(art.sources) == 0 && transientUpdateStatus(code) && s.retry(ctx, nil, attempt) {
 				attempt++
 				continue
 			}
@@ -295,9 +300,152 @@ func (s *updateResumeStore) retry(ctx context.Context, err error, attempt int) b
 	}
 }
 
-func (s *updateResumeStore) roundTrip(ctx context.Context, client *http.Client, rawURL, userAgent string, offset int64) (*http.Response, error) {
+// Advance through the validated sources once. A response received before
+// streaming may replace the partial file; after streaming only an exact
+// continuation is safe.
+func openArchiveResponse(ctx context.Context, client *http.Client, art updateArtifact, userAgent string, offset int64) (*http.Response, error) {
+	urls := art.sources
+	if len(urls) == 0 {
+		urls = []string{art.URL}
+	}
+	next := func(from int64, streaming bool) (*http.Response, error) {
+		for len(urls) > 0 {
+			address := urls[0]
+			urls = urls[1:]
+			resp, err := archiveRequest(ctx, client, address, userAgent, from)
+			if err != nil {
+				if len(urls) == 0 || ctx.Err() != nil || errors.Is(err, errInsecureUpdateRedirect) {
+					return nil, err
+				}
+				continue
+			}
+			if err := ctx.Err(); err != nil {
+				resp.Body.Close()
+				return nil, err
+			}
+			switch resp.StatusCode {
+			case http.StatusOK:
+				if resp.ContentLength > art.Size {
+					resp.Body.Close()
+					return nil, errUpdateOversize
+				}
+				if !streaming || from == 0 {
+					return resp, nil
+				}
+			case http.StatusPartialContent:
+				if oversizedArchiveRange(resp, art.Size) {
+					resp.Body.Close()
+					return nil, errUpdateOversize
+				}
+				if validArchiveRange(resp, from, art.Size) {
+					return resp, nil
+				}
+			}
+			if len(urls) == 0 {
+				if !streaming && from == offset {
+					return resp, nil
+				}
+				resp.Body.Close()
+				return nil, fmt.Errorf("备用更新包断点响应不符: %s", resp.Status)
+			}
+			resp.Body.Close()
+			if !streaming && (resp.StatusCode == http.StatusPartialContent || resp.StatusCode == http.StatusRequestedRangeNotSatisfiable) {
+				from = 0
+			}
+		}
+		return nil, io.ErrUnexpectedEOF
+	}
+	resp, err := next(offset, false)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusOK {
+		offset = 0
+	} else if !validArchiveRange(resp, offset, art.Size) {
+		return resp, nil
+	}
+	resp.Body = &archiveFallbackBody{ReadCloser: resp.Body, ctx: ctx, offset: offset, size: art.Size, next: next}
+	return resp, nil
+}
+
+type archiveFallbackBody struct {
+	io.ReadCloser
+	offset, size int64
+	ctx          context.Context
+	next         func(int64, bool) (*http.Response, error)
+}
+
+func (b *archiveFallbackBody) Read(p []byte) (int, error) {
+	if err := b.ctx.Err(); err != nil {
+		return 0, err
+	}
+	if b.offset == b.size {
+		return 0, io.EOF
+	}
+	if int64(len(p)) > b.size-b.offset {
+		p = p[:b.size-b.offset]
+	}
+	n, err := b.ReadCloser.Read(p)
+	b.offset += int64(n)
+	if b.offset == b.size {
+		// Even a signed prefix is not a complete response. Probe across chunk
+		// boundaries before exposing the last bytes to the cache or MyGo.
+		if err == nil {
+			var extra [1]byte
+			var more int
+			more, err = io.ReadFull(b.ReadCloser, extra[:])
+			if more != 0 {
+				return 0, errUpdateOversize
+			}
+		}
+		if err := b.ctx.Err(); err != nil {
+			return 0, err
+		}
+		if err != io.EOF {
+			return 0, err
+		}
+		return n, io.EOF
+	}
+	if err == nil {
+		return n, nil
+	}
+	b.ReadCloser.Close()
+	if err := b.ctx.Err(); err != nil {
+		return n, err
+	}
+	resp, err := b.next(b.offset, true)
+	if err != nil {
+		return n, err
+	}
+	b.ReadCloser = resp.Body
+	return n, nil
+}
+
+// Match MyGo's idle timeout without limiting a healthy large download.
+type archiveBody struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (b *archiveBody) Read(p []byte) (int, error) {
+	timer := time.AfterFunc(time.Minute, b.cancel)
+	defer timer.Stop()
+	return b.ReadCloser.Read(p)
+}
+
+func (b *archiveBody) Close() error {
+	b.cancel()
+	return b.ReadCloser.Close()
+}
+
+func archiveRequest(ctx context.Context, client *http.Client, rawURL, userAgent string, offset int64) (*http.Response, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithCancel(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
+		cancel()
 		return nil, err
 	}
 	if userAgent == "" {
@@ -307,7 +455,15 @@ func (s *updateResumeStore) roundTrip(ctx context.Context, client *http.Client, 
 	if offset > 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
 	}
-	return client.Do(req)
+	timer := time.AfterFunc(30*time.Second, cancel)
+	resp, err := client.Do(req)
+	timer.Stop()
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	resp.Body = &archiveBody{ReadCloser: resp.Body, cancel: cancel}
+	return resp, nil
 }
 
 func resetUpdateFile(f *os.File) error {
@@ -322,29 +478,37 @@ func transientUpdateStatus(code int) bool {
 	return code == http.StatusTooManyRequests || code >= http.StatusInternalServerError
 }
 
-func parseContentRange(h string) (start, total int64, ok bool) {
-	rest, found := strings.CutPrefix(strings.ToLower(strings.TrimSpace(h)), "bytes ")
-	if !found {
-		return 0, 0, false
+// Check the advertised extent before treating a mismatched 206 as retryable.
+// A server may have started earlier than requested, so length alone is only
+// meaningful relative to the response's own start.
+func oversizedArchiveRange(resp *http.Response, size int64) bool {
+	if resp.ContentLength > size {
+		return true
 	}
-	startStr, rest, found := strings.Cut(rest, "-")
-	if !found {
-		return 0, 0, false
+	value, ok := strings.CutPrefix(strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Range"))), "bytes ")
+	if !ok {
+		return false
 	}
-	_, totalStr, _ := strings.Cut(rest, "/")
-	start, err := strconv.ParseInt(strings.TrimSpace(startStr), 10, 64)
-	if err != nil || start < 0 {
-		return 0, 0, false
+	span, total, _ := strings.Cut(value, "/")
+	first, last, _ := strings.Cut(span, "-")
+	if n, err := strconv.ParseInt(total, 10, 64); err == nil && n > size {
+		return true
 	}
-	total = -1
-	totalStr = strings.TrimSpace(totalStr)
-	if totalStr != "" && totalStr != "*" {
-		total, err = strconv.ParseInt(totalStr, 10, 64)
-		if err != nil || total < 0 {
-			return 0, 0, false
-		}
+	if end, err := strconv.ParseInt(last, 10, 64); err == nil && end >= size {
+		return true
 	}
-	return start, total, true
+	start, err := strconv.ParseInt(first, 10, 64)
+	return err == nil && start >= 0 && (start >= size || resp.ContentLength > size-start)
+}
+
+// Our open-ended Range request must return exactly the remaining bytes.
+func validArchiveRange(resp *http.Response, offset, size int64) bool {
+	if resp.StatusCode != http.StatusPartialContent || offset <= 0 || offset >= size ||
+		(resp.ContentLength >= 0 && resp.ContentLength != size-offset) {
+		return false
+	}
+	want := fmt.Sprintf("bytes %d-%d/%d", offset, size-1, size)
+	return strings.EqualFold(strings.TrimSpace(resp.Header.Get("Content-Range")), want)
 }
 
 func verifyUpdateFile(f *os.File, art updateArtifact) error {
@@ -355,8 +519,8 @@ func verifyUpdateFile(f *os.File, art updateArtifact) error {
 	if info.Size() != art.Size {
 		return fmt.Errorf("更新包大小是 %d 字节，应为 %d", info.Size(), art.Size)
 	}
-	if len(art.PublicKey) == 0 {
-		return nil
+	if len(art.PublicKey) != ed25519.PublicKeySize {
+		return errUpdateSignature
 	}
 	sig, err := base64.StdEncoding.DecodeString(art.Signature)
 	if err != nil || len(sig) != ed25519.SignatureSize {
@@ -416,18 +580,16 @@ func (r *updateResumeReader) Read(p []byte) (int, error) {
 		}
 		return n, nil
 	}
-	if r.served == r.art.Size {
-		return r.finish(0)
-	}
 	if r.body == nil {
 		r.err = io.ErrUnexpectedEOF
 		return 0, r.err
 	}
-	need := r.art.Size - r.served
-	if int64(len(p)) > need {
-		p = p[:need]
-	}
 	n, err := r.body.Read(p)
+	if errors.Is(err, errUpdateOversize) || r.served+int64(n) > r.art.Size {
+		r.discard()
+		r.err = errUpdateOversize
+		return 0, r.err
+	}
 	if n > 0 {
 		nw, werr := r.file.Write(p[:n])
 		if nw > 0 {
@@ -439,7 +601,7 @@ func (r *updateResumeReader) Read(p []byte) (int, error) {
 		}
 		n = nw
 	}
-	if r.served == r.art.Size {
+	if err == io.EOF && r.served == r.art.Size {
 		return r.finish(n)
 	}
 	if err != nil {
@@ -534,178 +696,4 @@ func updateResumeRedirect(req *http.Request, via []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
 	return nil
-}
-
-// updateResumeTransport resumes archives for the default MyGo feed.
-// macOS uses darwinArchUpdateSource instead, and SetHTTPClient does not
-// apply to an UpdateSource. Windows keeps MyGo's feed and reaches this
-// transport through SetHTTPClient.
-type updateResumeTransport struct {
-	base   http.RoundTripper
-	client *http.Client
-	store  *updateResumeStore
-	pub    ed25519.PublicKey
-	mu     sync.Mutex
-	arts   map[string]updateArtifact
-}
-
-func newUpdateResumeTransport(store *updateResumeStore, base http.RoundTripper) *updateResumeTransport {
-	if base == nil {
-		base = netproxy.Transport().Clone()
-	}
-	return &updateResumeTransport{
-		base:   base,
-		client: newUpdateDownloadClient(),
-		store:  store,
-		pub:    updateSigningKey(),
-		arts:   map[string]updateArtifact{},
-	}
-}
-
-func (t *updateResumeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if art, ok := t.match(req); ok {
-		ua := req.Header.Get("User-Agent")
-		body, err := t.store.Open(req.Context(), t.client, art, ua)
-		if err != nil {
-			return nil, err
-		}
-		header := make(http.Header)
-		header.Set("Content-Length", strconv.FormatInt(art.Size, 10))
-		return &http.Response{
-			Status:        "200 OK",
-			StatusCode:    http.StatusOK,
-			Proto:         "HTTP/1.1",
-			ProtoMajor:    1,
-			ProtoMinor:    1,
-			Header:        header,
-			Body:          body,
-			ContentLength: art.Size,
-			Request:       req,
-		}, nil
-	}
-	if t.base == nil {
-		return nil, errors.New("更新下载传输不可用")
-	}
-	resp, err := t.base.RoundTrip(req)
-	if err != nil || resp == nil || resp.StatusCode != http.StatusOK || resp.Body == nil {
-		return resp, err
-	}
-	if resp.ContentLength > updateMaxManifestSize {
-		return resp, nil
-	}
-	resp.Body = &manifestSniff{ReadCloser: resp.Body, t: t}
-	return resp, nil
-}
-
-func (t *updateResumeTransport) match(req *http.Request) (updateArtifact, bool) {
-	if t == nil || t.store == nil || req == nil || req.Method != http.MethodGet || req.URL == nil || req.Body != nil {
-		return updateArtifact{}, false
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	art, ok := t.arts[req.URL.String()]
-	return art, ok
-}
-
-func (t *updateResumeTransport) remember(data []byte) {
-	found := artifactsFromManifest(data, t.pub)
-	if len(found) == 0 {
-		return
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.arts == nil {
-		t.arts = map[string]updateArtifact{}
-	}
-	for key, art := range found {
-		t.arts[key] = art
-	}
-}
-
-type manifestSniff struct {
-	io.ReadCloser
-	t    *updateResumeTransport
-	buf  bytes.Buffer
-	skip bool
-	once sync.Once
-}
-
-func (b *manifestSniff) Read(p []byte) (int, error) {
-	n, err := b.ReadCloser.Read(p)
-	b.capture(p[:n])
-	if err == io.EOF {
-		b.consider()
-	}
-	return n, err
-}
-
-func (b *manifestSniff) Close() error {
-	err := b.ReadCloser.Close()
-	b.consider()
-	return err
-}
-
-func (b *manifestSniff) capture(p []byte) {
-	if b.skip || len(p) == 0 {
-		return
-	}
-	remain := updateMaxManifestSize - b.buf.Len()
-	if remain <= 0 || len(p) > remain {
-		b.skip = true
-		b.buf.Reset()
-		return
-	}
-	_, _ = b.buf.Write(p)
-}
-
-func (b *manifestSniff) consider() {
-	b.once.Do(func() {
-		if !b.skip && b.t != nil {
-			b.t.remember(b.buf.Bytes())
-		}
-	})
-}
-
-func artifactsFromManifest(data []byte, pub ed25519.PublicKey) map[string]updateArtifact {
-	var manifest struct {
-		Version   string `json:"version"`
-		URL       string `json:"url"`
-		Size      int64  `json:"size"`
-		Signature string `json:"signature"`
-		Deltas    []struct {
-			URL       string `json:"url"`
-			Size      int64  `json:"size"`
-			Signature string `json:"signature"`
-		} `json:"deltas"`
-	}
-	if json.Unmarshal(data, &manifest) != nil || manifest.Version == "" {
-		return nil
-	}
-	out := map[string]updateArtifact{}
-	add := func(raw string, size int64, signature string) {
-		if !isUpdateArchiveURL(raw) || size <= 0 || size > updateMaxArchiveSize {
-			return
-		}
-		art := updateArtifact{Version: manifest.Version, URL: raw, Size: size, Signature: signature, PublicKey: pub}
-		out[raw] = art
-		if u, err := url.Parse(raw); err == nil {
-			out[u.String()] = art
-		}
-	}
-	add(manifest.URL, manifest.Size, manifest.Signature)
-	for _, d := range manifest.Deltas {
-		add(d.URL, d.Size, d.Signature)
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
-}
-
-func isUpdateArchiveURL(raw string) bool {
-	u, err := url.Parse(raw)
-	if err != nil || !allowedUpdateURL(u) {
-		return false
-	}
-	return strings.HasSuffix(strings.ToLower(u.EscapedPath()), ".tar.gz")
 }
