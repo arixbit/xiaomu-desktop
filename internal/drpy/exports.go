@@ -15,6 +15,7 @@ func usesDrpyAssets(source string, fallback bool) bool {
 		return fallback
 	}
 	bindings := make(map[string]js.IExpr)
+	var hasDefault bool
 	var def js.IExpr
 	var name string
 	for _, stmt := range module.List {
@@ -26,6 +27,7 @@ func usesDrpyAssets(source string, fallback bool) bool {
 				case "__jsEvalReturn":
 					return false
 				case "default":
+					hasDefault = true
 					if decl.Module == nil {
 						name = string(alias.Name)
 					}
@@ -33,6 +35,7 @@ func usesDrpyAssets(source string, fallback bool) bool {
 			}
 			expr = decl.Decl
 			if decl.Default {
+				hasDefault = true
 				def = expr
 			}
 		} else {
@@ -58,6 +61,10 @@ func usesDrpyAssets(source string, fallback bool) bool {
 			}
 		}
 	}
+	// A star re-export forwards named exports, never the drpy default.
+	if !hasDefault {
+		return false
+	}
 	if v, ok := def.(*js.Var); ok {
 		name = string(v.Name())
 	}
@@ -78,9 +85,17 @@ func usesDrpyAssets(source string, fallback bool) bool {
 				}
 			}
 		}
-		return init && home
+		if init && home {
+			return true
+		}
+		// A local base can supply the static interface by inheritance.
+		if base, ok := d.Extends.(*js.Var); ok && bindings[string(base.Name())] != nil {
+			return fallback
+		}
+		return false
 	case *js.ObjectExpr:
-		return len(d.List) != 0
+		// A named object can acquire methods after its declaration.
+		return len(d.List) != 0 || (name != "" && fallback)
 	}
 	return fallback
 }

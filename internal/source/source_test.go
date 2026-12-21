@@ -198,6 +198,7 @@ export default {
 		{name: "long FongMi URL with marker in comment", file: strings.Repeat("b", 1024) + ".js", script: fongmi, want: "fongmi"},
 		{name: "CatVod built-in asset fallback", file: "entry.js", script: `import {net} from "assets://js/lib/catvod.js";` + catvod, want: "catvod"},
 		{name: "CatVod star re-export", file: "entry.js", script: `export * from './impl.js';`, want: "catvod"},
+		{name: "CatVod star re-export with drpy filename", file: "catvod-drpy.js", script: `export * from './impl.js';`, want: "catvod"},
 		{name: "CatVod with drpy filename", file: "catvod-drpy.js", script: catvod, want: "catvod"},
 		{name: "CatVod with JS ext", file: "entry.js", ext: "./options.js", script: catvod, want: "catvod"},
 	} {
@@ -213,7 +214,7 @@ export default {
 					fmt.Fprintf(w, "req(%q);\n%s", "http://"+r.Host+"/evaluate", tc.script)
 				case "/impl.js":
 					w.Header().Set("Content-Type", "text/javascript")
-					fmt.Fprint(w, catvod)
+					fmt.Fprint(w, `import {net} from "catvod";`, catvod)
 				case "/evaluate":
 					evaluations.Add(1)
 				default:
@@ -367,6 +368,17 @@ export default {
   init() {},
   home() {return JSON.stringify({class: [{type_id: label, type_name: label}]});}
 };`
+	const inherited = `import {label} from "assets://js/lib/catvod.js";
+class Base {
+  static init() {}
+  static home() {return JSON.stringify({class: [{type_id: label, type_name: label}]});}
+}
+export default class Engine extends Base {}`
+	const filled = `import {label} from "assets://js/lib/catvod.js";
+const engine = {};
+export default engine;
+engine.init = () => {};
+engine.home = () => JSON.stringify({class: [{type_id: label, type_name: label}]});`
 	namespace := strings.Replace(drpy, `import {label} from "assets://js/lib/catvod.js";`,
 		`import * as dep from "assets://js/lib/catvod.js"; const label = dep.label;`, 1)
 	const catvod = `import {net} from "assets://js/lib/catvod.js";
@@ -389,6 +401,10 @@ export default class Demo extends Spider {
 		{"namespace local", "entry.js", namespace, "local", 0},
 		{"namespace asset override", "entry.js", namespace, "asset", 0},
 		{"namespace FongMi", "entry.js", strings.NewReplacer("{Spider}", "* as dep", "extends Spider", "extends dep.Spider").Replace(fongmi), "class", 0},
+		{"inherited methods", "drpy2.js", inherited, "remote", 1},
+		{"inherited methods with override", "drpy2.js", inherited, "asset", 0},
+		{"filled object", "drpy2.js", filled, "remote", 1},
+		{"filled object with override", "drpy2.js", filled, "asset", 0},
 		{"sibling", "drpy2.js", drpy, "remote", 1},
 		{"sibling override", "drpy2.js", drpy, "override", 0},
 		{"local before sibling override", "drpy2.js", drpy, "local", 0},

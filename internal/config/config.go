@@ -322,8 +322,9 @@ func readDoc(ctx context.Context, pageURL string, fetch Fetcher) (*Config, error
 	if err := json.Unmarshal(clean, &head); err != nil {
 		return nil, fmt.Errorf("config: parse %s: HTTP %d%s: %w", pageURL, res.Status, contentTypeDetail(res.ContentType), err)
 	}
-	depot := len(head.URLs) > 0 && isEmptyRaw(head.Sites) && isEmptyRaw(head.Lives)
-	sites, err := decodeSites(head.Sites, head.Video, depot)
+	hasLives := !isEmptyRaw(head.Lives)
+	depot := len(head.URLs) > 0 && isEmptyRaw(head.Sites) && !hasLives
+	sites, err := decodeSites(head.Sites, head.Video, depot || hasLives)
 	if err != nil {
 		return nil, fmt.Errorf("config: parse sites: %w", err)
 	}
@@ -373,7 +374,7 @@ type rawSite struct {
 	Searchable json.RawMessage `json:"searchable"`
 }
 
-func decodeSites(top, video json.RawMessage, depot bool) ([]rawSite, error) {
+func decodeSites(top, video json.RawMessage, allowMetadata bool) ([]rawSite, error) {
 	var sites []rawSite
 	if len(top) > 0 {
 		if err := json.Unmarshal(top, &sites); err != nil {
@@ -399,15 +400,16 @@ func decodeSites(top, video json.RawMessage, depot bool) ([]rawSite, error) {
 	if len(raw) == 0 || raw[0] != '[' {
 		return nil, nil
 	}
-	if depot {
-		// Legacy depots may store metadata or nulls alongside site objects.
+	if allowMetadata {
+		// Legacy depots and live playlists can mix metadata with site objects.
 		var items []json.RawMessage
 		if err := json.Unmarshal(raw, &items); err != nil {
 			return nil, err
 		}
 		for _, item := range items {
 			var candidate struct {
-				API string `json:"api"`
+				Type int    `json:"type"`
+				API  string `json:"api"`
 			}
 			if err := json.Unmarshal(item, &candidate); err != nil || strings.TrimSpace(candidate.API) == "" {
 				continue

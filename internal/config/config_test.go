@@ -536,6 +536,21 @@ func TestVideoSitesFallback(t *testing.T) {
 	}
 }
 
+func TestVideoMetadataPreservesLives(t *testing.T) {
+	const body = `{"lives":[{"name":"Live","url":"./live.m3u"}],
+		"video":{"sites":["metadata",{"type":"collection","api":"./meta"},{"name":"Album"},
+			{"type":1,"key":"vod","api":"./vod"}]}}`
+	cfg, err := Load(t.Context(), "https://example.com/box/config.json", "", func(_ context.Context, u string) (Response, error) {
+		return Response{Status: 200, Body: []byte(body), URL: u}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Lives) != 1 || cfg.Lives[0].URL != "https://example.com/box/live.m3u" || len(cfg.Sites) != 1 || cfg.Sites[0].Key != "vod" {
+		t.Fatalf("lives=%+v sites=%+v", cfg.Lives, cfg.Sites)
+	}
+}
+
 func TestVideoSitesAndDepot(t *testing.T) {
 	const root = "https://example.com/box/depot.json"
 	const line = "https://example.com/box/line.json"
