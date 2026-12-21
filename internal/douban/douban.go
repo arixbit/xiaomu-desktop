@@ -60,11 +60,12 @@ type Subject struct {
 
 // Feed is a cached snapshot of one list; the timestamp is the last full refresh.
 type Feed struct {
-	Kind     Kind      `json:"kind"`
-	Updated  time.Time `json:"updated"`
-	Subjects []Subject `json:"subjects"`
-	Total    int       `json:"total,omitempty"`
-	Next     int       `json:"next,omitempty"`
+	Kind       Kind      `json:"kind"`
+	Updated    time.Time `json:"updated"`
+	Subjects   []Subject `json:"subjects"`
+	Total      int       `json:"total,omitempty"`
+	Next       int       `json:"next,omitempty"`
+	NoNewItems bool      `json:"no_new_items,omitempty"`
 }
 
 // Fresh reports whether a feed can be reused without a network request.
@@ -95,10 +96,12 @@ func MergePage(base, page Feed) Feed {
 	if page.Total > 0 {
 		merged.Total = page.Total
 	}
-	if page.Next > base.Next {
+	// A single page can overlap completely. Stop if the next offset repeats too.
+	merged.NoNewItems = len(merged.Subjects) == len(base.Subjects)
+	repeated := base.NoNewItems && merged.NoNewItems
+	if page.Next > base.Next && !repeated {
 		merged.Next = page.Next
 	} else {
-		// Pagination did not advance; mark exhausted so callers never loop.
 		merged.Next = max(base.Next, merged.Total)
 	}
 	return merged

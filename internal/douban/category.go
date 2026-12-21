@@ -72,11 +72,12 @@ type CategoryPage struct {
 // CategoryFeed is the locally cached, incrementally loaded result for one
 // exact filter combination.
 type CategoryFeed struct {
-	Filter   CategoryFilter `json:"filter"`
-	Updated  time.Time      `json:"updated"`
-	Next     int            `json:"next"`
-	HasMore  bool           `json:"has_more"`
-	Subjects []Subject      `json:"subjects"`
+	Filter     CategoryFilter `json:"filter"`
+	Updated    time.Time      `json:"updated"`
+	Next       int            `json:"next"`
+	HasMore    bool           `json:"has_more"`
+	NoNewItems bool           `json:"no_new_items,omitempty"`
+	Subjects   []Subject      `json:"subjects"`
 }
 
 // Fresh reports whether a category result can be reused without a request.
@@ -98,9 +99,14 @@ func MergeCategoryPage(base CategoryFeed, page CategoryPage) CategoryFeed {
 	combined := make([]Subject, 0, len(base.Subjects)+len(page.Subjects))
 	combined = append(combined, base.Subjects...)
 	combined = append(combined, page.Subjects...)
-	base.Subjects = cleanSubjects(combined)
+	subjects := cleanSubjects(combined)
+	noNewItems := len(subjects) == len(base.Subjects)
+	repeated := base.NoNewItems && noNewItems
+	advanced := page.Next > base.Next && !repeated
+	base.NoNewItems = noNewItems
+	base.Subjects = subjects
 	base.Next = page.Next
-	base.HasMore = page.HasMore && page.Next > 0 && len(base.Subjects) < maxSubjects
+	base.HasMore = page.HasMore && advanced && len(subjects) < maxSubjects
 	return base
 }
 

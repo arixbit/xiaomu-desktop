@@ -72,8 +72,12 @@ func TestFullscreenPlayerOverlays(t *testing.T) {
 	a.panelOpen = true
 	tt := ui.NewTester(a.view, 1120, 760)
 	tt.Advance(4 * time.Second)
+	if _, ok := tt.Find("返回"); ok || tt.HasText("播完自动下一集") {
+		t.Fatal("idle windowed controls and episode panel did not hide")
+	}
+	tt.Move(500, 300)
 	if _, ok := tt.Find("返回"); !ok || !tt.HasText("播完自动下一集") {
-		t.Fatal("windowed controls should stay visible")
+		t.Fatal("windowed pointer movement did not restore controls")
 	}
 	a.setFullScreen(true)
 	tt.Frame()
@@ -130,11 +134,15 @@ func TestFullscreenPlayerOverlays(t *testing.T) {
 	a.setFullScreen(false)
 	tt.Frame()
 	tt.Advance(4 * time.Second)
+	if _, ok := tt.Find("返回"); ok {
+		t.Fatalf("leaving fullscreen left windowed controls visible after idle: %v", tt.Texts())
+	}
+	tt.Move(501, 300)
 	if _, ok := tt.Find("返回"); !ok {
-		t.Fatalf("leaving fullscreen did not restore back button: %v", tt.Texts())
+		t.Fatalf("leaving fullscreen did not restore windowed controls after pointer movement: %v", tt.Texts())
 	}
 	if _, ok := tt.Find("静音切换"); !ok || tt.Cursor() == ui.CursorNone {
-		t.Fatalf("leaving fullscreen did not restore controls: %v", tt.Texts())
+		t.Fatalf("pointer movement did not restore windowed controls: %v", tt.Texts())
 	}
 }
 

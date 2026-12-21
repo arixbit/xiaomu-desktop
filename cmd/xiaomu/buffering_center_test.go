@@ -221,6 +221,11 @@ func TestBufferingCenterOverlay(t *testing.T) {
 		}
 
 		// Brief zero-traffic gap stays held in the header without flickering.
+		back, ok := tt.Find("返回")
+		if !ok {
+			t.Fatal("playback header disappeared before speed hold check")
+		}
+		tt.Move(back.X+back.W/2, back.Y+back.H/2)
 		tt.Advance(2 * time.Second)
 		tt.Frame()
 		if !tt.HasText("2.0 MB/s") {

@@ -281,7 +281,7 @@ func (a *app) homeContinueWatchingSection(c *ui.Context, entries []historyEntry)
 								a.resume(e)
 							}
 
-							if e.isLocal() && posterSrc == nil {
+							if available && e.isLocal() && posterSrc == nil {
 								hint := "搜索并选择视频封面"
 								if !a.localPosterOnlineAvailable() {
 									hint = "填写 TMDB Token 后可搜索封面"

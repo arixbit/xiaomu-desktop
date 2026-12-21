@@ -118,6 +118,27 @@ func TestHistoryProgress(t *testing.T) {
 	}
 }
 
+func TestRemovedLocalHistoryDoesNotOfferCoverMatch(t *testing.T) {
+	a := &app{}
+	defer a.close()
+	a.nav = []routeKind{routeHome, routeHistory}
+	path := filepath.Join(t.TempDir(), "missing.mp4")
+	a.history.note(historyEntry{
+		Name:     "已移除视频",
+		Kind:     historyKindLocal,
+		VideoID:  path,
+		Position: 30,
+		Duration: 600,
+	})
+	tt := ui.NewTester(a.view, 1120, 760)
+	if !tt.HasText("文件已移除") {
+		t.Fatalf("removed local history should explain the missing source: %v", tt.Texts())
+	}
+	if tt.HasText("匹配封面 已移除视频") || tt.HasText("继续播放 已移除视频") {
+		t.Fatalf("removed local history exposed an unusable action: %v", tt.Texts())
+	}
+}
+
 func TestResumePoint(t *testing.T) {
 	detail := catalog.Detail{Sources: []catalog.Source{
 		{Name: "线路一", Episodes: []catalog.Episode{{Name: "第1集"}, {Name: "第2集"}, {Name: "第3集"}}},

@@ -31,6 +31,23 @@ func TestImportM3UShowsLiveChannels(t *testing.T) {
 	}
 }
 
+func TestLiveChannelPresentationCleansSourceMetadata(t *testing.T) {
+	channel := iptv.Channel{
+		Name:    "2026-08-27 14:06:22",
+		Group:   "央视",
+		Streams: []iptv.Stream{{URL: "https://example.com/live.m3u8"}},
+	}
+	if got := liveChannelDisplayName(channel.Name); got != "未命名频道" {
+		t.Fatalf("date-only channel name = %q, want 未命名频道", got)
+	}
+	if got := liveChannelMeta(channel, "央视"); got != "1 条线路" {
+		t.Fatalf("selected group metadata = %q, want only line count", got)
+	}
+	if got := liveChannelMeta(channel, "其他"); got != "央视 · 1 条线路" {
+		t.Fatalf("unselected group metadata = %q", got)
+	}
+}
+
 func TestLiveUnsupportedChannelKeepsCurrentPlaybackState(t *testing.T) {
 	a := &app{}
 	t.Cleanup(a.close)

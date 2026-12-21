@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,14 @@ import (
 )
 
 func TestDoubanCategoryEntryKeepsHomeAndLoadsFilters(t *testing.T) {
+	isolatePosterCache(t)
+	img := fixPNG(t, 48, 72)
+	posters := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Write(img)
+	}))
+	defer posters.Close()
+
 	var categoryRequests int
 	var lastQuery struct {
 		tags, genres, countries, yearRange, sort string
@@ -31,23 +40,23 @@ func TestDoubanCategoryEntryKeepsHomeAndLoadsFilters(t *testing.T) {
 		lastQuery.sort = q.Get("sort")
 		switch {
 		case lastQuery.tags == "电视剧" && lastQuery.countries == "韩国" && lastQuery.yearRange == "2025,2025" && lastQuery.genres == "悬疑":
-			fmt.Fprint(w, `{"data":[{"id":"tv-combo","title":"2025韩国悬疑剧","cover":"https://img3.doubanio.com/tv.jpg","rate":"8.9"}]}`)
+			fmt.Fprintf(w, `{"data":[{"id":"tv-combo","title":"2025韩国悬疑剧","cover":"%s/tv.jpg","rate":"8.9"}]}`, posters.URL)
 		case lastQuery.tags == "电视剧" && lastQuery.countries == "" && lastQuery.yearRange == "2025,2025" && lastQuery.genres == "悬疑":
-			fmt.Fprint(w, `{"data":[{"id":"tv-clear-country","title":"2025全部地区悬疑剧","cover":"https://img3.doubanio.com/tv.jpg","rate":"8.7"}]}`)
+			fmt.Fprintf(w, `{"data":[{"id":"tv-clear-country","title":"2025全部地区悬疑剧","cover":"%s/tv.jpg","rate":"8.7"}]}`, posters.URL)
 		case lastQuery.tags == "电视剧" && lastQuery.countries == "" && lastQuery.yearRange == "" && lastQuery.genres == "悬疑":
-			fmt.Fprint(w, `{"data":[{"id":"tv-clear-year","title":"不限年份悬疑剧","cover":"https://img3.doubanio.com/tv.jpg","rate":"8.6"}]}`)
+			fmt.Fprintf(w, `{"data":[{"id":"tv-clear-year","title":"不限年份悬疑剧","cover":"%s/tv.jpg","rate":"8.6"}]}`, posters.URL)
 		case lastQuery.tags == "电视剧":
-			fmt.Fprint(w, `{"data":[{"id":"tv-1","title":"演示剧集","cover":"https://img3.doubanio.com/tv.jpg","rate":"8.5"}]}`)
+			fmt.Fprintf(w, `{"data":[{"id":"tv-1","title":"演示剧集","cover":"%s/tv.jpg","rate":"8.5"}]}`, posters.URL)
 		case lastQuery.tags == "综艺,访谈":
-			fmt.Fprint(w, `{"data":[{"id":"show-talk","title":"演示访谈综艺","cover":"https://img3.doubanio.com/show.jpg","rate":"8.6"}]}`)
+			fmt.Fprintf(w, `{"data":[{"id":"show-talk","title":"演示访谈综艺","cover":"%s/show.jpg","rate":"8.6"}]}`, posters.URL)
 		case lastQuery.tags == "综艺":
-			fmt.Fprint(w, `{"data":[{"id":"show-1","title":"演示综艺","cover":"https://img3.doubanio.com/show.jpg","rate":"8.4"}]}`)
+			fmt.Fprintf(w, `{"data":[{"id":"show-1","title":"演示综艺","cover":"%s/show.jpg","rate":"8.4"}]}`, posters.URL)
 		case lastQuery.tags == "动画":
-			fmt.Fprint(w, `{"data":[{"id":"anime-1","title":"演示动漫","cover":"https://img3.doubanio.com/anime.jpg","rate":"8.8"}]}`)
+			fmt.Fprintf(w, `{"data":[{"id":"anime-1","title":"演示动漫","cover":"%s/anime.jpg","rate":"8.8"}]}`, posters.URL)
 		case lastQuery.tags == "纪录片":
-			fmt.Fprint(w, `{"data":[{"id":"doc-1","title":"演示纪录片","cover":"https://img3.doubanio.com/doc.jpg","rate":"9.0"}]}`)
+			fmt.Fprintf(w, `{"data":[{"id":"doc-1","title":"演示纪录片","cover":"%s/doc.jpg","rate":"9.0"}]}`, posters.URL)
 		default:
-			fmt.Fprint(w, `{"data":[{"id":"movie-1","title":"演示电影","cover":"https://img3.doubanio.com/movie.jpg","rate":"8.6"}]}`)
+			fmt.Fprintf(w, `{"data":[{"id":"movie-1","title":"演示电影","cover":"%s/movie.jpg","rate":"8.6"}]}`, posters.URL)
 		}
 	})
 	a := &app{}
@@ -416,15 +425,55 @@ func TestDoubanCategoryTypesAlignWithRefreshAndFilterRowsStackCleanly(t *testing
 	}
 }
 
-func TestDoubanCategoryLoadMoreStaysStableDuringHoverRepaints(t *testing.T) {
+func TestDoubanCategoryRefreshFailureStopsPaging(t *testing.T) {
+	var requests int
 	client, _ := metadataTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if r.URL.Query().Get("start") != "0" {
+			t.Error("paged the stale category")
+		}
+		if requests == 1 {
+			http.Error(w, "offline", http.StatusServiceUnavailable)
+			return
+		}
+		fmt.Fprint(w, `{"data":[{"id":"new","title":"新分类结果"}]}`)
+	})
+	a := &app{
+		nav:     []routeKind{routeHome, routeDoubanCategories},
+		library: libraryBrowser{root: &config.Config{URL: "https://example.com/config"}},
+	}
+	defer a.close()
+	a.discovery.client = client
+	b := &a.doubanCategory
+	b.feed = douban.CategoryFeed{
+		Filter: b.filter(), Updated: time.Now(), Next: 1, HasMore: true,
+		Subjects: []douban.Subject{{ID: "old", Title: "旧分类结果"}},
+	}
+	a.loadDoubanCategory(true)
+	tt := ui.NewTester(a.view, 1120, 760)
+	tt.Frame()
+	if requests != 1 || !tt.HasText("旧分类结果") || !tt.HasText("重试") {
+		t.Fatalf("lost refresh failure: requests=%d texts=%v", requests, tt.Texts())
+	}
+	if err := tt.Click("重试"); err != nil {
+		t.Fatal(err)
+	}
+	if requests != 2 || !tt.HasText("新分类结果") {
+		t.Fatal("retry did not refresh the first page")
+	}
+}
+
+func TestDoubanCategoryLoadMoreStaysStableDuringHoverRepaints(t *testing.T) {
+	var requests int
+	client, _ := metadataTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		requests++
 		if r.URL.Path != "/j/new_search_subjects" {
 			http.NotFound(w, r)
 			return
 		}
 		items := make([]string, 0, douban.CategoryPageSize)
 		for i := 0; i < douban.CategoryPageSize; i++ {
-			items = append(items, fmt.Sprintf(`{"id":"hover-%d","title":"悬停测试-%d","cover":"https://img3.doubanio.com/hover.jpg","rate":"8.1"}`, i, i))
+			items = append(items, fmt.Sprintf(`{"id":"hover-%d","title":"悬停测试-%d","rate":"8.1"}`, i, i))
 		}
 		fmt.Fprintf(w, `{"data":[%s]}`, strings.Join(items, ","))
 	})
@@ -435,20 +484,28 @@ func TestDoubanCategoryLoadMoreStaysStableDuringHoverRepaints(t *testing.T) {
 	a.discovery.client = client
 	defer a.close()
 
-	// Use a tall viewport so the first page exposes the static footer. The
-	// footer must remain present while hover animations request new frames.
+	// A tall viewport skips one repeated page. A second repeat must stop
+	// automatic paging, including on subsequent hover repaints.
 	a.changeDoubanCategory(0, 0, 0, 0)
 	if !a.doubanCategory.feed.HasMore {
 		t.Fatalf("fixture should expose another page: %+v", a.doubanCategory.feed)
 	}
 	tt := ui.NewTester(a.view, 1360, 1600)
-	assertLoadMore := func(where string) {
+	tt.Frame()
+	initial, ok := tt.Find("影视列表")
+	if !ok {
+		t.Fatal("grid not found")
+	}
+	assertStable := func(where string) {
 		t.Helper()
-		if !tt.HasText("加载更多") {
-			t.Fatalf("load-more footer disappeared %s: maxY=%v texts=%v", where, a.doubanCategory.scroll.MaxY, tt.Texts())
+		if requests != 3 || a.doubanCategory.feed.HasMore || tt.HasText("加载更多") {
+			t.Fatalf("pagination did not settle %s: requests=%d", where, requests)
+		}
+		if rect, ok := tt.Find("影视列表"); !ok || rect != initial {
+			t.Fatalf("grid moved %s: %v -> %v", where, initial, rect)
 		}
 	}
-	assertLoadMore("at rest")
+	assertStable("at rest")
 
 	for _, target := range []string{"电视剧", "悬停测试-0"} {
 		rect, ok := tt.Find(target)
@@ -458,7 +515,7 @@ func TestDoubanCategoryLoadMoreStaysStableDuringHoverRepaints(t *testing.T) {
 		tt.Move(rect.X+rect.W/2, rect.Y+rect.H/2)
 		for frame := 0; frame < 6; frame++ {
 			tt.Advance(60 * time.Millisecond)
-			assertLoadMore(fmt.Sprintf("while hovering %q frame %d", target, frame))
+			assertStable(fmt.Sprintf("while hovering %q frame %d", target, frame))
 		}
 	}
 }
@@ -478,12 +535,16 @@ func TestDoubanCategoryPaginationPreservesActiveMultiFilters(t *testing.T) {
 		if start == "0" {
 			var items []string
 			for i := 0; i < douban.CategoryPageSize; i++ {
-				items = append(items, fmt.Sprintf(`{"id":"m-%d","title":"影片-%d","cover":"https://img3.doubanio.com/p.jpg","rate":"8.1"}`, i, i))
+				items = append(items, fmt.Sprintf(`{"id":"m-%d","title":"影片-%d","rate":"8.1"}`, i, i))
 			}
 			fmt.Fprintf(w, `{"data":[%s]}`, strings.Join(items, ","))
 			return
 		}
-		fmt.Fprint(w, `{"data":[{"id":"m-next","title":"第二页影片","cover":"https://img3.doubanio.com/p.jpg","rate":"8.5"}]}`)
+		if len(starts) == 2 {
+			http.Error(w, "busy", http.StatusServiceUnavailable)
+			return
+		}
+		fmt.Fprint(w, `{"data":[{"id":"m-next","title":"第二页影片","rate":"8.5"}]}`)
 	})
 	a := &app{
 		nav:     []routeKind{routeHome, routeDoubanCategories},
@@ -496,9 +557,20 @@ func TestDoubanCategoryPaginationPreservesActiveMultiFilters(t *testing.T) {
 	if len(a.doubanCategory.feed.Subjects) != douban.CategoryPageSize || !a.doubanCategory.feed.HasMore {
 		t.Fatalf("first page=%+v", a.doubanCategory.feed)
 	}
-	a.loadMoreDoubanCategory()
+	tt := ui.NewTester(a.view, 1728, 1084)
+	tt.Frame()
 	if len(starts) != 2 || starts[0] != "0" || starts[1] != "20" {
 		t.Fatalf("starts=%v", starts)
+	}
+	if !tt.HasText("加载更多失败") || len(a.doubanCategory.feed.Subjects) != douban.CategoryPageSize {
+		t.Fatal("failed automatic page must preserve the first page and offer a retry")
+	}
+	tt.Advance(300 * time.Millisecond)
+	if err := tt.Click("重试"); err != nil {
+		t.Fatal(err)
+	}
+	if len(starts) != 3 || starts[2] != "20" {
+		t.Fatalf("retry fetched the wrong page: %v", starts)
 	}
 	if !strings.Contains(lastQuery, "countries=") || !strings.Contains(lastQuery, "year_range=2025%2C2025") || !strings.Contains(lastQuery, "genres=") {
 		t.Fatalf("pagination query lost active filters: %q", lastQuery)

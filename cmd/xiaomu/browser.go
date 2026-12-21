@@ -1014,10 +1014,28 @@ func (a *app) importDialog(c *ui.Context) {
 // videoCard is a poster with its title over it. badge, when set, says where
 // the video comes from; a strong badge marks an exact match.
 func (a *app) videoCard(c *ui.Context, video catalog.Video, badge string, strong bool) ui.Element {
+	return drawVideoCard(
+		c,
+		ui.Box(c),
+		video,
+		badge,
+		strong,
+		a.poster(c, video.Pic),
+	)
+}
+
+func drawVideoCard(
+	c *ui.Context,
+	card ui.Element,
+	video catalog.Video,
+	badge string,
+	strong bool,
+	poster ui.ImageSource,
+) ui.Element {
 	p := paletteFor(c)
-	card := ui.Box(c).Fill().Radius(11).Clip().Background(p.cardPlaceholder).Border(1, p.border).Cursor(ui.CursorPointer)
+	card.Fill().Radius(11).Clip().Background(p.cardPlaceholder).Border(1, p.border).Cursor(ui.CursorPointer)
 	card.Children(func() {
-		applyPosterImage(c, card, a.poster(c, video.Pic))
+		applyPosterImage(c, card, poster)
 		if badge != "" {
 			if strong {
 				ui.Text(c, badge).Absolute().Left(7).Top(7).Padding(2, 7).Radius(6).
