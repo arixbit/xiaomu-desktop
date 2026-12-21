@@ -50,10 +50,11 @@ type Fetcher func(ctx context.Context, req Request) (Result, error)
 
 // Options configures an engine.
 type Options struct {
-	Fetch     Fetcher
-	Modules   map[string]string // module URL -> source, used before the network
-	AssetsDir string            // overrides assets:// files; modules.json maps module URLs to local files
-	Timeout   time.Duration
+	Fetch           Fetcher
+	Modules         map[string]string // module URL -> source, used before the network
+	FallbackModules map[string]string // built-ins used only without a local replacement
+	AssetsDir       string            // overrides assets:// files; modules.json maps module URLs to local files
+	Timeout         time.Duration
 }
 
 // Engine serializes runtime access, including Close. Waiting calls are cancellable.
@@ -80,6 +81,11 @@ func Open(opt Options) (*Engine, error) {
 	modules, err := readModuleOverrides(opt.AssetsDir)
 	if err != nil {
 		return nil, err
+	}
+	for name, src := range opt.FallbackModules {
+		if _, ok := modules[name]; !ok {
+			modules[name] = src
+		}
 	}
 	for name, src := range opt.Modules {
 		modules[name] = src
@@ -711,26 +717,6 @@ func (c *remoteModuleCache) getOrFetch(ctx context.Context, name string, fetch f
 	return content, err
 }
 
-// ModuleOverride returns the same local replacement used when the engine loads name.
-func ModuleOverride(assets, name string) (string, bool, error) {
-	modules, err := readModuleOverrides(assets)
-	source, ok := modules[name]
-	return source, ok, err
-}
-
-// FetchCachedModule downloads and validates a remote JavaScript module through
-// the shared in-memory module cache (including in-flight coalescing and 404/410
-// negative caching) so callers probing a script before opening a runtime reuse
-// the same cached source instead of downloading it twice.
-func FetchCachedModule(ctx context.Context, rawURL string) (string, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	return sharedModuleCache.getOrFetch(ctx, rawURL, func(ctx context.Context, name string) (string, error) {
-		return fetchRemoteModuleWith(ctx, httpFetch, name)
-	})
-}
-
 func (e *Engine) fetchRemoteModule(name string) (string, error) {
 	if e.useModuleCache {
 		return sharedModuleCache.getOrFetch(e.ctx, name, e.fetchRemoteModuleUncached)
@@ -804,7 +790,7 @@ func asModule(name, src string) string {
 
 func isESModule(src string) bool {
 	for _, mark := range []string{
-		"export{", "export {", "export default", "export function",
+		"export*", "export *", "export{", "export {", "export default", "export function",
 		"export class", "export const", "export let", "export var", "export async",
 	} {
 		if strings.Contains(src, mark) {

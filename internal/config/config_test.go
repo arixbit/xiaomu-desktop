@@ -549,6 +549,9 @@ func TestVideoSitesAndDepot(t *testing.T) {
 		{"legacy video sites metadata", `{"sites":"metadata"}`, "line", "线路"},
 		{"null video sites preserve depot", `{"sites":null}`, "line", "线路"},
 		{"empty video sites preserve depot", `{"sites":[ ]}`, "line", "线路"},
+		{"null site preserves depot", `{"sites":[null]}`, "line", "线路"},
+		{"string sites preserve depot", `{"sites":["metadata"]}`, "line", "线路"},
+		{"mixed video sites keep valid site", `{"sites":[null,"metadata",{"key":"nested","type":1,"api":"./vod"}]}`, "nested", ""},
 		{"nonempty video sites win", `{"sites":[{"key":"nested","type":1,"api":"./vod"}]}`, "nested", ""},
 	}
 	for _, tc := range cases {

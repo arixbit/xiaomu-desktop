@@ -104,6 +104,16 @@ type Playback struct {
 	Streams  []Stream
 }
 
+// SiteSession is the shared surface of all site adapters.
+type SiteSession interface {
+	Home(context.Context) (Page, error)
+	Category(context.Context, string, int) (Page, error)
+	Search(context.Context, string, int) (Page, error)
+	Detail(context.Context, string) (Detail, error)
+	Play(context.Context, string, Episode) (Playback, error)
+	Close()
+}
+
 // Session owns one site's runtime. Calls and Close are serialized.
 type Session struct {
 	mu     sync.Mutex
@@ -125,6 +135,11 @@ func Open(ctx context.Context, site config.Site, assets string) (*Session, []Cat
 	if err != nil {
 		return nil, nil, err
 	}
+	return OpenDRPY(ctx, site, eng)
+}
+
+// OpenDRPY takes ownership of a runtime that may already have imported the entry.
+func OpenDRPY(ctx context.Context, site config.Site, eng *drpy.Engine) (*Session, []Category, error) {
 	s := &Session{engine: eng, kind: site.Kind}
 	if err := eng.LoadContext(ctx, site.API); err != nil {
 		s.Close()

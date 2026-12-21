@@ -5,7 +5,6 @@ package fongmi
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -14,8 +13,6 @@ import (
 	"github.com/arixbit/xiaomu-desktop/internal/catalog"
 	"github.com/arixbit/xiaomu-desktop/internal/config"
 	"github.com/arixbit/xiaomu-desktop/internal/drpy"
-
-	"modernc.org/quickjs"
 )
 
 // Session owns one script spider. Its methods serialize access to QuickJS.
@@ -26,42 +23,62 @@ type Session struct {
 	label  string // "fongmi" or "catvod", for error messages
 }
 
-// ErrCatVodLink indicates that QuickJS could not link the entry or CatVod shim.
-var ErrCatVodLink = errors.New("CatVod module link failed")
+// Inspect the namespace in the same runtime as the selected adapter. QuickJS
+// resolves re-exports and evaluates the entry only once, even for large scripts.
+const scriptKind = `
+import * as entry from %s;
+export default {
+  kind() {
+    if (typeof entry.__jsEvalReturn === 'function') return 'catvod';
+    if (typeof entry.default === 'function') return 'fongmi';
+    return 'drpy2';
+  }
+};
+`
 
-// Open loads a FongMi or CatVod script, initializes it and reads categories.
-func Open(ctx context.Context, site config.Site, assets string) (*Session, []catalog.Category, error) {
-	if site.Kind != config.KindFongMi && site.Kind != config.KindCatVod {
+// Open loads a script, initializes its adapter and reads categories.
+func Open(ctx context.Context, site config.Site, assets string) (catalog.SiteSession, []catalog.Category, error) {
+	if site.Kind != config.KindFongMi && site.Kind != config.KindCatVod && site.Kind != config.KindDRPY2 {
 		return nil, nil, fmt.Errorf("fongmi: unsupported site kind %s", site.Kind)
 	}
 	if site.API == "" {
 		return nil, nil, fmt.Errorf("fongmi: site has no script URL")
 	}
-	label := "fongmi"
-	wrapper := spiderWrapper
-	if site.Kind == config.KindCatVod {
-		label = "catvod"
-		wrapper = catvodWrapper
-	}
 	key, _ := json.Marshal(site.Key)
 	api, _ := json.Marshal(site.API)
 	shim := fmt.Sprintf(catvodModule, key)
-	wrapperURL := site.API + "#xiaomu-" + label
-	modules := map[string]string{
-		"catvod":                    shim,
-		"assets://js/lib/catvod.js": shim,
-		wrapperURL:                  fmt.Sprintf(wrapper, api),
-	}
-	eng, err := drpy.Open(drpy.Options{AssetsDir: assets, Modules: modules})
+	probe := site.API + "#xiaomu-kind"
+	eng, err := drpy.Open(drpy.Options{
+		AssetsDir: assets,
+		Modules: map[string]string{
+			probe:                       fmt.Sprintf(scriptKind, api),
+			site.API + "#xiaomu-fongmi": fmt.Sprintf(spiderWrapper, api),
+			site.API + "#xiaomu-catvod": fmt.Sprintf(catvodWrapper, api),
+		},
+		FallbackModules: map[string]string{
+			"catvod":                    shim,
+			"assets://js/lib/catvod.js": shim,
+		},
+	})
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := eng.LoadContext(ctx, probe); err != nil {
+		eng.Close()
+		return nil, nil, err
+	}
+	label, err := eng.Call(ctx, "kind")
+	if err != nil {
+		eng.Close()
+		return nil, nil, err
+	}
+	site.Kind = config.Kind(label)
+	if site.Kind == config.KindDRPY2 {
+		return catalog.OpenDRPY(ctx, site, eng)
+	}
 	s := &Session{engine: eng, label: label}
-	if err := eng.LoadContext(ctx, wrapperURL); err != nil {
+	if err := eng.LoadContext(ctx, site.API+"#xiaomu-"+label); err != nil {
 		s.Close()
-		if site.Kind == config.KindCatVod && catvodLinkError(err, site.API) {
-			err = fmt.Errorf("%w: %w", ErrCatVodLink, err)
-		}
 		return nil, nil, fmt.Errorf("%s: load %s: %w", label, site.API, err)
 	}
 	var ext any = site.Ext
@@ -93,21 +110,6 @@ func Open(ctx context.Context, site config.Site, assets string) (*Session, []cat
 	}
 	s.home, _ = s.readPage(raw, 1, nil) // A class spider may include home videos here.
 	return s, home.Categories, nil
-}
-
-// QuickJS reports these link errors before evaluating the module. The CatVod
-// shim can shadow a dependency that a legacy drpy2 site supplies itself.
-func catvodLinkError(err error, entry string) bool {
-	var jsErr *quickjs.Error
-	if !errors.As(err, &jsErr) || jsErr.Name != "SyntaxError" || jsErr.Stack != "" {
-		return false
-	}
-	if jsErr.Message == fmt.Sprintf("Could not find export '__jsEvalReturn' in module '%s'", entry) {
-		return true
-	}
-	return strings.HasPrefix(jsErr.Message, "Could not find export '") &&
-		(strings.HasSuffix(jsErr.Message, " in module 'catvod'") ||
-			strings.HasSuffix(jsErr.Message, " in module 'assets://js/lib/catvod.js'"))
 }
 
 // Home reads recommendations independently of category browsing.

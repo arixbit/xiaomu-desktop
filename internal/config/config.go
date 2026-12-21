@@ -322,11 +322,12 @@ func readDoc(ctx context.Context, pageURL string, fetch Fetcher) (*Config, error
 	if err := json.Unmarshal(clean, &head); err != nil {
 		return nil, fmt.Errorf("config: parse %s: HTTP %d%s: %w", pageURL, res.Status, contentTypeDetail(res.ContentType), err)
 	}
-	sites, err := decodeSites(head.Sites, head.Video)
+	depot := len(head.URLs) > 0 && isEmptyRaw(head.Sites) && isEmptyRaw(head.Lives)
+	sites, err := decodeSites(head.Sites, head.Video, depot)
 	if err != nil {
 		return nil, fmt.Errorf("config: parse sites: %w", err)
 	}
-	if len(head.URLs) > 0 && isEmptyRaw(head.Sites) && len(sites) == 0 && isEmptyRaw(head.Lives) {
+	if depot && len(sites) == 0 {
 		for i := range head.URLs {
 			head.URLs[i].URL = urljoin.Join(base, strings.TrimSpace(head.URLs[i].URL))
 		}
@@ -372,7 +373,7 @@ type rawSite struct {
 	Searchable json.RawMessage `json:"searchable"`
 }
 
-func decodeSites(top, video json.RawMessage) ([]rawSite, error) {
+func decodeSites(top, video json.RawMessage, depot bool) ([]rawSite, error) {
 	var sites []rawSite
 	if len(top) > 0 {
 		if err := json.Unmarshal(top, &sites); err != nil {
@@ -397,6 +398,26 @@ func decodeSites(top, video json.RawMessage) ([]rawSite, error) {
 	raw := bytesTrim(nested.Sites)
 	if len(raw) == 0 || raw[0] != '[' {
 		return nil, nil
+	}
+	if depot {
+		// Legacy depots may store metadata or nulls alongside site objects.
+		var items []json.RawMessage
+		if err := json.Unmarshal(raw, &items); err != nil {
+			return nil, err
+		}
+		for _, item := range items {
+			if item[0] != '{' {
+				continue
+			}
+			var site rawSite
+			if err := json.Unmarshal(item, &site); err != nil {
+				return nil, fmt.Errorf("video.sites: %w", err)
+			}
+			if strings.TrimSpace(site.API) != "" {
+				sites = append(sites, site)
+			}
+		}
+		return sites, nil
 	}
 	if err := json.Unmarshal(raw, &sites); err != nil {
 		return nil, fmt.Errorf("video.sites: %w", err)

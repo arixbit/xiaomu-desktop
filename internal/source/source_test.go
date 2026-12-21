@@ -175,7 +175,6 @@ export default class Demo extends Spider {
   homeContent() {return {class: [{type_id: "fongmi", type_name: "FongMi"}]};}
 }`
 	const drpy = `// export function __jsEvalReturn() {}
-req(__xiaomuTestURL);
 export default {
   init() {},
   home() {return JSON.stringify({class: [{type_id: "drpy2", type_name: "drpy2"}]});}
@@ -190,6 +189,9 @@ export default {
 		{name: "FongMi with marker in comment", file: "entry.js", script: fongmi, want: "fongmi"},
 		{name: "drpy2 with marker in comment", file: "drpy2.js", script: drpy, want: "drpy2"},
 		{name: "old drpy2 fallback with marker in comment", file: "entry.js", script: drpy, want: "drpy2"},
+		{name: "long drpy2 URL with marker in comment", file: strings.Repeat("a", 1024) + "drpy2.js", script: drpy, want: "drpy2"},
+		{name: "long FongMi URL with marker in comment", file: strings.Repeat("b", 1024) + ".js", script: fongmi, want: "fongmi"},
+		{name: "CatVod star re-export", file: "entry.js", script: `export * from './impl.js';`, want: "catvod"},
 		{name: "CatVod with drpy filename", file: "catvod-drpy.js", script: catvod, want: "catvod"},
 		{name: "CatVod with JS ext", file: "entry.js", ext: "./options.js", script: catvod, want: "catvod"},
 	} {
@@ -202,7 +204,10 @@ export default {
 					fmt.Fprintf(w, `{"video":{"sites":[{"key":"demo","name":"Demo","type":3,"api":%q,"ext":%q}]}}`, "./"+tc.file, tc.ext)
 				case "/" + tc.file:
 					w.Header().Set("Content-Type", "text/javascript")
-					fmt.Fprintf(w, "const __xiaomuTestURL = %q;\n%s", "http://"+r.Host+"/evaluate", tc.script)
+					fmt.Fprintf(w, "req(%q);\n%s", "http://"+r.Host+"/evaluate", tc.script)
+				case "/impl.js":
+					w.Header().Set("Content-Type", "text/javascript")
+					fmt.Fprint(w, catvod)
 				case "/evaluate":
 					evaluations.Add(1)
 				default:
@@ -226,7 +231,7 @@ export default {
 			if len(categories) != 1 || string(categories[0].ID) != tc.want {
 				t.Fatalf("categories = %+v, want a single category %q", categories, tc.want)
 			}
-			if tc.want == "drpy2" && evaluations.Load() != 1 {
+			if evaluations.Load() != 1 {
 				t.Fatalf("module evaluated %d times, want 1", evaluations.Load())
 			}
 		})
@@ -286,5 +291,27 @@ export default {
 				t.Fatalf("remote module fetched %d times, want 0", got)
 			}
 		})
+	}
+}
+
+func TestOpenLargeDrpyEntryOnce(t *testing.T) {
+	// Larger than the shared module cache limit, still a valid script.
+	script := "/*" + strings.Repeat("x", 4<<20) + "*/" + `
+export default {init() {}, home() {return '{"class":[]}';}};`
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "text/javascript")
+		fmt.Fprint(w, script)
+	}))
+	defer srv.Close()
+	site := config.Site{Type: 3, Kind: config.KindDRPY2, API: srv.URL + "/drpy2.js"}
+	session, _, err := Open(context.Background(), site, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("entry fetched %d times, want 1", got)
 	}
 }
