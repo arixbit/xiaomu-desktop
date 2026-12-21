@@ -385,26 +385,37 @@ export default class Demo extends Spider {
 		{"asset override before local", "drpy2.js", drpy, "asset", 0},
 		{"generic entry", "entry.js", drpy, "remote", 1},
 		{"comment", "entry.js", "// __jsEvalReturn\n" + drpy, "remote", 1},
+		{"drpy comment", "drpy2.js", "// extends Spider\n" + drpy, "remote", 1},
+		{"drpy string", "entry.js", `const text = "extends Spider";` + drpy, "remote", 1},
+		{"CatVod identifier", "drpy2.js", `const defaultOptions = {};` + catvod, "catvod", 0},
+		{"CatVod string", "entry.js", `const text = "export default {init(){}, home(){}}";` + catvod, "catvod", 0},
+		{"fake import", "drpy2.js", `/* import {label} from "assets://js/lib/catvod.js"; */` + catvod, "catvod", 0},
+		{"aliased import", "drpy2.js", strings.Replace(drpy, "{label}", "{label as value}", 1) + "\nconst label = value;", "remote", 1},
+		{"uncached entry", "drpy2.js", "/*" + strings.Repeat("x", 4<<20) + "*/" + drpy, "remote", 1},
 		{"CatVod with drpy name", "drpy2.js", catvod, "catvod", 0},
 		{"missing sibling", "drpy2.js", drpy, "", 1},
 		{"FongMi asset", "entry.js", fongmi, "class", 0},
 		{"FongMi bare", "entry.js", strings.Replace(fongmi, "assets://js/lib/catvod.js", "catvod", 1), "class", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var entries, deps atomic.Int32
+			var entries, deps, evaluations, depEvaluations atomic.Int32
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "text/javascript")
 				switch r.URL.RequestURI() {
 				case "/lib/" + tc.entry + "?v=1":
 					entries.Add(1)
-					fmt.Fprint(w, tc.script)
+					fmt.Fprintf(w, "req(%q);\n%s", "http://"+r.Host+"/evaluate", tc.script)
+				case "/evaluate":
+					evaluations.Add(1)
+				case "/evaluate-dep":
+					depEvaluations.Add(1)
 				case "/lib/catvod.js":
 					deps.Add(1)
 					if tc.want == "" {
 						http.NotFound(w, r)
 						return
 					}
-					fmt.Fprint(w, `export const label = "remote";`)
+					fmt.Fprintf(w, `req(%q); export const label = "remote";`, "http://"+r.Host+"/evaluate-dep")
 				default:
 					t.Errorf("unexpected request %s", r.URL.RequestURI())
 					http.NotFound(w, r)
@@ -444,14 +455,71 @@ export default class Demo extends Spider {
 				t.Errorf("requests: entry %d, dependency %d, want 1 and %d", entries.Load(), deps.Load(), tc.deps)
 			}
 			if tc.want == "" {
+				if evaluations.Load() != 0 || depEvaluations.Load() != 0 {
+					t.Error("module evaluated despite failed link")
+				}
 				if err == nil || !strings.Contains(err.Error(), "404") {
 					t.Fatalf("expected missing dependency error, got %v", err)
 				}
 				return
 			}
+			if evaluations.Load() != 1 || depEvaluations.Load() != tc.deps {
+				t.Errorf("evaluations: entry %d, dependency %d, want 1 and %d", evaluations.Load(), depEvaluations.Load(), tc.deps)
+			}
 			if err != nil || len(categories) != 1 || string(categories[0].ID) != tc.want {
 				t.Fatalf("categories = %+v, err = %v, want %s", categories, err, tc.want)
 			}
 		})
+	}
+}
+
+func TestOpenDoesNotRetryEvaluatedScript(t *testing.T) {
+	var runs atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/entry.js":
+			w.Header().Set("Content-Type", "text/javascript")
+			fmt.Fprintf(w, `import {net} from "assets://js/lib/catvod.js";
+req(%q);
+throw new SyntaxError("runtime failure");
+export default {};`, "http://"+r.Host+"/run")
+		case "/run":
+			runs.Add(1)
+		default:
+			t.Errorf("unexpected request %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	site := config.Site{Kind: config.KindDRPY2, Type: 3, API: srv.URL + "/entry.js"}
+	if session, _, err := Open(context.Background(), site, ""); err == nil {
+		session.Close()
+		t.Fatal("expected runtime error")
+	}
+	if runs.Load() != 1 {
+		t.Fatalf("entry ran %d times", runs.Load())
+	}
+}
+
+func TestOpenDoesNotRetryUnrelatedLinkError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript")
+		switch r.URL.Path {
+		case "/entry.js":
+			fmt.Fprint(w, `import {net} from "assets://js/lib/catvod.js";
+import {missing} from "./other.js";
+export default {};`)
+		case "/other.js":
+			fmt.Fprint(w, `export const present = true;`)
+		default:
+			t.Errorf("unexpected request %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	site := config.Site{Kind: config.KindDRPY2, Type: 3, API: srv.URL + "/entry.js"}
+	if session, _, err := Open(context.Background(), site, ""); err == nil {
+		session.Close()
+		t.Fatal("expected missing import error")
 	}
 }
