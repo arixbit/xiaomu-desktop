@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -50,11 +51,10 @@ type Fetcher func(ctx context.Context, req Request) (Result, error)
 
 // Options configures an engine.
 type Options struct {
-	Fetch           Fetcher
-	Modules         map[string]string // module URL -> source, used before the network
-	FallbackModules map[string]string // built-ins used only without a local replacement
-	AssetsDir       string            // overrides assets:// files; modules.json maps module URLs to local files
-	Timeout         time.Duration
+	Fetch     Fetcher
+	Modules   map[string]string // module URL -> source, used before the network
+	AssetsDir string            // overrides assets:// files; modules.json maps module URLs to local files
+	Timeout   time.Duration
 }
 
 // Engine serializes runtime access, including Close. Waiting calls are cancellable.
@@ -70,9 +70,6 @@ type Engine struct {
 	fetch          Fetcher
 	useModuleCache bool
 	modules        map[string]string
-	fallbackAssets map[string]string
-	linkAsset      string
-	linkSources    map[string]string
 	assets         string
 	entry          string
 	ctx            context.Context
@@ -84,14 +81,6 @@ func Open(opt Options) (*Engine, error) {
 	modules, err := readModuleOverrides(opt.AssetsDir)
 	if err != nil {
 		return nil, err
-	}
-	fallbackAssets := make(map[string]string)
-	for name, src := range opt.FallbackModules {
-		if key, ok := strings.CutPrefix(name, "assets://"); ok {
-			fallbackAssets[key] = src
-		} else if _, ok := modules[name]; !ok {
-			modules[name] = src
-		}
 	}
 	for name, src := range opt.Modules {
 		modules[name] = src
@@ -106,7 +95,6 @@ func Open(opt Options) (*Engine, error) {
 		fetch:          opt.Fetch,
 		useModuleCache: opt.Fetch == nil,
 		modules:        modules,
-		fallbackAssets: fallbackAssets,
 		assets:         opt.AssetsDir,
 		store:          map[string]string{},
 		ctx:            context.Background(),
@@ -139,44 +127,36 @@ func Open(opt Options) (*Engine, error) {
 	return e, nil
 }
 
-// OpenModule links the entry with the built-in assets first. A missing
-// binding fails linking before any module body runs. QuickJS retains linked
-// dependencies, so use a fresh runtime for the normal sibling lookup.
-func OpenModule(ctx context.Context, entry string, opt Options) (*Engine, error) {
-	// Share downloads for this open only, including entries larger than
-	// the HTTP cache limit. Do not retry evaluation or initialization.
-	sources := make(map[string]string)
-	var sibling string
-	for {
-		e, err := Open(opt)
-		if err != nil {
-			return nil, err
-		}
-		if sibling != "" {
-			delete(e.fallbackAssets, sibling)
-		}
-		e.linkSources = sources
-		err = e.LoadContext(ctx, entry)
-		e.linkSources = nil
-		if err == nil {
-			return e, nil
-		}
-		e.Close()
-		if sibling != "" || !missingAssetBinding(err, e.linkAsset) {
-			return nil, err
-		}
-		sibling = e.linkAsset
+// OpenModule links a site through its probe. Only inspect the entry when
+// QuickJS actually requests a host module. A drpy entry keeps the ordinary
+// module loader, including local overrides and sibling resolution.
+func OpenModule(ctx context.Context, entry, probe string, opt Options, host map[string]string) (*Engine, error) {
+	e, err := Open(opt)
+	if err != nil {
+		return nil, err
 	}
-}
-
-// QuickJS exposes the target only as a quoted module specifier. Check just
-// that fixed asset ID, never the entry URL or the wording of the diagnostic.
-// Unrelated or truncated errors must not trigger a network request.
-func missingAssetBinding(err error, asset string) bool {
-	var jsErr *quickjs.Error
-	return asset != "" && errors.As(err, &jsErr) && jsErr.Name == "SyntaxError" &&
-		jsErr.Stack == "" && jsErr.FileName == "" && jsErr.LineNumber == 0 &&
-		strings.HasSuffix(jsErr.Message, "'assets://"+asset+"'")
+	var source string
+	e.vm.SetModuleLoader(func(vm *quickjs.VM, name string) (string, error) {
+		src, err := e.loadModule(vm, name)
+		if name == entry {
+			source = src
+		}
+		return src, err
+	}, func(vm *quickjs.VM, base, name string) (string, error) {
+		if _, ok := host[name]; ok {
+			if !usesDrpyAssets(source) {
+				maps.Copy(e.modules, host)
+			}
+			host = nil
+		}
+		return e.normalize(vm, base, name)
+	})
+	if err := e.LoadContext(ctx, probe); err != nil {
+		e.Close()
+		return nil, err
+	}
+	e.vm.SetModuleLoader(e.loadModule, e.normalize)
+	return e, nil
 }
 
 // Close releases the runtime.
@@ -288,9 +268,6 @@ func (e *Engine) LoadContext(ctx context.Context, moduleURL string) (err error) 
 	if _, err := e.vm.Eval(src, quickjs.EvalModule); err != nil {
 		return fmt.Errorf("drpy: load %s: %w", moduleURL, err)
 	}
-	// Only a synchronous link failure may trigger sibling resolution.
-	e.linkAsset = ""
-	e.linkSources = nil
 	if _, err := e.vm.ExecutePendingJobs(); err != nil {
 		return fmt.Errorf("drpy: load %s: %w", moduleURL, err)
 	}
@@ -768,20 +745,10 @@ func (c *remoteModuleCache) getOrFetch(ctx context.Context, name string, fetch f
 }
 
 func (e *Engine) fetchRemoteModule(name string) (string, error) {
-	if src, ok := e.linkSources[name]; ok {
-		return src, nil
-	}
-	var src string
-	var err error
 	if e.useModuleCache {
-		src, err = sharedModuleCache.getOrFetch(e.ctx, name, e.fetchRemoteModuleUncached)
-	} else {
-		src, err = e.fetchRemoteModuleUncached(e.ctx, name)
+		return sharedModuleCache.getOrFetch(e.ctx, name, e.fetchRemoteModuleUncached)
 	}
-	if err == nil && e.linkSources != nil {
-		e.linkSources[name] = src
-	}
-	return src, err
+	return e.fetchRemoteModuleUncached(e.ctx, name)
 }
 
 func (e *Engine) fetchRemoteModuleUncached(ctx context.Context, name string) (string, error) {
@@ -880,12 +847,6 @@ func (e *Engine) readAsset(key string) (string, error) {
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return "", err
 		}
-	}
-	if src, ok := e.fallbackAssets[key]; ok {
-		if e.linkSources != nil {
-			e.linkAsset = key
-		}
-		return src, nil
 	}
 	return "", fmt.Errorf("drpy: asset %s: %w", key, os.ErrNotExist)
 }

@@ -7,6 +7,7 @@ require (
 	github.com/arixbit/mygo-player v0.6.2
 	github.com/egoist/mygo v0.11.1
 	github.com/hirochachacha/go-smb2/v2 v2.0.0-20261011164520-7f69f6587832
+	github.com/tdewolff/parse/v2 v2.8.4
 	golang.org/x/image v0.46.0
 	golang.org/x/net v0.62.0
 	modernc.org/quickjs v0.27.0

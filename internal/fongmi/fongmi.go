@@ -51,18 +51,22 @@ func Open(ctx context.Context, site config.Site, assets string) (catalog.SiteSes
 	api, _ := json.Marshal(site.API)
 	shim := fmt.Sprintf(catvodModule, key)
 	probe := site.API + "#xiaomu-kind"
-	eng, err := drpy.OpenModule(ctx, probe, drpy.Options{
+	opt := drpy.Options{
 		AssetsDir: assets,
 		Modules: map[string]string{
+			"xiaomu:catvod":             shim,
 			probe:                       fmt.Sprintf(scriptKind, api),
 			site.API + "#xiaomu-fongmi": fmt.Sprintf(spiderWrapper, api),
 			site.API + "#xiaomu-catvod": fmt.Sprintf(catvodWrapper, api),
 		},
-		FallbackModules: map[string]string{
-			"catvod":                    shim,
-			"assets://js/lib/catvod.js": `export * from 'catvod';`,
-		},
-	})
+	}
+	// Both public specifiers and the wrapper share the same Spider class.
+	const hostExport = `export * from 'xiaomu:catvod';`
+	host := map[string]string{
+		"catvod":                    hostExport,
+		"assets://js/lib/catvod.js": hostExport,
+	}
+	eng, err := drpy.OpenModule(ctx, site.API, probe, opt, host)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -203,7 +207,7 @@ func (s *Session) Play(ctx context.Context, source string, episode catalog.Episo
 }
 
 const spiderWrapper = `
-import { Spider } from 'catvod';
+import { Spider } from 'xiaomu:catvod';
 import Entry from %s;
 if (typeof Entry !== 'function' || !(Entry.prototype instanceof Spider)) {
   throw new TypeError('FongMi script must export a class extending Spider');

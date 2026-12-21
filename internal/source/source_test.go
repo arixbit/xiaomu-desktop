@@ -367,6 +367,8 @@ export default {
   init() {},
   home() {return JSON.stringify({class: [{type_id: label, type_name: label}]});}
 };`
+	namespace := strings.Replace(drpy, `import {label} from "assets://js/lib/catvod.js";`,
+		`import * as dep from "assets://js/lib/catvod.js"; const label = dep.label;`, 1)
 	const catvod = `import {net} from "assets://js/lib/catvod.js";
 export function __jsEvalReturn() {
   return {home() {return {class: [{type_id: "catvod", type_name: typeof net.json}]};}};
@@ -379,6 +381,14 @@ export default class Demo extends Spider {
 		name, entry, script, want string
 		deps                      int32
 	}{
+		{"namespace with helper class", "entry.js", "class Helper extends Array {}\n" + namespace, "remote", 1},
+		{"namespace static drpy", "entry.js", strings.NewReplacer("export default {", "export default class Engine {", "init() {},", "static init() {}", "home()", "static home()").Replace(namespace), "remote", 1},
+		{"namespace named default", "entry.js", strings.Replace(namespace, "export default", "const engine =", 1) + "\nexport {engine as default};", "remote", 1},
+		{"namespace sibling", "drpy2.js", namespace, "remote", 1},
+		{"namespace sibling override", "entry.js", namespace, "override", 0},
+		{"namespace local", "entry.js", namespace, "local", 0},
+		{"namespace asset override", "entry.js", namespace, "asset", 0},
+		{"namespace FongMi", "entry.js", strings.NewReplacer("{Spider}", "* as dep", "extends Spider", "extends dep.Spider").Replace(fongmi), "class", 0},
 		{"sibling", "drpy2.js", drpy, "remote", 1},
 		{"sibling override", "drpy2.js", drpy, "override", 0},
 		{"local before sibling override", "drpy2.js", drpy, "local", 0},
@@ -392,8 +402,11 @@ export default class Demo extends Spider {
 		{"fake import", "drpy2.js", `/* import {label} from "assets://js/lib/catvod.js"; */` + catvod, "catvod", 0},
 		{"aliased import", "drpy2.js", strings.Replace(drpy, "{label}", "{label as value}", 1) + "\nconst label = value;", "remote", 1},
 		{"uncached entry", "drpy2.js", "/*" + strings.Repeat("x", 4<<20) + "*/" + drpy, "remote", 1},
+		{"CatVod alias with default", "drpy2.js", strings.Replace(catvod, "export function __jsEvalReturn", "function create", 1) + "\nexport {create as __jsEvalReturn}; export default {init(){},home(){}};", "catvod", 0},
 		{"CatVod with drpy name", "drpy2.js", catvod, "catvod", 0},
 		{"missing sibling", "drpy2.js", drpy, "", 1},
+		{"FongMi overridden asset", "entry.js", fongmi, "class", 0},
+		{"FongMi named default", "entry.js", strings.Replace(fongmi, "export default class", "class", 1) + "\nexport {Demo as default};", "class", 0},
 		{"FongMi asset", "entry.js", fongmi, "class", 0},
 		{"FongMi bare", "entry.js", strings.Replace(fongmi, "assets://js/lib/catvod.js", "catvod", 1), "class", 0},
 	} {
@@ -423,7 +436,7 @@ export default class Demo extends Spider {
 			}))
 			defer srv.Close()
 			assets := t.TempDir()
-			if tc.want == "override" || tc.want == "local" || tc.want == "asset" {
+			if tc.want == "override" || tc.want == "local" || tc.want == "asset" || tc.name == "FongMi overridden asset" {
 				write := func(name, body string) {
 					t.Helper()
 					if err := os.WriteFile(filepath.Join(assets, name), []byte(body), 0600); err != nil {
@@ -435,7 +448,7 @@ export default class Demo extends Spider {
 				if tc.want != "override" {
 					write("catvod.js", `export const label = "local";`)
 				}
-				if tc.want == "asset" {
+				if tc.want == "asset" || tc.name == "FongMi overridden asset" {
 					manifest["assets://js/lib/catvod.js"] = "asset.js"
 					write("asset.js", `export const label = "asset";`)
 				}
@@ -521,5 +534,23 @@ export default {};`)
 	if session, _, err := Open(context.Background(), site, ""); err == nil {
 		session.Close()
 		t.Fatal("expected missing import error")
+	}
+}
+
+func TestInvalidClassDoesNotFetchHost(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/entry.js" {
+			t.Errorf("unexpected request %s", r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/javascript")
+		fmt.Fprint(w, `export default class Unrelated {}`)
+	}))
+	defer srv.Close()
+	site := config.Site{Kind: config.KindFongMi, Type: 3, API: srv.URL + "/entry.js"}
+	if session, _, err := Open(context.Background(), site, ""); err == nil {
+		session.Close()
+		t.Fatal("expected invalid Spider subclass error")
 	}
 }
