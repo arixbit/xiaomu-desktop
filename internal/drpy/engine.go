@@ -55,6 +55,10 @@ type Options struct {
 	FallbackModules map[string]string // built-ins used only without a local replacement
 	AssetsDir       string            // overrides assets:// files; modules.json maps module URLs to local files
 	Timeout         time.Duration
+
+	// PreferSiblingAssets restores drpy's local-then-sibling lookup before
+	// QuickJS links the entry's imports, without prefetching the entry.
+	PreferSiblingAssets func(name, source string) bool
 }
 
 // Engine serializes runtime access, including Close. Waiting calls are cancellable.
@@ -125,7 +129,17 @@ func Open(opt Options) (*Engine, error) {
 		_ = vm.Close()
 		return nil, err
 	}
-	vm.SetModuleLoader(e.loadModule, e.normalize)
+	loader := e.loadModule
+	if prefer := opt.PreferSiblingAssets; prefer != nil {
+		loader = func(vm *quickjs.VM, name string) (string, error) {
+			src, err := e.loadModule(vm, name)
+			if err == nil && prefer(name, src) {
+				e.fallbackAssets = nil
+			}
+			return src, err
+		}
+	}
+	vm.SetModuleLoader(loader, e.normalize)
 	if err := e.register(); err != nil {
 		_ = vm.Close()
 		return nil, err

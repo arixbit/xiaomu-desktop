@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -39,6 +40,25 @@ export default {
 };
 `
 
+var defaultObject = regexp.MustCompile(`\bexport\s+default\s*\{`)
+var drpyInit = regexp.MustCompile(`\binit\s*(?:\(|:)`)
+var drpyHome = regexp.MustCompile(`\bhome\s*(?:\(|:)`)
+
+// Imports link before we can inspect the module namespace. Keep the legacy
+// drpy entry hints for dependency lookup only, never for adapter selection.
+func usesDrpyAssets(site config.Site, src string) bool {
+	// drpy requires a default export. A named-only CatVod entry can
+	// still have a drpy filename or a JS rule extension.
+	if site.Kind == config.KindCatVod || !strings.Contains(src, "default") || strings.Contains(src, "extends Spider") {
+		return false
+	}
+	if site.Kind == config.KindDRPY2 || config.Classify(site.Type, site.API, site.Ext, src) == config.KindDRPY2 {
+		return true
+	}
+	return defaultObject.MatchString(src) ||
+		(strings.Contains(src, "export default") && drpyInit.MatchString(src) && drpyHome.MatchString(src))
+}
+
 // Open loads a script, initializes its adapter and reads categories.
 func Open(ctx context.Context, site config.Site, assets string) (catalog.SiteSession, []catalog.Category, error) {
 	if site.Kind != config.KindFongMi && site.Kind != config.KindCatVod && site.Kind != config.KindDRPY2 {
@@ -60,7 +80,10 @@ func Open(ctx context.Context, site config.Site, assets string) (catalog.SiteSes
 		},
 		FallbackModules: map[string]string{
 			"catvod":                    shim,
-			"assets://js/lib/catvod.js": shim,
+			"assets://js/lib/catvod.js": `export * from 'catvod';`,
+		},
+		PreferSiblingAssets: func(name, src string) bool {
+			return name == site.API && usesDrpyAssets(site, src)
 		},
 	})
 	if err != nil {

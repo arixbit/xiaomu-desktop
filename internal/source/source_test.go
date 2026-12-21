@@ -360,3 +360,98 @@ export default {
 		})
 	}
 }
+
+func TestOpenCatVodAssetResolution(t *testing.T) {
+	const drpy = `import {label} from "assets://js/lib/catvod.js";
+export default {
+  init() {},
+  home() {return JSON.stringify({class: [{type_id: label, type_name: label}]});}
+};`
+	const catvod = `import {net} from "assets://js/lib/catvod.js";
+export function __jsEvalReturn() {
+  return {home() {return {class: [{type_id: "catvod", type_name: typeof net.json}]};}};
+}`
+	const fongmi = `import {Spider} from "assets://js/lib/catvod.js";
+export default class Demo extends Spider {
+  homeContent() {return {class: [{type_id: "class", type_name: "Demo"}]};}
+}`
+	for _, tc := range []struct {
+		name, entry, script, want string
+		deps                      int32
+	}{
+		{"sibling", "drpy2.js", drpy, "remote", 1},
+		{"sibling override", "drpy2.js", drpy, "override", 0},
+		{"local before sibling override", "drpy2.js", drpy, "local", 0},
+		{"asset override before local", "drpy2.js", drpy, "asset", 0},
+		{"generic entry", "entry.js", drpy, "remote", 1},
+		{"comment", "entry.js", "// __jsEvalReturn\n" + drpy, "remote", 1},
+		{"CatVod with drpy name", "drpy2.js", catvod, "catvod", 0},
+		{"missing sibling", "drpy2.js", drpy, "", 1},
+		{"FongMi asset", "entry.js", fongmi, "class", 0},
+		{"FongMi bare", "entry.js", strings.Replace(fongmi, "assets://js/lib/catvod.js", "catvod", 1), "class", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var entries, deps atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/javascript")
+				switch r.URL.RequestURI() {
+				case "/lib/" + tc.entry + "?v=1":
+					entries.Add(1)
+					fmt.Fprint(w, tc.script)
+				case "/lib/catvod.js":
+					deps.Add(1)
+					if tc.want == "" {
+						http.NotFound(w, r)
+						return
+					}
+					fmt.Fprint(w, `export const label = "remote";`)
+				default:
+					t.Errorf("unexpected request %s", r.URL.RequestURI())
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			assets := t.TempDir()
+			if tc.want == "override" || tc.want == "local" || tc.want == "asset" {
+				write := func(name, body string) {
+					t.Helper()
+					if err := os.WriteFile(filepath.Join(assets, name), []byte(body), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				manifest := map[string]string{srv.URL + "/lib/catvod.js": "dep.js"}
+				write("dep.js", `export const label = "override";`)
+				if tc.want != "override" {
+					write("catvod.js", `export const label = "local";`)
+				}
+				if tc.want == "asset" {
+					manifest["assets://js/lib/catvod.js"] = "asset.js"
+					write("asset.js", `export const label = "asset";`)
+				}
+				data, err := json.Marshal(manifest)
+				if err != nil {
+					t.Fatal(err)
+				}
+				write("modules.json", string(data))
+			}
+			api := srv.URL + "/lib/" + tc.entry + "?v=1"
+			site := config.Site{Type: 3, API: api, Kind: config.Classify(3, api, "", "")}
+			session, categories, err := Open(context.Background(), site, assets)
+			if err == nil {
+				defer session.Close()
+			}
+			if entries.Load() != 1 || deps.Load() != tc.deps {
+				t.Errorf("requests: entry %d, dependency %d, want 1 and %d", entries.Load(), deps.Load(), tc.deps)
+			}
+			if tc.want == "" {
+				if err == nil || !strings.Contains(err.Error(), "404") {
+					t.Fatalf("expected missing dependency error, got %v", err)
+				}
+				return
+			}
+			if err != nil || len(categories) != 1 || string(categories[0].ID) != tc.want {
+				t.Fatalf("categories = %+v, err = %v, want %s", categories, err, tc.want)
+			}
+		})
+	}
+}
