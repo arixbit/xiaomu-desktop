@@ -18,7 +18,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 )
 
 type pkgHit struct {
@@ -277,7 +276,7 @@ func TestUpdateResumeRestartsWhenRangeIgnored(t *testing.T) {
 	art := signedPackage("1.2.3", rawURL, payload, pub, priv)
 	store := newTestStore(t)
 	prefix := bytes.Repeat([]byte{0xA1}, 16)
-	writePartial(t, store.dir, updatePartialMeta{Version: art.Version, URL: rawURL, Size: art.Size}, prefix)
+	writePartial(t, store.dir, art.partialMeta(), prefix)
 
 	rc, err := store.Open(context.Background(), resumeClient(srv), art, "xiaomu-updater")
 	if err != nil {
@@ -310,7 +309,7 @@ func TestUpdateResumeRestartsWhenContentRangeMismatches(t *testing.T) {
 	rawURL := srv.URL + "/xiaomu.tar.gz"
 	art := signedPackage("1.2.3", rawURL, payload, pub, priv)
 	store := newTestStore(t)
-	writePartial(t, store.dir, updatePartialMeta{Version: art.Version, URL: rawURL, Size: art.Size}, bytes.Repeat([]byte{0xA1}, 16))
+	writePartial(t, store.dir, art.partialMeta(), bytes.Repeat([]byte{0xA1}, 16))
 
 	rc, err := store.Open(context.Background(), resumeClient(srv), art, "xiaomu-updater")
 	if err != nil {
@@ -337,7 +336,7 @@ func TestUpdateResumeDoesNotAppendAcrossVersions(t *testing.T) {
 	art := signedPackage("2.0.0", rawURL, payload, pub, priv)
 	store := newTestStore(t)
 	// Same URL and size as the new package, so only the version distinguishes them.
-	writePartial(t, store.dir, updatePartialMeta{Version: "1.0.0", URL: rawURL, Size: art.Size}, bytes.Repeat([]byte{0xA1}, 16))
+	writePartial(t, store.dir, updatePartialMeta{Version: "1.0.0", URL: rawURL, Size: art.Size, Signature: art.Signature}, bytes.Repeat([]byte{0xA1}, 16))
 
 	rc, err := store.Open(context.Background(), resumeClient(srv), art, "xiaomu-updater")
 	if err != nil {
@@ -401,146 +400,112 @@ func TestUpdateResumeDropsInvalidSignature(t *testing.T) {
 	}
 }
 
-func TestDarwinArchUpdateSourceResumesPackage(t *testing.T) {
+func TestDesktopUpdateFallback(t *testing.T) {
 	pub, priv := updateTestKey(t)
 	payload := packageBytes(70)
-	const failAt = 25
-	rawURL := ""
-	state := &pkgServer{payload: payload, interruptAt: failAt}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		state.handler().ServeHTTP(w, r)
-	}))
-	defer srv.Close()
-	rawURL = srv.URL + "/xiaomu.tar.gz"
-	art := signedPackage("1.4.0", rawURL, payload, pub, priv)
-	manifest, err := json.Marshal(map[string]any{
-		"version":   art.Version,
-		"url":       art.URL,
-		"size":      art.Size,
-		"signature": art.Signature,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	state.manifest = manifest
-	client := resumeClient(srv)
-	src := &darwinArchUpdateSource{
-		baseURL: srv.URL,
-		arch:    "arm64",
-		client:  client,
-		archive: client,
-		delays:  []time.Duration{time.Millisecond},
-		partial: newTestStore(t),
-		pub:     pub,
-	}
-
-	body, err := src.Manifest(context.Background(), false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := io.ReadAll(body); err != nil {
-		t.Fatal(err)
-	}
-	body.Close()
-
-	rc, err := src.Open(context.Background(), rawURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := readResume(t, rc); err == nil {
-		t.Fatal("first macOS download finished without a failure")
-	}
-	rc, err = src.Open(context.Background(), rawURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := readResume(t, rc)
-	if err != nil || !bytes.Equal(got, payload) {
-		t.Fatalf("macOS resume = %d bytes, err %v", len(got), err)
-	}
-	ranges := signedRanges(state.snapshot())
-	if len(ranges) != 2 || ranges[0] != "" || ranges[1] != fmt.Sprintf("bytes=%d-", failAt) {
-		t.Fatalf("macOS ranges = %#v", ranges)
-	}
-	if meta := metaText(t, src.partial.dir); strings.Contains(meta, "exp=") || !strings.Contains(meta, rawURL) {
-		t.Fatalf("macOS partial metadata = %s", meta)
+	const path = "v1.4.0/xiaomu-1.4.0-windows-amd64.tar.gz"
+	art := signedPackage("1.4.0", "https://dl.arixbit.me/desktop/"+path, payload, pub, priv)
+	for _, mode := range []string{"resume", "changed-signature", "bad-signature", "cancel", "downgrade", "no-cache"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			hits := 0
+			s := localUpdateSource(t, "windows", "amd64", pub, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.String() {
+				case "https://dl.arixbit.me/desktop/stable/update-windows-amd64.json":
+					json.NewEncoder(w).Encode(art)
+				case art.URL:
+					if mode == "cancel" {
+						cancel()
+					}
+					if mode == "downgrade" {
+						http.Redirect(w, r, "http://example.com/x", 302)
+						return
+					}
+					w.WriteHeader(503)
+				case "https://xiaomu.arixbit.me/desktop/" + path:
+					w.WriteHeader(503)
+				case projectURL + "/releases/download/" + path:
+					hits++
+					switch mode {
+					case "resume":
+						if r.Header.Get("Range") != "bytes=25-" {
+							t.Fatal("wrong Range")
+						}
+						w.Header().Set("Content-Range", "bytes 25-69/70")
+						w.WriteHeader(206)
+						w.Write(payload[25:])
+					case "changed-signature":
+						if r.Header.Get("Range") != "" {
+							t.Fatal("resumed a different signature")
+						}
+						w.Write(payload)
+					case "bad-signature":
+						w.Write(make([]byte, len(payload)))
+					default:
+						w.Write(payload)
+					}
+				default:
+					t.Fatalf("unexpected request %s", r.URL)
+				}
+			})
+			if mode == "no-cache" {
+				s.partial = nil
+			}
+			body, err := s.Manifest(ctx, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body.Close()
+			if mode == "resume" || mode == "changed-signature" {
+				meta := art.partialMeta()
+				if mode == "changed-signature" {
+					meta.Signature = "different"
+				}
+				writePartial(t, s.partial.dir, meta, payload[:25])
+			}
+			body, err = s.Open(ctx, art.URL)
+			if mode == "cancel" || mode == "downgrade" {
+				if err == nil || hits != 0 {
+					t.Fatalf("err=%v hits=%d", err, hits)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := readResume(t, body)
+			if hits != 1 {
+				t.Fatalf("fallback hits=%d", hits)
+			}
+			if mode == "bad-signature" {
+				if !errors.Is(err, errUpdateSignature) {
+					t.Fatalf("signature: %v", err)
+				}
+				return
+			}
+			if err != nil || !bytes.Equal(got, payload) {
+				t.Fatalf("download=%q err=%v", got, err)
+			}
+		})
 	}
 }
 
-func TestUpdateResumeTransportResumesPackage(t *testing.T) {
+func TestDesktopUpdateRejectsUnrelatedURLs(t *testing.T) {
 	pub, priv := updateTestKey(t)
-	payload := packageBytes(70)
-	const failAt = 25
-	state := &pkgServer{payload: payload, interruptAt: failAt}
-	srv := httptest.NewServer(state.handler())
-	defer srv.Close()
-	rawURL := srv.URL + "/xiaomu.tar.gz"
-	art := signedPackage("1.4.0", rawURL, payload, pub, priv)
-	manifest, err := json.Marshal(map[string]any{
-		"version":   art.Version,
-		"url":       art.URL,
-		"size":      art.Size,
-		"signature": art.Signature,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	state.manifest = manifest
-
-	store := newTestStore(t)
-	transport := newUpdateResumeTransport(store, srv.Client().Transport)
-	transport.client = resumeClient(srv)
-	transport.pub = pub
-	outer := &http.Client{Transport: transport, CheckRedirect: updateResumeRedirect}
-
-	resp, err := outer.Get(srv.URL + "/update-windows-amd64.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := io.ReadAll(resp.Body); err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-
-	download := func() (*http.Response, []byte, error) {
-		req, err := http.NewRequest(http.MethodGet, rawURL, nil)
-		if err != nil {
-			return nil, nil, err
+	const raw = "https://dl.arixbit.me/desktop/v1.4.0/xiaomu-1.4.0-windows-amd64.tar.gz"
+	for _, bad := range []string{raw + "?query", raw + "#x", strings.Replace(raw, "windows", "linux", 1), strings.Replace(raw, "amd64", "arm64", 1), strings.Replace(raw, "v1.4.0", "v1.4.1", 1), strings.Replace(raw, "dl.arixbit.me", "example.com", 1), strings.Replace(raw, "dl.arixbit.me", "xiaomu.arixbit.me", 1), strings.Replace(raw, "https", "http", 1)} {
+		hits := 0
+		s := localUpdateSource(t, "windows", "amd64", pub, func(w http.ResponseWriter, r *http.Request) {
+			hits++
+			json.NewEncoder(w).Encode(signedPackage("1.4.0", bad, []byte("test"), pub, priv))
+		})
+		if _, err := s.Manifest(t.Context(), false); err == nil {
+			t.Fatalf("accepted %s", bad)
 		}
-		req.Header.Set("User-Agent", "mygo-updater")
-		resp, err := outer.Do(req)
-		if err != nil {
-			return nil, nil, err
+		if _, err := s.Open(t.Context(), bad); err == nil || hits != 3 {
+			t.Fatalf("opened %s, hits=%d", bad, hits)
 		}
-		data, err := readResume(t, resp.Body)
-		return resp, data, err
-	}
-	resp, _, err = download()
-	if err == nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("first Windows download status=%v err=%v", resp, err)
-	}
-	resp, got, err := download()
-	if err != nil || resp.StatusCode != http.StatusOK || !bytes.Equal(got, payload) {
-		t.Fatalf("Windows resume status=%v bytes=%d err=%v", resp.StatusCode, len(got), err)
-	}
-	ranges := signedRanges(state.snapshot())
-	if len(ranges) != 2 || ranges[0] != "" || ranges[1] != fmt.Sprintf("bytes=%d-", failAt) {
-		t.Fatalf("Windows ranges = %#v", ranges)
-	}
-	sawCDNManifest := false
-	for _, hit := range state.snapshot() {
-		if hit.path == "/cdn/manifest" {
-			sawCDNManifest = true
-		}
-		if hit.path == "/xiaomu.tar.gz" && hit.agent != "mygo-updater" {
-			t.Fatalf("Windows User-Agent = %q", hit.agent)
-		}
-	}
-	if !sawCDNManifest {
-		t.Fatal("manifest was not read from the redirected response")
-	}
-	if meta := metaText(t, store.dir); strings.Contains(meta, "exp=") || !strings.Contains(meta, rawURL) {
-		t.Fatalf("Windows partial metadata = %s", meta)
 	}
 }
 
@@ -562,5 +527,254 @@ func TestUpdatePublicKeyMatchesConfig(t *testing.T) {
 	}
 	if len(updateSigningKey()) != ed25519.PublicKeySize {
 		t.Fatal("update public key did not parse")
+	}
+}
+
+func TestDesktopUpdateInvalidRangeFallback(t *testing.T) {
+	pub, priv := updateTestKey(t)
+	payload := packageBytes(70)
+	const path = "v0.11.6/xiaomu-0.11.6-linux-amd64.tar.gz"
+	art := signedPackage("0.11.6", "https://dl.arixbit.me/desktop/"+path, payload, pub, priv)
+	for _, cache := range []bool{false, true} {
+		for _, code := range []int{206, 416} {
+			for _, backupOK := range []bool{true, false} {
+				t.Run(fmt.Sprintf("cache=%t/%d/backup=%t", cache, code, backupOK), func(t *testing.T) {
+					primary, backup := 0, 0
+					s := localUpdateSource(t, "linux", "amd64", pub, func(w http.ResponseWriter, r *http.Request) {
+						switch r.URL.String() {
+						case "https://dl.arixbit.me/desktop/stable/update-linux-amd64.json":
+							json.NewEncoder(w).Encode(art)
+							return
+						case art.URL:
+							primary++
+							if primary > 2 {
+								t.Fatal("repeated primary")
+							}
+						case "https://xiaomu.arixbit.me/desktop/" + path:
+							w.WriteHeader(503)
+						case projectURL + "/releases/download/" + path:
+							backup++
+							if backup > 1 || r.Header.Get("Range") != "" {
+								t.Fatal("fallback must make one full request")
+							}
+							if backupOK {
+								w.Write(payload)
+								return
+							}
+						default:
+							t.Fatalf("unexpected request %s", r.URL)
+						}
+						w.Header().Set("Content-Range", "bytes 26-69/70")
+						w.WriteHeader(code)
+						w.Write(payload[26:])
+					})
+					if cache {
+						writePartial(t, s.partial.dir, art.partialMeta(), payload[:25])
+					} else {
+						s.partial = nil
+					}
+					body, err := s.Manifest(t.Context(), false)
+					if err != nil {
+						t.Fatal(err)
+					}
+					body.Close()
+					body, err = s.Open(t.Context(), art.URL)
+					var got []byte
+					if err == nil {
+						got, err = readResume(t, body)
+					}
+					if primary != 1 || backup != 1 || (err == nil) != backupOK || (backupOK && !bytes.Equal(got, payload)) {
+						t.Fatalf("primary=%d backup=%d bytes=%d err=%v", primary, backup, len(got), err)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestDesktopUpdateRestartFallbackRange(t *testing.T) {
+	pub, priv := updateTestKey(t)
+	payload := packageBytes(70)
+	const path = "v0.11.6/xiaomu-0.11.6-linux-amd64.tar.gz"
+	art := signedPackage("0.11.6", "https://dl.arixbit.me/desktop/"+path, payload, pub, priv)
+	for _, tc := range []struct {
+		code int
+		mode string
+	}{
+		{416, "ok"}, {206, "ok"}, {416, "cancel"}, {206, "bad-signature"}, {416, "short"}, {206, "oversize"}, {416, "repeated"},
+	} {
+		t.Run(fmt.Sprintf("%d/%s", tc.code, tc.mode), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			requests := 0
+			s := localUpdateSource(t, "linux", "amd64", pub, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.String() == "https://dl.arixbit.me/desktop/stable/update-linux-amd64.json" {
+					json.NewEncoder(w).Encode(art)
+					return
+				}
+				if r.URL.String() == "https://xiaomu.arixbit.me/desktop/"+path {
+					if requests != 1 || r.Header.Get("Range") != "bytes=25-" {
+						t.Fatal("unexpected website retry")
+					}
+					w.WriteHeader(503)
+					return
+				}
+				requests++
+				wantURL, wantRange := projectURL+"/releases/download/"+path, "bytes=25-"
+				if requests == 1 {
+					wantURL = art.URL
+				}
+				if requests == 3 {
+					wantRange = ""
+				}
+				if requests > 3 || r.URL.String() != wantURL || r.Header.Get("Range") != wantRange {
+					t.Fatalf("request %d: %s Range=%q", requests, r.URL, r.Header.Get("Range"))
+				}
+				switch requests {
+				case 1:
+					w.WriteHeader(http.StatusServiceUnavailable)
+				case 2:
+					if tc.mode == "cancel" {
+						cancel()
+					}
+					if tc.code == 206 {
+						w.Header().Set("Content-Range", "bytes 26-69/70")
+					}
+					w.WriteHeader(tc.code)
+				case 3:
+					switch tc.mode {
+					case "bad-signature":
+						w.Write(make([]byte, len(payload)))
+					case "short":
+						w.Write(payload[:60])
+					case "oversize":
+						w.Header().Set("Content-Length", "71")
+						w.Write(append(payload, 0))
+					case "repeated":
+						w.WriteHeader(416)
+					default:
+						w.Write(payload)
+					}
+				}
+			})
+			writePartial(t, s.partial.dir, art.partialMeta(), payload[:25])
+			body, err := s.Manifest(ctx, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body.Close()
+			body, err = s.Open(ctx, art.URL)
+			var got []byte
+			if err == nil {
+				got, err = readResume(t, body)
+			}
+			if tc.mode == "cancel" {
+				if requests != 2 || !errors.Is(err, context.Canceled) {
+					t.Fatalf("requests=%d err=%v", requests, err)
+				}
+				return
+			}
+			if requests != 3 {
+				t.Fatalf("requests=%d want 3, err=%v", requests, err)
+			}
+			switch tc.mode {
+			case "ok":
+				cached, readErr := os.ReadFile(s.partial.bodyPath())
+				if err != nil || readErr != nil || !bytes.Equal(got, payload) || !bytes.Equal(cached, payload) {
+					t.Fatalf("got=%d cache=%d err=%v read=%v", len(got), len(cached), err, readErr)
+				}
+			case "bad-signature":
+				if !errors.Is(err, errUpdateSignature) {
+					t.Fatalf("signature error=%v", err)
+				}
+			default:
+				if err == nil {
+					t.Fatal("accepted invalid full response")
+				}
+			}
+		})
+	}
+}
+
+func TestDesktopUpdateOversizedResponse(t *testing.T) {
+	pub, priv := updateTestKey(t)
+	payload := packageBytes(30)
+	const path = "v0.11.6/xiaomu-0.11.6-linux-amd64.tar.gz"
+	art := signedPackage("0.11.6", "https://dl.arixbit.me/desktop/"+path, payload, pub, priv)
+	for _, host := range []string{"dl.arixbit.me", "xiaomu.arixbit.me", "github.com"} {
+		for _, mode := range []string{"cache", "resume", "long-range", "no-cache"} {
+			for _, chunked := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/chunked=%t", host, mode, chunked), func(t *testing.T) {
+					offset := 0
+					if mode == "resume" || mode == "long-range" {
+						offset = 25
+					}
+					s := localUpdateSource(t, "linux", "amd64", pub, func(w http.ResponseWriter, r *http.Request) {
+						json.NewEncoder(w).Encode(art)
+					})
+					if offset > 0 {
+						writePartial(t, s.partial.dir, art.partialMeta(), payload[:offset])
+					}
+					if mode == "no-cache" {
+						s.partial = nil
+					}
+					server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						if !chunked {
+							w.Header().Set("Content-Length", strconv.Itoa(len(payload)-offset+1))
+						}
+						if offset > 0 {
+							if r.Header.Get("Range") != "bytes=25-" {
+								t.Error("missing Range")
+							}
+							w.Header().Set("Content-Range", "bytes 25-29/30")
+							if mode == "long-range" {
+								w.Header().Set("Content-Range", "bytes 25-30/31")
+							}
+							w.WriteHeader(206)
+						}
+						w.Write(payload[offset:])
+						if chunked {
+							w.(http.Flusher).Flush()
+						}
+						w.Write([]byte("!"))
+					}))
+					defer server.Close()
+					hit := false
+					s.archive = &http.Client{Transport: updateRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+						if hit {
+							t.Fatal("retried after oversized response")
+						}
+						if r.URL.Host != host {
+							w := httptest.NewRecorder()
+							w.WriteHeader(503)
+							return w.Result(), nil
+						}
+						hit = true
+						req, _ := http.NewRequestWithContext(r.Context(), http.MethodGet, server.URL, nil)
+						req.Header = r.Header.Clone()
+						return server.Client().Transport.RoundTrip(req)
+					})}
+					body, err := s.Manifest(t.Context(), false)
+					if err != nil {
+						t.Fatal(err)
+					}
+					body.Close()
+					body, err = s.Open(t.Context(), art.URL)
+					if err == nil {
+						// Read exactly to the signed boundary before asking for more.
+						_, err = io.CopyBuffer(struct{ io.Writer }{io.Discard}, body, make([]byte, 5))
+						body.Close()
+					}
+					if !hit || !errors.Is(err, errUpdateOversize) {
+						t.Fatalf("oversized archive hit=%t err=%v", hit, err)
+					}
+					if s.partial != nil {
+						if _, err := os.Stat(s.partial.bodyPath()); !os.IsNotExist(err) {
+							t.Fatal("oversized body left a reusable archive")
+						}
+					}
+				})
+			}
+		}
 	}
 }
