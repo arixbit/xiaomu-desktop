@@ -389,6 +389,11 @@ export function __jsEvalReturn() {
 export default class Demo extends Spider {
   homeContent() {return {class: [{type_id: "class", type_name: "Demo"}]};}
 }`
+	const indirectSpider = `import { Spider } from 'catvod';
+class Base extends Spider {}
+export default class Demo extends Base {
+  homeContent() {return {class: [{type_id: "class", type_name: "Demo"}]};}
+}`
 	for _, tc := range []struct {
 		name, entry, script, want string
 		deps                      int32
@@ -401,6 +406,9 @@ export default class Demo extends Spider {
 		{"namespace local", "entry.js", namespace, "local", 0},
 		{"namespace asset override", "entry.js", namespace, "asset", 0},
 		{"namespace FongMi", "entry.js", strings.NewReplacer("{Spider}", "* as dep", "extends Spider", "extends dep.Spider").Replace(fongmi), "class", 0},
+		{"indirect Spider", "drpy2.js", indirectSpider, "class", 0},
+		{"indirect namespace Spider", "drpy2.js", strings.NewReplacer("{ Spider }", "* as dep", "extends Spider", "extends dep.Spider").Replace(indirectSpider), "class", 0},
+		{"inherited methods generic entry", "entry.js", inherited, "remote", 1},
 		{"inherited methods", "drpy2.js", inherited, "remote", 1},
 		{"inherited methods with override", "drpy2.js", inherited, "asset", 0},
 		{"filled object", "drpy2.js", filled, "remote", 1},

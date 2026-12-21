@@ -144,7 +144,7 @@ func OpenModule(ctx context.Context, entry, probe string, opt Options, host map[
 		return src, err
 	}, func(vm *quickjs.VM, base, name string) (string, error) {
 		if _, ok := host[name]; ok {
-			if !usesDrpyAssets(source, defaultDrpy) {
+			if !usesDrpyAssets(source, defaultDrpy, host) {
 				maps.Copy(e.modules, host)
 			}
 			host = nil

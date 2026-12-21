@@ -1,6 +1,8 @@
 package drpy
 
 import (
+	"cmp"
+
 	"github.com/tdewolff/parse/v2"
 	"github.com/tdewolff/parse/v2/js"
 )
@@ -9,16 +11,30 @@ import (
 // Inspect only exported bindings, so comments, strings and unrelated classes
 // cannot change the asset loader. For unresolved or external bindings,
 // keep the site's original classification without following imports.
-func usesDrpyAssets(source string, fallback bool) bool {
+func usesDrpyAssets(source string, fallback bool, host map[string]string) bool {
 	module, err := js.Parse(parse.NewInputString(source), js.Options{})
 	if err != nil {
 		return fallback
 	}
 	bindings := make(map[string]js.IExpr)
+	hostImports := make(map[string]string)
 	var hasDefault bool
 	var def js.IExpr
 	var name string
 	for _, stmt := range module.List {
+		if imp, ok := stmt.(*js.ImportStmt); ok {
+			// Module is the quoted string token, including its delimiters.
+			if len(imp.Module) < 2 {
+				continue
+			}
+			if _, ok := host[string(imp.Module[1:len(imp.Module)-1])]; ok {
+				for _, alias := range imp.List {
+					local := string(alias.Binding)
+					hostImports[local] = cmp.Or(string(alias.Name), local)
+				}
+			}
+			continue
+		}
 		decl, exported := stmt.(*js.ExportStmt)
 		var expr js.IExpr
 		if exported {
@@ -73,10 +89,14 @@ func usesDrpyAssets(source string, fallback bool) bool {
 	}
 	switch d := def.(type) {
 	case *js.ClassDecl:
-		// A drpy class exposes its interface on the class, not the instance.
+		// Static methods may be inherited from different local classes.
 		var init, home bool
-		for _, member := range d.List {
-			if m := member.Method; m != nil && m.Static {
+		for d != nil {
+			for _, member := range d.List {
+				m := member.Method
+				if m == nil || !m.Static {
+					continue
+				}
 				switch string(m.Name.Literal.Data) {
 				case "init":
 					init = true
@@ -84,15 +104,26 @@ func usesDrpyAssets(source string, fallback bool) bool {
 					home = true
 				}
 			}
+			if init && home {
+				return true
+			}
+			switch base := d.Extends.(type) {
+			case *js.Var:
+				key := string(base.Name())
+				if hostImports[key] == "Spider" {
+					return false
+				}
+				d, _ = bindings[key].(*js.ClassDecl)
+				delete(bindings, key) // Visit each local base at most once, even in cycles.
+			case *js.DotExpr:
+				if ns, ok := base.X.(*js.Var); ok && hostImports[string(ns.Name())] == "*" && string(base.Y.Data) == "Spider" {
+					return false
+				}
+				return fallback
+			default:
+				return fallback
+			}
 		}
-		if init && home {
-			return true
-		}
-		// A local base can supply the static interface by inheritance.
-		if base, ok := d.Extends.(*js.Var); ok && bindings[string(base.Name())] != nil {
-			return fallback
-		}
-		return false
 	case *js.ObjectExpr:
 		// A named object can acquire methods after its declaration.
 		return len(d.List) != 0 || (name != "" && fallback)
