@@ -19,7 +19,14 @@ type playerPointerState struct {
 }
 
 func (a *app) handlePlayerPointer(p mediaPlayer, ev ui.InputEvent) bool {
-	if p != a.player || a.closed || ev.Button != 0 {
+	if p != a.player || a.closed {
+		return false
+	}
+	if ev.Kind == ui.InputPointerMove && ev.Button < 0 {
+		a.notePlayerPointerActivity(ev.Time)
+		return true
+	}
+	if ev.Button != 0 {
 		return false
 	}
 	s := &a.playerPointer

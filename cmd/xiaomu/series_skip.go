@@ -14,6 +14,7 @@ import (
 const (
 	maxSeriesSkipSeconds = 3600
 	localSkipKeyPrefix   = "local-dir:"
+	smbSkipKeyPrefix     = "smb-series:"
 )
 
 func localSkipDirKey(filePath string) string {
@@ -28,7 +29,7 @@ func localSkipDirKey(filePath string) string {
 }
 
 func skipStoreKey(name string) string {
-	if strings.HasPrefix(name, localSkipKeyPrefix) {
+	if strings.HasPrefix(name, localSkipKeyPrefix) || strings.HasPrefix(name, smbSkipKeyPrefix) {
 		return name
 	}
 	return titleKey(name)
@@ -37,6 +38,9 @@ func skipStoreKey(name string) string {
 func (a *app) activeSkipKey() (key string, isLocal bool) {
 	if a.hasEpisodes() && a.title != nil && strings.TrimSpace(a.title.name) != "" {
 		return a.title.name, false
+	}
+	if a.hasSMBSeries() {
+		return smbSkipKeyPrefix + a.playingSMBServer + "\n" + a.smbPlayback.work.Key, false
 	}
 	if a.hasLocalPlaylist() {
 		if key := localSkipDirKey(a.playingFilePath); key != "" {

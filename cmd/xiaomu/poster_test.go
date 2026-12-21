@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -64,9 +65,10 @@ func TestDoubanPosterRetriesOneAlternateHost(t *testing.T) {
 		name, raw, alternate string
 		secondFails          bool
 	}{
-		{"verification page", "https://img9.doubanio.com/view/photo/poster.jpg?size=small", "img1.doubanio.com", false},
+		{"verification page", "https://img9.doubanio.com/view/photo/poster.jpg?size=small", "img2.doubanio.com", false},
+		{"secondary unavailable", "https://img2.doubanio.com/view/photo/poster.jpg", "img9.doubanio.com", false},
 		{"primary unavailable", "https://img1.doubanio.com/view/photo/poster.jpg", "img3.doubanio.com", false},
-		{"bounded failure", "https://img3.doubanio.com/view/photo/poster.jpg", "img1.doubanio.com", true},
+		{"bounded failure", "https://img3.doubanio.com/view/photo/poster.jpg", "img2.doubanio.com", true},
 		{"other source", "https://example.com/view/photo/poster.jpg", "", false},
 		{"lookalike host", "https://img9.doubanio.com.example.com/view/photo/poster.jpg", "", false},
 		{"unrelated path", "https://img9.doubanio.com/other.jpg", "", false},
@@ -75,7 +77,9 @@ func TestDoubanPosterRetriesOneAlternateHost(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			original, _ := url.Parse(tt.raw)
 			calls := 0
-			var deadline time.Time
+			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+			defer cancel()
+			deadline, _ := ctx.Deadline()
 			previous := posterClient
 			defer func() { posterClient = previous }()
 			posterClient = &http.Client{Transport: posterTestTransport(func(r *http.Request) (*http.Response, error) {
@@ -84,10 +88,11 @@ func TestDoubanPosterRetriesOneAlternateHost(t *testing.T) {
 				if !ok {
 					t.Fatal("poster request has no deadline")
 				}
-				if calls == 1 {
-					deadline = gotDeadline
-				} else if calls != 2 || r.URL.Host != tt.alternate || r.Host != tt.alternate || !gotDeadline.Equal(deadline) {
-					t.Fatalf("retry escaped its host/deadline bounds: calls=%d URL=%s deadline=%s", calls, r.URL, gotDeadline)
+				if !gotDeadline.Equal(deadline) {
+					t.Fatal("request escaped caller deadline")
+				}
+				if calls == 2 && (r.URL.Host != tt.alternate || r.Host != tt.alternate) {
+					t.Fatalf("retry went to %s instead of %s", r.URL, tt.alternate)
 				}
 				if r.URL.RequestURI() != original.RequestURI() {
 					t.Fatal("retry changed the requested image")
@@ -101,7 +106,7 @@ func TestDoubanPosterRetriesOneAlternateHost(t *testing.T) {
 				}
 				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(body)), Header: make(http.Header)}, nil
 			})}
-			_, err := fetchPoster(context.Background(), tt.raw)
+			_, err := fetchPoster(ctx, tt.raw)
 			wantErr := tt.alternate == "" || tt.secondFails
 			wantCalls := 1
 			if tt.alternate != "" {
@@ -146,4 +151,111 @@ func TestDoubanPosterHeadersOnlyReachDoubanHosts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+func TestDoubanPosterIdleTimeout(t *testing.T) {
+	img := fixPNG(t, 48, 72)
+	for _, tc := range []struct {
+		name    string
+		chunks  int
+		want    time.Duration
+		calls   int
+		success bool
+	}{
+		{"steady progress", 4, 8 * time.Second, 1, true},
+		{"stalled body", 1, 5 * time.Second, 2, true},
+		{"total deadline", 6, 10 * time.Second, 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const host = "img3.doubanio.com"
+				defer slowDoubanHosts.Delete(host)
+				previous := posterClient
+				defer func() { posterClient = previous }()
+				var calls int
+				posterClient = &http.Client{Transport: posterTestTransport(func(r *http.Request) (*http.Response, error) {
+					calls++
+					if r.URL.Host != host {
+						return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(img))}, nil
+					}
+					reader, writer := io.Pipe()
+					go func() {
+						defer writer.Close()
+						for i := range tc.chunks {
+							select {
+							case <-r.Context().Done():
+								return
+							case <-time.After(2 * time.Second):
+							}
+							if _, err := writer.Write(img[i*len(img)/6 : (i+1)*len(img)/6]); err != nil {
+								return
+							}
+						}
+						if tc.chunks == 1 {
+							<-r.Context().Done()
+							return
+						}
+						writer.Write(img[tc.chunks*len(img)/6:])
+					}()
+					return &http.Response{StatusCode: http.StatusOK, Body: reader}, nil
+				})}
+
+				started := time.Now()
+				src, err := fetchPoster(t.Context(), "https://"+host+"/view/photo/example.png")
+				success := err == nil && src != nil
+				if success != tc.success || calls != tc.calls || time.Since(started) != tc.want {
+					t.Fatalf("calls=%d elapsed=%v error=%v", calls, time.Since(started), err)
+				}
+			})
+		})
+	}
+}
+
+func TestSlowDoubanPosterUsesRemainingTime(t *testing.T) {
+	img := fixPNG(t, 48, 72)
+	previous := posterClient
+	defer func() { posterClient = previous }()
+	synctest.Test(t, func(t *testing.T) {
+		defer slowDoubanHosts.Delete("img3.doubanio.com")
+		started := time.Now()
+		var calls int
+		posterClient = &http.Client{Transport: posterTestTransport(func(r *http.Request) (*http.Response, error) {
+			calls++
+			if calls == 1 {
+				<-r.Context().Done()
+				return nil, r.Context().Err()
+			}
+
+			// The working alternate can need more than the primary timeout.
+			if calls == 3 {
+				time.Sleep(4 * time.Second)
+				if r.Context().Err() != nil {
+					t.Fatal("reused alternate did not get the remaining budget")
+				}
+			}
+
+			want := "img2.doubanio.com"
+			if calls == 4 {
+				want = "img3.doubanio.com"
+			}
+			if r.URL.Host != want || r.Host != want || r.URL.Path != "/view/photo/poster.jpg" {
+				t.Fatalf("unexpected request %d: %s", calls, r.URL)
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(img))}, nil
+		})}
+
+		const raw = "https://img3.doubanio.com/view/photo/poster.jpg"
+		src, err := fetchPoster(t.Context(), raw)
+		if err != nil || src == nil || calls != 2 || time.Since(started) != 3*time.Second {
+			t.Fatalf("calls=%d elapsed=%v error=%v", calls, time.Since(started), err)
+		}
+
+		if _, err := fetchPoster(t.Context(), raw); err != nil || calls != 3 {
+			t.Fatalf("did not reuse working alternate: calls=%d err=%v", calls, err)
+		}
+		time.Sleep(31 * time.Second)
+		if _, err := fetchPoster(t.Context(), raw); err != nil || calls != 4 {
+			t.Fatalf("did not restore original host: calls=%d err=%v", calls, err)
+		}
+	})
 }

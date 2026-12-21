@@ -145,6 +145,26 @@ func TestFetchAllCollectionsAndPersistIndependently(t *testing.T) {
 	}
 }
 
+func TestSaveKeepsRefreshedListWhenEarlierPageArrives(t *testing.T) {
+	t.Parallel()
+	c := New(t.TempDir())
+	previous := Feed{Kind: Movie, Updated: time.Now().Add(-time.Minute), Next: 1, Total: 3,
+		Subjects: []Subject{{ID: "old", Title: "Old movie"}}}
+	refreshed := Feed{Kind: Movie, Updated: time.Now(), Next: 1, Total: 3,
+		Subjects: []Subject{{ID: "new", Title: "New movie"}}}
+	if err := c.Save(refreshed); err != nil {
+		t.Fatal(err)
+	}
+	page := Feed{Kind: Movie, Next: 2, Total: 3, Subjects: []Subject{{ID: "old-page", Title: "Old next page"}}}
+	if err := c.Save(MergePage(previous, page)); err != nil {
+		t.Fatal(err)
+	}
+	got := c.Cached(Movie)
+	if !got.Updated.Equal(refreshed.Updated) || got.Next != 1 || len(got.Subjects) != 1 || got.Subjects[0].ID != "new" {
+		t.Fatalf("Cached(Movie) after saving an older page = %+v, want the new first page", got)
+	}
+}
+
 func TestFetchPageAndMergePagination(t *testing.T) {
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Query().Get("start") {
@@ -195,6 +215,29 @@ func TestFetchPageAndMergePagination(t *testing.T) {
 	done := MergePage(merged, emptyPage)
 	if done.HasMore() || len(done.Subjects) != 3 {
 		t.Fatalf("done=%+v", done)
+	}
+}
+
+func TestOneRepeatedPageDoesNotHideLaterSubjects(t *testing.T) {
+	var feed Feed
+	var category CategoryFeed
+	for i, id := range []string{"a", "a", "b", "b", "b"} {
+		items := []Subject{{ID: id, Title: id}}
+		next := i + 1
+		feed = MergePage(feed, Feed{Kind: Movie, Subjects: items, Next: next, Total: 10})
+		category = MergeCategoryPage(category, CategoryPage{
+			Filter: CategoryFilter{Tags: "电影"}, Subjects: items, Next: next, HasMore: true,
+		})
+
+		wantMore := next < 5
+		if feed.HasMore() != wantMore || category.HasMore != wantMore {
+			t.Fatalf("page %d: feed=%+v category=%+v", next, feed, category)
+		}
+	}
+	for _, items := range [][]Subject{feed.Subjects, category.Subjects} {
+		if len(items) != 2 || items[0].ID != "a" || items[1].ID != "b" {
+			t.Fatalf("unexpected merged subjects: %+v", items)
+		}
 	}
 }
 

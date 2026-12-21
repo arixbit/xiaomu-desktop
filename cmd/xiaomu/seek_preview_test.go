@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	mpvplayer "github.com/arixbit/mygo-player"
 	"github.com/arixbit/xiaomu-desktop/internal/catalog"
 	"github.com/arixbit/xiaomu-desktop/internal/danmaku"
 	"github.com/arixbit/xiaomu-desktop/internal/iptv"
@@ -1149,5 +1150,24 @@ func TestSeekHoverPreviewRemoteStartsAsTimePillThenExpandsOnFrame(t *testing.T) 
 	}
 	if seekPreviewBucketFor(195*time.Second, dur, false) != seekPreviewBucketFor(196*time.Second, dur, false) {
 		t.Fatal("remote long video should coalesce 1s jitter into 3s bucket")
+	}
+}
+
+func TestNormalizedSeekCachedSpans(t *testing.T) {
+	dur := 100 * time.Second
+	spans := normalizedSeekCachedSpans([]mpvplayer.CacheRange{
+		{Start: -10 * time.Second, End: 25 * time.Second},
+		{Start: 40 * time.Second, End: 40 * time.Second}, // empty, ignored
+		{Start: 70 * time.Second, End: 60 * time.Second}, // inverted, ignored
+		{Start: 80 * time.Second, End: 130 * time.Second},
+	}, dur)
+	if len(spans) != 2 {
+		t.Fatalf("got %d spans %v, want 2", len(spans), spans)
+	}
+	if spans[0] != [2]float32{0, 0.25} || spans[1] != [2]float32{0.8, 1} {
+		t.Fatalf("spans = %v, want [[0 0.25] [0.8 1]]", spans)
+	}
+	if got := normalizedSeekCachedSpans([]mpvplayer.CacheRange{{Start: 0, End: time.Second}}, 0); got != nil {
+		t.Fatalf("zero duration should return nil, got %v", got)
 	}
 }

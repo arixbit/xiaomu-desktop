@@ -33,7 +33,7 @@ func TestWelcomeQuickActionsFitAndOpen(t *testing.T) {
 				t.Fatal("configuration input should only appear after opening the import dialog")
 			}
 
-			labels := [...]string{"打开本地视频", "打开视频链接", "导入片源"}
+			labels := [...]string{"打开本地视频", "导入片源", "连接 Emby / Jellyfin", "打开视频链接"}
 			var rows [len(labels)]ui.Rect
 			for i, label := range labels {
 				row, ok := tt.Find(label)
@@ -50,7 +50,7 @@ func TestWelcomeQuickActionsFitAndOpen(t *testing.T) {
 			}
 			clickTrailingEdge := func(row ui.Rect) { tt.ClickAt(row.X+row.W-8, row.Y+row.H/2) }
 
-			clickTrailingEdge(rows[1])
+			clickTrailingEdge(rows[3])
 			if !a.linkOpen || !tt.Focused("地址") {
 				t.Fatal("clicking the right edge of the link row must open the link dialog and focus its address")
 			}
@@ -60,6 +60,15 @@ func TestWelcomeQuickActionsFitAndOpen(t *testing.T) {
 			}
 
 			clickTrailingEdge(rows[2])
+			if !a.media.addOpen || a.browser.importOpen || a.route() != routeHome || !tt.Focused("服务器地址") {
+				t.Fatal("the media server row must open the server form directly from home and focus the address")
+			}
+			tt.Key(0, ui.KeyEscape)
+			if a.media.addOpen || a.route() != routeHome || !tt.Focused("连接 Emby / Jellyfin") {
+				t.Fatal("Escape should close the server form, stay on home and restore focus to its row")
+			}
+
+			clickTrailingEdge(rows[1])
 			if !a.browser.importOpen || !tt.Focused("配置地址") {
 				t.Fatal("clicking the right edge of the source row must open the import dialog and focus its address")
 			}

@@ -7,11 +7,13 @@ import (
 	"math"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/arixbit/xiaomu-desktop/internal/danmaku"
+	"github.com/arixbit/xiaomu-desktop/internal/smb"
 	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 )
@@ -168,12 +170,39 @@ func (a *app) refreshDanmakuTrack() {
 }
 
 func (a *app) canUseDanmaku() bool {
-	return a.hasEpisodes() || a.playingFile
+	return a.hasEpisodes() || a.playingFile || a.playingMedia || a.playingSMB
 }
 
 func (a *app) danmakuTargetMeta() (title, year string, episode int) {
+	if a.playingSMB {
+		meta := smb.ParseName(a.playingSMBFile)
+		title = meta.Title
+		if title == "" {
+			title = a.playingSMBName
+		}
+		return title, meta.Year, meta.Episode
+	}
 	if a.playingFile {
 		return parseLocalDanmakuMeta(a.playingName)
+	}
+	if a.playingMedia {
+		it := a.mediaPlayback.item
+		year = danmakuExtractYear(it.Year)
+		if it.Type != "Episode" {
+			title = it.Name
+			if title == "" {
+				title = a.playingMediaName
+			}
+			return title, year, 0
+		}
+		title = it.SeriesName
+		if title == "" {
+			title = a.playingMediaName
+		}
+		if it.ParentIndexNumber > 1 && mediaDanmakuSeason(title) == 0 {
+			title = fmt.Sprintf("%s 第%d季", title, it.ParentIndexNumber)
+		}
+		return title, year, it.IndexNumber
 	}
 	if a.title != nil {
 		title = a.title.name
@@ -332,6 +361,19 @@ func (a *app) danmakuSearchQuery() (query, episode string, number int, ok bool) 
 }
 
 func (a *app) danmakuPlaybackMeta(episode string) (year, name string, index int, singleEpisode bool) {
+	if a.playingSMB {
+		meta := smb.ParseName(a.playingSMBFile)
+		year = meta.Year
+		index = -1
+		if episode != "" {
+			name = episode
+		} else if meta.Episode > 0 {
+			name = strconv.Itoa(meta.Episode)
+		} else {
+			singleEpisode = true
+		}
+		return year, name, index, singleEpisode
+	}
 	if a.playingFile {
 		_, fileYear, fileEp := parseLocalDanmakuMeta(a.playingName)
 		year = fileYear
@@ -344,6 +386,20 @@ func (a *app) danmakuPlaybackMeta(episode string) (year, name string, index int,
 			singleEpisode = true
 		}
 		return year, name, index, singleEpisode
+	}
+	if a.playingMedia {
+		it := a.mediaPlayback.item
+		name = "正片"
+		if it.Type == "Episode" {
+			name = it.Name
+			if it.IndexNumber > 0 {
+				name = fmt.Sprintf("第%d集 %s", it.IndexNumber, name)
+			}
+		}
+		if episode != "" && episode != strconv.Itoa(it.IndexNumber) {
+			name = episode
+		}
+		return danmakuExtractYear(it.Year), name, -1, it.Type != "Episode"
 	}
 	source, idx, ok := a.currentEpisode()
 	if !ok {
@@ -408,6 +464,10 @@ func (a *app) searchDanmaku(automatic bool) {
 	}
 	year, name, index, singleEpisode := a.danmakuPlaybackMeta(episode)
 	preferred := s.preferredAnime
+	season := 0
+	if a.playingMedia && a.mediaPlayback.item.Type == "Episode" {
+		season = a.mediaPlayback.item.ParentIndexNumber
+	}
 	s.message = "正在匹配弹幕…"
 	a.run(jobDanmaku, "", func(ctx context.Context) (jobResult, error) {
 		episodes, err := client.Search(ctx, query, episode)
@@ -419,11 +479,22 @@ func (a *app) searchDanmaku(automatic bool) {
 			// Compatible services may ignore the episode query parameter.
 			episodes, fellBack = filterDanmakuEpisodes(episodes, number)
 		}
-		selected, matched := matchDanmakuEpisodeWithMeta(episodes, query, year, name, index, singleEpisode, preferred)
+		var selected danmaku.Episode
+		var matched bool
 		var comments []danmaku.Comment
 		var commentErr error
-		if automatic && matched {
-			comments, commentErr = client.Comments(ctx, selected.ID)
+		if automatic {
+			candidates := episodes
+			if season > 0 {
+				candidates = slices.DeleteFunc(slices.Clone(episodes), func(ep danmaku.Episode) bool {
+					animeSeason, episodeSeason := mediaDanmakuSeason(ep.Anime), mediaDanmakuSeason(ep.Name)
+					return (animeSeason > 0 && animeSeason != season) || (episodeSeason > 0 && episodeSeason != season)
+				})
+			}
+			selected, matched = matchDanmakuEpisodeWithMeta(candidates, query, year, name, index, singleEpisode, preferred)
+			if matched {
+				comments, commentErr = client.Comments(ctx, selected.ID)
+			}
 		}
 		return jobResult{apply: func() {
 			s.episodes, s.list = episodes, ui.ListState{}
@@ -599,19 +670,14 @@ func (a *app) danmakuButton(c *ui.Context) {
 			Border(1.4, badge.AnimateColor("dm-b-bd", badgeBd, animColor))
 		animTxt := badge.AnimateColor("dm-b-fg", txtFg, animColor)
 		badge.Children(func() {
-			t := ui.Text(c, "弹").FontSize(11).TextColor(animTxt).SingleLine().PassThrough()
-			if enabled {
-				t.Bold()
-			}
+			// Render 弹 as a vector glyph like CC so Windows Microsoft YaHei
+			// ascent metrics cannot push the character down inside the badge.
+			ui.Icon(c, iconDanmakuChar).Size(12, 12).TextColor(animTxt).PassThrough()
 			if !enabled {
 				ui.Icon(c.Key("dm-slash"), iconDanmakuSlash).Absolute().Fill().
 					TextColor(ui.RGBA(248, 249, 255, 0.72)).Transition(transMicroBadge).PassThrough()
 			}
 		})
-		if enabled {
-			ui.Box(c.Key("dm-dot")).Size(4, 4).Radius(2).Absolute().Bottom(2).Left(15).
-				Background(btn.AnimateColor("dm-dot-bg", fill, animColor)).Transition(transMicroBadge).PassThrough()
-		}
 	})
 	if btn.RightClicked() {
 		a.toggleDanmaku()
@@ -1351,6 +1417,16 @@ func parseLocalDanmakuMeta(filename string) (title, year string, episode int) {
 		cleaned = strings.Join(strings.Fields(strings.NewReplacer(".", " ", "_", " ").Replace(base)), " ")
 	}
 	return cleaned, year, episode
+}
+
+var mediaDanmakuSeasonPattern = regexp.MustCompile(`(?i)第\s*0*([0-9]+)\s*季|(?:^|[^a-z0-9])s(?:eason[\s._-]*)?0*([0-9]+)(?:e[0-9]+)?(?:[^a-z0-9]|$)`)
+
+func mediaDanmakuSeason(name string) int {
+	if parts := mediaDanmakuSeasonPattern.FindStringSubmatch(danmaku.NormalizeSeasonTitle(name)); len(parts) == 3 {
+		season, _ := strconv.Atoi(parts[1] + parts[2])
+		return season
+	}
+	return 0
 }
 
 func danmakuNumber(name string) int {

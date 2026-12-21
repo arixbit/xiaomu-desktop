@@ -138,11 +138,30 @@ func TestDoubanCardsSearchUserLibraryAndPlay(t *testing.T) {
 			t.Fatalf("click %q: %v; texts=%v", label, err, tt.Texts())
 		}
 	}
+	clickTab := func(label string) {
+		t.Helper()
+		// Platform font metrics can put a tab outside the horizontal viewport.
+		if tab, ok := tt.Find(label); ok && tab.W == 0 {
+			bar, ok := tt.Find("榜单")
+			if !ok {
+				t.Fatal("missing discovery tab bar")
+			}
+			centerX := bar.X + bar.W/2
+			tt.Scroll(
+				centerX,
+				bar.Y+bar.H/2,
+				tab.X-centerX,
+				0,
+			)
+		}
+		click(label)
+	}
+
 	// Default tab lands on 实时热门 and hides 加载更多 when total is exhausted.
 	if !tt.HasText("演示热播") || !tt.HasText("豆瓣 8.6") || tt.HasText("加载更多") {
 		t.Fatalf("missing default hot metadata or unexpected load-more: %v", tt.Texts())
 	}
-	for _, tc := range []struct {
+	for i, tc := range []struct {
 		tab, title, badge string
 		hasMore           bool
 	}{
@@ -154,16 +173,24 @@ func TestDoubanCardsSearchUserLibraryAndPlay(t *testing.T) {
 		{"热门纪录片", "演示纪录片", "豆瓣 9.2", false},
 		{"Top 250", "演示经典", "#1 · 豆瓣 9.7", true},
 	} {
-		click(tc.tab)
-		if !tt.HasText(tc.title) || !tt.HasText(tc.badge) || tt.HasText("加载更多") != tc.hasMore {
-			t.Fatalf("tab %q mismatch: want title=%q badge=%q hasMore=%v; texts=%v", tc.tab, tc.title, tc.badge, tc.hasMore, tt.Texts())
+		clickTab(tc.tab)
+		tt.Frame()
+		if !tt.HasText(tc.title) || !tt.HasText(tc.badge) || tt.HasText("加载更多") {
+			t.Fatalf("tab %q mismatch: %v", tc.tab, tt.Texts())
+		}
+
+		// Skip one duplicate page, then stop if the next offset repeats it too.
+		want := int32(1)
+		if tc.hasMore {
+			want += 2
+		}
+		if hits[i+1].Load() != want || a.discovery.current().feed.HasMore() {
+			t.Fatalf("tab %q got %d requests, want %d and no more pages", tc.tab, hits[i+1].Load(), want)
 		}
 	}
-	click("实时热门")
-	for i := range hits {
-		if hits[i].Load() != 1 {
-			t.Fatalf("tab %d repeated or missed fresh request: hits=%d", i, hits[i].Load())
-		}
+	clickTab("实时热门")
+	if hits[0].Load() != 1 {
+		t.Fatalf("fresh tab was reloaded: hits=%d", hits[0].Load())
 	}
 	// A poster goes straight to the title: its sources are searched for and
 	// the first one opens without a results page in between. The click goes
@@ -257,11 +284,13 @@ func TestDoubanLoadMorePaginationRetryAndForceRefresh(t *testing.T) {
 	a.loadDiscoveryTab(false)
 
 	tt := ui.NewTester(a.view, 1120, 760)
-	if !tt.HasText("经典一") || !tt.HasText("#1 · 豆瓣 9.7") || !tt.HasText("已显示 2 / 4") || !tt.HasText("加载更多") {
+	tt.Frame()
+	_, manual := tt.Find("加载更多")
+	if !tt.HasText("经典一") || !tt.HasText("#1 · 豆瓣 9.7") || manual {
 		t.Fatalf("page 1 state wrong: %v", tt.Texts())
 	}
-	if err := tt.Click("加载更多"); err != nil {
-		t.Fatal(err)
+	if a.discovery.top250.scroll.MaxY != 0 {
+		t.Fatal("expected a non-scrolling first page")
 	}
 	// Failing page 2 keeps page 1 intact and offers a retry for page 2.
 	if len(a.discovery.top250.feed.Subjects) != 2 || !a.discovery.top250.moreFailed || !tt.HasText("加载更多失败，可重试。") {
@@ -452,9 +481,8 @@ func TestDiscoveryHeaderLayoutWideAndCompact(t *testing.T) {
 		if !ok {
 			t.Fatalf("width=%d missing refresh button", width)
 		}
-		meta, ok := tt.Find("豆瓣榜单 · 更新于 " + a.discovery.hot.feed.Updated.Local().Format("01-02 15:04"))
-		if !ok {
-			t.Fatalf("width=%d missing updated timestamp", width)
+		if tt.HasText("豆瓣榜单 · 更新于 " + a.discovery.hot.feed.Updated.Local().Format("01-02 15:04")) {
+			t.Fatalf("width=%d kept the low-value inline updated timestamp", width)
 		}
 		if btn.X+btn.W > float32(width)+1 {
 			t.Fatalf("width=%d refresh button overflow: btn=%+v", width, btn)
@@ -465,10 +493,14 @@ func TestDiscoveryHeaderLayoutWideAndCompact(t *testing.T) {
 		if width >= 960 && lastTab.X+lastTab.W > float32(width)+1 {
 			t.Fatalf("width=%d last tab outside window: lastTab=%+v", width, lastTab)
 		}
-		// Updated time and refresh button must not overlap tabs on the same row.
+		// Category and refresh controls must not overlap tabs on the same row.
 		sameRow := btn.Y < tabsEl.Y+tabsEl.H && tabsEl.Y < btn.Y+btn.H
-		if sameRow && (meta.X < tabsEl.X+tabsEl.W-0.5 || btn.X < meta.X+meta.W-0.5) {
-			t.Fatalf("width=%d header items overlap: tabs=%+v meta=%+v btn=%+v", width, tabsEl, meta, btn)
+		category, categoryOK := tt.Find("全部分类 ›")
+		if !categoryOK {
+			t.Fatalf("width=%d missing category entry", width)
+		}
+		if sameRow && (category.X < tabsEl.X+tabsEl.W-0.5 || btn.X < category.X+category.W-0.5) {
+			t.Fatalf("width=%d header items overlap: tabs=%+v category=%+v btn=%+v", width, tabsEl, category, btn)
 		}
 		if lastTab.X+lastTab.W > tabsEl.X+tabsEl.W {
 			tt.Scroll(tabsEl.X+tabsEl.W/2, tabsEl.Y+tabsEl.H/2, 400, 0)
@@ -492,20 +524,32 @@ func TestDoubanFailureKeepsCacheAndSupportsRetry(t *testing.T) {
 	var failed atomic.Bool
 	failed.Store(true)
 	client, _ := metadataTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("start") == "1" {
+			t.Error("paged a stale list after refresh failed")
+		}
 		if failed.Load() {
 			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			return
 		}
 		fmt.Fprint(w, `{"total":1,"subject_collection_items":[{"id":"new","title":"新推荐","type":"movie","rating":{"value":9.0}}]}`)
 	})
-	old := douban.Feed{Kind: douban.Hot, Updated: time.Now().Add(-24 * time.Hour), Subjects: []douban.Subject{{ID: "old", Title: "旧推荐"}}}
+	old := douban.Feed{
+		Kind: douban.Hot, Updated: time.Now().Add(-24 * time.Hour), Next: 1, Total: 2,
+		Subjects: []douban.Subject{{ID: "old", Title: "旧推荐"}},
+	}
 	if err := client.Save(old); err != nil {
 		t.Fatal(err)
 	}
 	a := &app{}
 	a.discovery.client = client
+	a.library.root = &config.Config{URL: "https://example.com/config"}
 	defer a.close()
 	a.loadDiscoveryTab(false)
+	tt := ui.NewTester(a.view, 1120, 760)
+	tt.Frame()
+	if !tt.HasText("豆瓣暂时无法更新，正在显示上次的榜单。") {
+		t.Fatal("repainting replaced the refresh error")
+	}
 	if a.discovery.hot.feed.Subjects[0].Title != "旧推荐" || a.discovery.hot.message == "" {
 		t.Fatal("stale feed was discarded")
 	}
@@ -513,7 +557,9 @@ func TestDoubanFailureKeepsCacheAndSupportsRetry(t *testing.T) {
 		t.Fatal("failed refresh changed cache timestamp")
 	}
 	failed.Store(false)
-	a.loadDiscoveryTab(true)
+	if err := tt.Click("重试"); err != nil {
+		t.Fatal(err)
+	}
 	if a.discovery.hot.feed.Subjects[0].Title != "新推荐" || a.discovery.hot.message != "" {
 		t.Fatal("retry did not recover")
 	}
@@ -574,5 +620,281 @@ func TestFreshCacheRendersBeforeRefreshCompletes(t *testing.T) {
 		update()
 	case <-time.After(time.Second):
 		t.Fatal("refresh did not stop")
+	}
+}
+
+func TestDiscoveryPosterViewport(t *testing.T) {
+	isolatePosterCache(t)
+	first := make(chan string, 48)
+	canceled := make(chan string, 48)
+	release := make(chan struct{})
+	img := fixPNG(t, 64, 96)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		first <- r.URL.Path
+		select {
+		case <-r.Context().Done():
+			canceled <- r.URL.Path
+		case <-release:
+			w.Header().Set("Cache-Control", "no-store")
+			w.Write(img)
+		}
+	}))
+	defer srv.Close()
+
+	a := &app{}
+	defer a.close()
+	a.library.root = &config.Config{URL: "https://example.com/config"}
+	a.library.cached = map[string]*config.Config{}
+	for i := 1; i <= 48; i++ {
+		name := fmt.Sprintf("p%02d", i)
+		a.discovery.hot.feed.Subjects = append(a.discovery.hot.feed.Subjects, douban.Subject{
+			ID: name, Title: name, Cover: srv.URL + "/" + name,
+		})
+	}
+
+	tt := ui.NewTester(a.view, 1280, 800)
+	tt.Frame()
+	takeBatch := func(ch <-chan string) {
+		t.Helper()
+		seen := map[string]bool{}
+		for range 12 {
+			select {
+			case path := <-ch:
+				seen[path] = true
+			case <-time.After(2 * time.Second):
+				t.Fatalf("expected 12 requests, got %v", seen)
+			}
+		}
+		for i := 1; i <= 12; i++ {
+			if !seen[fmt.Sprintf("/p%02d", i)] {
+				t.Fatalf("expected first two rows, got %v", seen)
+			}
+		}
+	}
+	takeBatch(first)
+	tt.Frame()
+	select {
+	case path := <-first:
+		t.Fatalf("request beyond the first twelve: %s", path)
+	default:
+	}
+
+	a.discovery.hot.grid.ScrollTo(47, ui.End)
+	tt.Frame()
+	takeBatch(canceled)
+	close(release)
+	cache := &a.discovery.posters
+	fixPump(t, nil, func() bool {
+		tt.Frame()
+		return cache.image(nil, srv.URL+"/p48", false) != nil
+	}, 3*time.Second)
+
+	for len(first) > 0 {
+		if path := <-first; path < "/p31" {
+			t.Fatalf("offscreen request after scroll: %s", path)
+		}
+	}
+}
+
+func TestDetailKeepsPendingDiscoveryPoster(t *testing.T) {
+	isolatePosterCache(t)
+	img := fixPNG(t, 40, 60)
+	var hits atomic.Int32
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		select {
+		case <-r.Context().Done():
+			t.Error("poster canceled on the detail page")
+		case <-release:
+			w.Header().Set("Cache-Control", "no-store")
+			w.Write(img)
+		}
+	}))
+	defer srv.Close()
+
+	a := &app{}
+	defer a.close()
+	a.library.root = &config.Config{URL: "https://example.com/config"}
+	a.discovery.hot.feed.Subjects = []douban.Subject{{ID: "1", Title: "测试", Cover: srv.URL}}
+	tt := ui.NewTester(a.view, 1120, 760)
+	tt.Frame()
+	fixPump(t, nil, func() bool { return hits.Load() == 1 }, 2*time.Second)
+
+	a.title = &titlePage{name: "测试", pic: srv.URL}
+	a.push(routeDetail)
+	tt.Advance(time.Second)
+	tt.Frame()
+	close(release)
+	fixPump(t, nil, func() bool {
+		tt.Frame()
+		return a.discovery.posters.image(nil, srv.URL, false) != nil
+	}, 2*time.Second)
+	if hits.Load() != 1 {
+		t.Fatalf("detail requested the same poster %d times", hits.Load())
+	}
+}
+
+func TestDiscoveryPosterPrefetch(t *testing.T) {
+	isolatePosterCache(t)
+	img := fixPNG(t, 48, 72)
+	visible := make(chan struct{})
+	release := make(chan struct{})
+	held := make(chan string, 8)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/p01" {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-visible:
+			}
+		}
+
+		if r.URL.Path == "/p19" || r.URL.Path == "/p20" {
+			held <- r.URL.Path
+			select {
+			case <-r.Context().Done():
+				return
+			case <-release:
+			}
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Write(img)
+	}))
+	defer srv.Close()
+	a := &app{}
+	defer a.close()
+	a.library.root = &config.Config{URL: "https://example.com/config"}
+	list := &a.discovery.hot
+	for i := 1; i <= 60; i++ {
+		name := fmt.Sprintf("p%02d", i)
+		list.feed.Subjects = append(list.feed.Subjects, douban.Subject{
+			ID: name, Title: name, Cover: srv.URL + "/" + name,
+		})
+	}
+
+	tt := ui.NewTester(a.view, 1280, 800)
+	cache := &a.discovery.posters
+	waitFor := func(index int) {
+		t.Helper()
+		fixPump(t, nil, func() bool {
+			tt.Frame()
+			return cache.image(nil, list.feed.Subjects[index-1].Cover, false) != nil
+		}, 2*time.Second)
+	}
+	requested := func(index int) bool {
+		cache.mu.Lock()
+		defer cache.mu.Unlock()
+		return cache.entries[list.feed.Subjects[index-1].Cover] != nil
+	}
+
+	// Three visible rows of six, followed by two speculative downloads.
+	waitFor(18)
+	if requested(19) {
+		t.Fatal("speculative loads began while the first poster was blocked")
+	}
+	close(visible)
+	fixPump(t, nil, func() bool {
+		tt.Frame()
+		return len(held) == 2
+	}, 2*time.Second)
+	if requested(21) {
+		t.Fatal("more than two concurrent prefetches")
+	}
+	close(release)
+	waitFor(24)
+	if requested(25) {
+		t.Fatal("prefetched more than one row")
+	}
+
+	// Jump past the warm row. No downloads beyond the viewport until idle.
+	list.grid.ScrollTo(36, ui.Start)
+	tt.Frame()
+	waitFor(54)
+	if requested(55) {
+		t.Fatal("prefetch during a fast scroll")
+	}
+	tt.Advance(110 * time.Millisecond)
+	waitFor(60)
+
+	// Scrolling back up brings row six into view and should warm row five.
+	list.scroll.Y -= 80
+	tt.Frame()
+	waitFor(31)
+	waitFor(25)
+
+	list.grid.ScrollTo(18, ui.Start)
+	tt.Frame()
+	waitFor(19)
+	if len(held) != 2 {
+		t.Fatal("downloaded an already warm poster again")
+	}
+}
+
+func TestDiscoveryFillsViewportAndKeepsOneRowAhead(t *testing.T) {
+	for _, width := range []int{1120, 1728} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			var requests atomic.Int32
+			client, _ := metadataTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				if r.URL.Query().Get("start") != "24" {
+					t.Errorf("unexpected page %s", r.URL.Query().Get("start"))
+					http.Error(w, "unexpected page", http.StatusBadRequest)
+					return
+				}
+
+				fmt.Fprint(w, `{"total":358,"subject_collection_items":[`)
+				for i := 25; i <= 48; i++ {
+					if i > 25 {
+						fmt.Fprint(w, ",")
+					}
+					fmt.Fprintf(w, `{"id":"%d","title":"电影%d"}`, i, i)
+				}
+				fmt.Fprint(w, "]}")
+			})
+
+			a := &app{}
+			defer a.close()
+			a.library.root = &config.Config{URL: "https://example.com/config"}
+			a.discovery.client = client
+			a.discovery.tab = string(douban.Movie)
+			list := &a.discovery.movie
+			list.feed = douban.Feed{Kind: douban.Movie, Next: 24, Total: 358, Updated: time.Now()}
+			for i := 1; i <= 24; i++ {
+				list.feed.Subjects = append(list.feed.Subjects, douban.Subject{
+					ID: fmt.Sprint(i), Title: fmt.Sprintf("电影%d", i),
+				})
+			}
+
+			height := 1084
+			if width == 1120 {
+				height = 760
+			}
+			tt := ui.NewTester(a.view, width, height)
+			if width == 1120 {
+				tt.Frame()
+				if requests.Load() != 0 {
+					t.Fatal("narrow grid already has a spare row")
+				}
+				tt.SetSize(1728, 1084)
+			}
+			for range 5 {
+				tt.Frame()
+			}
+			if requests.Load() != 1 || len(list.feed.Subjects) != 48 || list.scroll.MaxY <= 0 {
+				t.Fatalf("requests=%d subjects=%d scroll=%v", requests.Load(), len(list.feed.Subjects), list.scroll.MaxY)
+			}
+			for i := 1; i <= 27; i++ {
+				r, ok := tt.Find(fmt.Sprintf("查找影片 电影%d", i))
+				if !ok || r.H <= 0 || r.Y+r.H > 1084 {
+					t.Fatalf("missing visible poster %d: %+v", i, r)
+				}
+			}
+			tt.SetSize(1120, 760)
+			tt.Frame()
+			if requests.Load() != 1 || len(list.feed.Subjects) != 48 || tt.HasText("加载更多") {
+				t.Fatal("shrinking the window must keep the pages and stop paging")
+			}
+		})
 	}
 }

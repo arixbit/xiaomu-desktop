@@ -175,7 +175,7 @@ func snapshotSourceConfig(raw string, root *config.Config, docs map[string]*conf
 	return snap
 }
 
-func (c cachedSourceConfig) restore() (*config.Config, map[string]*config.Config, map[string][]iptv.Channel, map[string]string) {
+func (c cachedSourceConfig) restoreDocuments() (*config.Config, map[string]*config.Config) {
 	root := c.Root.toConfig()
 	docs := map[string]*config.Config{}
 	byURL := map[string]*config.Config{}
@@ -208,7 +208,7 @@ func (c cachedSourceConfig) restore() (*config.Config, map[string]*config.Config
 			}
 		}
 	}
-	return root, docs, cloneLiveChannelsMap(c.LiveChannels), cloneStringMap(c.LiveEPG)
+	return root, docs
 }
 
 func readCachedSourceConfig(path, expectedURL string) (cachedSourceConfig, bool) {
@@ -280,6 +280,10 @@ func writeJSONFile(path string, v any) error {
 	if err != nil {
 		return err
 	}
+	return writeFileAtomic(path, data)
+}
+
+func writeFileAtomic(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
@@ -434,23 +438,53 @@ func (a *app) saveLiveSource(raw string) error {
 	return removeFileIfExists(liveCachePath(path))
 }
 
-func (a *app) restoreSavedSource() {
-	path, err := a.resolvedSourcePath()
+type startupSources struct {
+	source       savedSource
+	live         cachedLiveSource
+	root         *config.Config
+	docs         map[string]*config.Config
+	liveChannels map[string][]iptv.Channel
+	liveEPG      map[string]string
+	err          error
+}
+
+// Read only local files here. A cache miss may start a job, but only after
+// the window, preferences and dispatch callback are ready.
+func readStartupSources(path string, err error) startupSources {
 	if err != nil {
-		a.status = "读取本机配置目录失败：" + err.Error()
-		return
+		return startupSources{err: fmt.Errorf("读取本机配置目录失败：%w", err)}
 	}
 	source, err := readSavedSource(path)
 	if err != nil {
-		a.status = err.Error()
-		return
+		return startupSources{err: err}
 	}
 	source.includeActiveProfiles()
+	data := startupSources{source: source}
+	if source.LiveURL != "" {
+		data.live, _ = readCachedLiveSource(liveCachePath(path), source.LiveURL)
+	}
+	if source.URL != "" {
+		if vod, ok := readCachedSourceConfig(configCachePath(path), source.URL); ok {
+			data.root, data.docs = vod.restoreDocuments()
+			data.liveChannels, data.liveEPG = vod.LiveChannels, vod.LiveEPG
+		}
+	}
+	return data
+}
+
+func (a *app) applyStartupSources(data startupSources) {
+	if data.err != nil {
+		a.status = data.err.Error()
+		return
+	}
+	source := data.source
 	a.sourceProfiles = source
 	if source.LiveURL != "" {
 		a.live.url, a.live.input = source.LiveURL, source.LiveURL
-		if cached, ok := readCachedLiveSource(liveCachePath(path), source.LiveURL); ok {
-			a.live.cachedChannels = cloneLiveChannelsMap(cached.Channels)
+		if cached := data.live; len(cached.Sources) > 0 {
+			// The decoded cache belongs to this window alone. Selecting a
+			// playlist still makes a separate copy for the active channels.
+			a.live.cachedChannels = cached.Channels
 			a.live.cachedEPG = cloneStringMap(cached.EPG)
 			a.setLiveSources(cached.Sources)
 			a.live.restore = false
@@ -460,8 +494,9 @@ func (a *app) restoreSavedSource() {
 	}
 	if source.URL != "" {
 		a.browser.configURL, a.browser.assets = source.URL, source.Assets
-		if cached, ok := readCachedSourceConfig(configCachePath(path), source.URL); ok {
-			a.applyCachedConfig(source.URL, cached)
+		if data.root != nil {
+			a.browser.importOpen = false
+			a.applyLibraryConfig(source.URL, data.root, data.docs, data.liveChannels, data.liveEPG)
 		} else {
 			a.readConfig(source.URL, true)
 		}

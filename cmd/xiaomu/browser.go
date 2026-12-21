@@ -27,14 +27,16 @@ type browser struct {
 	importErr                string
 	importJobGen             uint64
 
-	site       library.Entry
-	session    source.Session
-	categories []catalog.Category
-	category   string
-	page       int
-	results    catalog.Page
-	selected   int
-	grid       ui.GridState
+	site          library.Entry
+	session       source.Session
+	categories    []catalog.Category
+	category      string
+	page          int
+	results       catalog.Page
+	siteErr       string
+	skeletonSince time.Time
+	selected      int
+	grid          ui.GridState
 }
 
 // jobSlot names a kind of foreground work. A new job replaces the one in its
@@ -54,8 +56,18 @@ const (
 	jobPan                              // verifying cloud-drive credentials or cleaning temp files
 	jobLocalPoster                      // finding artwork for the local video just opened
 	jobLocalPosterRead                  // reading visible artwork from the local cache
+	jobResumeFile                       // checking the home shortcut's local file
 	jobLocalPosterSearch                // searching or saving a manual artwork match
 	jobSourceProfile                    // enabling a saved source in source management
+	jobMediaEpisodes                    // listing a private media series while its video plays
+	jobSMB                              // listing one SMB share
+	jobPrivateSeries                    // loading episodes for a private search result
+	jobMediaBrowse                      // listing folders or videos on a private media server
+	jobMediaConnect                     // validating a connection from the add-server dialog
+	jobWebDAV                           // listing WebDAV directories
+	jobWebDAVScan                       // scanning a WebDAV server for videos
+	jobOpenList                         // browsing or searching an OpenList server
+	jobShareCard                        // rendering a shareable poster card in the detail dialog
 	jobSlots
 )
 
@@ -82,7 +94,8 @@ func (a *app) busy() bool {
 	a.jobsMu.Lock()
 	defer a.jobsMu.Unlock()
 	for i := range a.jobs {
-		if jobSlot(i) >= jobLocalPoster && jobSlot(i) <= jobLocalPosterSearch {
+		switch jobSlot(i) {
+		case jobMediaEpisodes, jobSMB, jobPrivateSeries, jobLocalPoster, jobLocalPosterRead, jobResumeFile, jobLocalPosterSearch, jobWebDAV, jobWebDAVScan, jobOpenList, jobShareCard:
 			continue
 		}
 		if a.jobs[i].cancel != nil {
@@ -140,6 +153,9 @@ func (a *app) cancelJobIfGen(slot jobSlot, gen uint64) {
 
 func (a *app) cancelJobs() {
 	a.pendingLibrary = nil
+	if a.running(jobPlay) {
+		a.stopRouteWalk()
+	}
 	for slot := range a.jobs {
 		a.cancelJob(jobSlot(slot))
 	}
@@ -150,6 +166,11 @@ func (a *app) cancelJobs() {
 // nil, receives the error on the UI thread instead of the status line, for
 // pages that show it in place.
 func (a *app) run(slot jobSlot, label string, work func(context.Context) (jobResult, error), fail func(error)) {
+	a.runUntil(slot, label, time.Time{}, work, fail)
+}
+
+// runUntil also observes an optional deadline shared with later jobs.
+func (a *app) runUntil(slot jobSlot, label string, deadline time.Time, work func(context.Context) (jobResult, error), fail func(error)) {
 	if a.closed {
 		return
 	}
@@ -163,7 +184,12 @@ func (a *app) run(slot jobSlot, label string, work func(context.Context) (jobRes
 		j.cancel = nil
 	}
 	j.gen++
-	ctx, cancel := context.WithTimeout(context.Background(), jobTimeout(slot))
+	now := time.Now()
+	expired := !deadline.IsZero() && !now.Before(deadline)
+	if limit := now.Add(jobTimeout(slot)); deadline.IsZero() || deadline.After(limit) {
+		deadline = limit
+	}
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	j.cancel = cancel
 	j.label = label
 	gen := j.gen
@@ -173,7 +199,13 @@ func (a *app) run(slot jobSlot, label string, work func(context.Context) (jobRes
 	}
 	dispatch := a.dispatch
 	execute := func() {
-		result, err := work(ctx)
+		var result jobResult
+		var err error
+		if expired {
+			err = context.DeadlineExceeded
+		} else {
+			result, err = work(ctx)
+		}
 		finish := func() {
 			if ctx.Err() != nil {
 				err = ctx.Err()
@@ -223,10 +255,14 @@ func (a *app) run(slot jobSlot, label string, work func(context.Context) (jobRes
 }
 
 func jobTimeout(slot jobSlot) time.Duration {
-	if slot == jobDanmaku {
+	switch slot {
+	case jobDanmaku:
 		return 90 * time.Second
+	case jobWebDAVScan:
+		return 10 * time.Minute
+	default:
+		return 30 * time.Second
 	}
-	return 30 * time.Second
 }
 
 func jobError(label string, err error) string {
@@ -254,6 +290,8 @@ func (a *app) closeSession(s source.Session) {
 
 func (a *app) close() {
 	a.closed = true
+	a.stopPrivateSearch()
+	a.cancelSMBPosters("")
 	a.cancelLibraryWork()
 	a.cancelSourceSpeedTest()
 	a.pending, a.pendingLibrary = nil, nil
@@ -261,6 +299,7 @@ func (a *app) close() {
 	a.stopScan(&a.library.feed)
 	a.stopScan(&a.library.search)
 	a.stopDiscovery()
+	a.stopDoubanCategory()
 	a.jobsMu.Lock()
 	for i := range a.jobs {
 		if cancel := a.jobs[i].cancel; cancel != nil {
@@ -274,6 +313,7 @@ func (a *app) close() {
 	}
 	_ = a.siteHealth.flush()
 	a.closeSite()
+	a.closeOpenList()
 	a.clearTitle()
 	a.closeCurrentPlayer()
 	a.syncNowPlaying()
@@ -283,6 +323,7 @@ func (a *app) close() {
 		a.proxySession = ""
 	}
 	a.closePanLoginWindow()
+	a.closeSMBClients()
 }
 
 func (a *app) openImportDialog() {
@@ -331,7 +372,9 @@ func (a *app) readConfigMode(raw string, restoring, refreshing, fromDialog bool,
 		}
 		return
 	}
-	a.browser.importErr = ""
+	if fromDialog {
+		a.browser.importErr = ""
+	}
 	a.run(jobConfig, "加载配置", func(ctx context.Context) (jobResult, error) {
 		doc, err := config.Read(ctx, raw, nil)
 		if err != nil {
@@ -350,7 +393,7 @@ func (a *app) readConfigMode(raw string, restoring, refreshing, fromDialog bool,
 			a.browser.importJobGen = 0
 		}
 		msg := jobError("加载配置", err)
-		if a.browser.importOpen {
+		if fromDialog && a.browser.importOpen {
 			a.browser.importErr = msg
 		} else if refreshing {
 			a.setBackgroundError(msg)
@@ -365,6 +408,7 @@ func (a *app) readConfigMode(raw string, restoring, refreshing, fromDialog bool,
 
 func (a *app) applyConfigFull(raw string, doc *config.Config, restoring, refreshing, fromDialog bool, draftAssets string) {
 	b := &a.browser
+	keepRoute := restoring || refreshing
 	if len(doc.Sites) == 0 && len(doc.Lines) == 0 {
 		if len(doc.Lives) == 0 {
 			msg := "这个地址里没有影视站点，也没有直播频道"
@@ -373,22 +417,25 @@ func (a *app) applyConfigFull(raw string, doc *config.Config, restoring, refresh
 			} else if refreshing {
 				a.setBackgroundError(msg)
 			} else {
-				b.importOpen = false
-				b.importErr = ""
 				a.status = msg
 			}
 			return
 		}
-		b.importOpen = false
-		b.importErr = ""
+		if !keepRoute {
+			b.importOpen = false
+			b.importErr = ""
+		}
 		// A plain channel list is a live source; the film library and its script directory stay untouched.
 		if !restoring || a.live.url == "" {
-			a.applyLiveImport(raw, doc.Lives, !refreshing)
+			switchToLive := !refreshing && (!restoring || a.route() == routeHome && !b.importOpen)
+			a.applyLiveImport(raw, doc.Lives, switchToLive)
 		}
 		return
 	}
-	b.importOpen = false
-	b.importErr = ""
+	if !keepRoute {
+		b.importOpen = false
+		b.importErr = ""
+	}
 	if fromDialog {
 		b.assets = draftAssets
 	}
@@ -396,7 +443,7 @@ func (a *app) applyConfigFull(raw string, doc *config.Config, restoring, refresh
 		a.clearSiteHealth()
 		a.showFailedSites = false
 	}
-	a.applyLibraryConfigMode(raw, doc, nil, nil, nil, refreshing)
+	a.applyLibraryConfigMode(raw, doc, nil, nil, nil, keepRoute)
 	if !restoring {
 		if refreshing {
 			a.setNotice("影视配置已刷新")
@@ -414,15 +461,6 @@ func (a *app) applyConfigFull(raw string, doc *config.Config, restoring, refresh
 	}
 }
 
-func (a *app) applyCachedConfig(raw string, cached cachedSourceConfig) {
-	root, docs, liveChannels, liveEPG := cached.restore()
-	if root == nil {
-		return
-	}
-	a.browser.importOpen = false
-	a.applyLibraryConfig(raw, root, docs, liveChannels, liveEPG)
-}
-
 func (a *app) applyLibraryConfig(raw string, doc *config.Config, cached map[string]*config.Config, liveChannels map[string][]iptv.Channel, liveEPG map[string]string) {
 	a.applyLibraryConfigMode(raw, doc, cached, liveChannels, liveEPG, false)
 }
@@ -430,6 +468,13 @@ func (a *app) applyLibraryConfig(raw string, doc *config.Config, cached map[stri
 func (a *app) applyLibraryConfigMode(raw string, doc *config.Config, cached map[string]*config.Config, liveChannels map[string][]iptv.Channel, liveEPG map[string]string, keepRoute bool) {
 	if !keepRoute {
 		a.cancelJob(jobSite)
+		a.closeMediaBrowse()
+		a.closeSMBBrowse()
+		a.closeWebDAVBrowse()
+		a.closeOpenList()
+		a.cancelJob(jobPrivateSeries)
+		a.stopPrivateSearch()
+		a.privateSearch = privateSearchUI{}
 		a.closeSite()
 		a.clearTitle()
 		a.nav = nil
@@ -437,7 +482,7 @@ func (a *app) applyLibraryConfigMode(raw string, doc *config.Config, cached map[
 		// Background refresh must not dismantle an active playback session,
 		// open title detail, or site browsing screen that the user entered
 		// while the refresh request was still in flight.
-		if a.route() != routeSite {
+		if !a.inStack(routeSite) {
 			a.cancelJob(jobSite)
 			a.closeSite()
 		}
@@ -482,7 +527,11 @@ func (a *app) openSite(entry library.Entry) {
 		a.status = unsupported(entry.Site.Kind)
 		return
 	}
-	assets := strings.TrimSpace(a.browser.assets)
+	a.closeSite()
+	b := &a.browser
+	b.site = entry
+	a.push(routeSite)
+	assets := strings.TrimSpace(b.assets)
 	a.run(jobSite, "打开站点", func(ctx context.Context) (jobResult, error) {
 		session, categories, err := source.Open(ctx, entry.Site, assets)
 		if err != nil {
@@ -495,24 +544,25 @@ func (a *app) openSite(entry library.Entry) {
 		}
 		return jobResult{discard: session.Close, apply: func() {
 			a.markSiteHealthy(entry.Key())
-			a.closeSite()
-			b := &a.browser
-			b.session, b.categories, b.site = session, categories, entry
+			b.session, b.categories = session, categories
 			b.results = first
 			if len(categories) > 0 {
 				b.category = string(categories[0].ID)
 				if firstErr == nil {
 					b.page = 1
+				} else {
+					b.siteErr = firstErr.Error()
 				}
 			}
-			a.push(routeSite)
 			if firstErr != nil {
 				a.status = "站点已打开，读取首个分类失败：" + firstErr.Error()
 			}
 		}}, nil
 	}, func(err error) {
 		a.markSiteFailed(entry.Key())
-		a.status = jobError("打开站点", err)
+		msg := jobError("打开站点", err)
+		b.siteErr = msg
+		a.status = msg
 	})
 }
 
@@ -522,12 +572,20 @@ func (a *app) closeSite() {
 	a.closeSession(b.session)
 	b.session, b.categories, b.site = nil, nil, library.Entry{}
 	b.category, b.page, b.results, b.selected = "", 0, catalog.Page{}, -1
+	b.siteErr = ""
+	b.skeletonSince = time.Time{}
 }
 
 func (a *app) loadPage(category string, page int) {
-	session := a.browser.session
+	b := &a.browser
+	session := b.session
 	if session == nil {
 		return
+	}
+	b.siteErr = ""
+	b.skeletonSince = time.Time{}
+	if category != b.category {
+		b.category, b.page, b.results, b.selected = category, 0, catalog.Page{}, -1
 	}
 	a.run(jobSite, "读取影片", func(ctx context.Context) (jobResult, error) {
 		result, err := session.Category(ctx, category, page)
@@ -535,13 +593,19 @@ func (a *app) loadPage(category string, page int) {
 			return jobResult{}, err
 		}
 		return jobResult{apply: func() {
-			b := &a.browser
 			b.category, b.page, b.results, b.selected = category, page, result, -1
+			b.skeletonSince = time.Time{}
 			if len(result.Videos) == 0 {
 				a.setNotice(fmt.Sprintf("第 %d 页 · 0 部影片，可换分类或换站点", page))
 			}
 		}}, nil
-	}, nil)
+	}, func(err error) {
+		msg := jobError("读取影片", err)
+		if b.page == 0 {
+			b.siteErr = msg
+		}
+		a.status = msg
+	})
 }
 
 func unsupported(kind config.Kind) string {
@@ -569,7 +633,7 @@ func underlineTab(c *ui.Context, group, key, label string, selected bool) ui.Ele
 			}
 			ui.Box(c).FillWidth().Height(2.5).PassThrough().Children(func() {
 				if selected {
-					ui.Box(c.Key("utab-bar-"+group+"-"+key)).Fill().Radius(1.5).Background(p.accent).
+					ui.Box(c.Key("utab-bar-" + group + "-" + key)).Fill().Radius(1.5).Background(p.accent).
 						Transition(transMatchIndicator(tabUnderlineMatch{group: group}, false)).PassThrough()
 				}
 			})
@@ -694,28 +758,63 @@ func (a *app) siteView(c *ui.Context) {
 					}
 				}
 			})
+		} else if a.running(jobSite) {
+			horizontalTabsSkeleton(c, "site-cat-skel", []float32{42, 54, 48, 60, 48})
 		}
+		loading := a.running(jobSite)
 		ui.Row(c).FillWidth().Padding(0, scrollGutter, 0, 0).Gap(10).AlignItems(ui.Center).Children(func() {
 			state := "选择分类，浏览这个站点的影片。"
-			if a.running(jobSite) {
+			switch {
+			case loading && b.session == nil:
+				state = "正在打开站点…"
+			case loading:
 				state = "正在读取…"
-			} else if b.page > 0 {
+			case b.page > 0:
 				state = fmt.Sprintf("第 %d 页", b.page)
 			}
 			ui.Text(c, state).FontSize(12.5).FontFeatures("tnum").TextColor(p.textMuted).Grow(1).ContentTransition(ctNumeric)
 			if b.page > 0 {
-				if glassButton(c, "上一页").Padding(5, 12).Disabled(b.page <= 1).Clicked() {
+				if glassButton(c, "上一页").Padding(5, 12).Disabled(b.page <= 1 || loading).Clicked() {
 					a.loadPage(b.category, b.page-1)
 				}
-				if glassButton(c, "下一页").Padding(5, 12).Disabled(!b.results.HasNext).Clicked() {
+				if glassButton(c, "下一页").Padding(5, 12).Disabled(!b.results.HasNext || loading).Clicked() {
 					a.loadPage(b.category, b.page+1)
 				}
 			}
 		})
+		loading = a.running(jobSite)
 		if len(b.results.Videos) == 0 {
-			emptyState(c, "这里还没有影片", "可以选择其他分类，或回到片源换一个站点。")
+			if loading {
+				if b.session == nil {
+					posterGridSkeleton(c, "site-skeleton", "正在读取站点影片…", false)
+				} else if skeletonReady(c, &b.skeletonSince, true, skeletonShowDelay) {
+					posterGridSkeleton(c, "site-skeleton", "正在读取影片…", false)
+				} else {
+					ui.Box(c.Key("site-wait")).Grow(1).FillWidth().Label("正在读取影片…").PassThrough()
+				}
+				return
+			}
+			b.skeletonSince = time.Time{}
+			retry := func() {
+				if b.session == nil {
+					a.openSite(b.site)
+					return
+				}
+				a.loadPage(b.category, 1)
+			}
+			switch {
+			case b.siteErr != "":
+				emptyStateWithAction(c, "站点暂时无法读取", b.siteErr, "重试", retry)
+			case b.session == nil:
+				emptyStateWithAction(c, "未打开站点", "可重试打开这个站点，或返回片源选择其他站点。", "重试", retry)
+			case b.page == 0 && len(b.categories) > 0:
+				emptyStateWithAction(c, "影片尚未加载", "可重试读取当前分类，或选择其他分类。", "重试", retry)
+			default:
+				emptyState(c, "这里还没有影片", "可以选择其他分类，或回到片源换一个站点。")
+			}
 			return
 		}
+		b.skeletonSince = time.Time{}
 		b.grid.Selected = &b.selected
 		b.grid.Label = func(i int) string { return videoTitle(b.results.Videos[i]) }
 		b.grid.Key = func(i int) any { return string(b.results.Videos[i].ID) }
@@ -776,17 +875,20 @@ func (a *app) welcomeView(c *ui.Context) {
 			box.Children(func() {
 				ui.Column(c).Gap(3).FillWidth().Children(func() {
 					ui.Text(c, "开始播放").FontSize(titleSize).Bold()
-					ui.Text(c, "本地视频和视频链接无需先导入片源。").FontSize(13).TextColor(p.textMuted)
+					ui.Text(c, "本地视频、视频链接和媒体服务器都无需导入片源。").FontSize(13).TextColor(p.textMuted)
 				})
 				ui.Column(c).FillWidth().Gap(5).Children(func() {
 					if welcomeAction(c, p, navIconFile, "打开本地视频", "选择文件，或拖入视频", compact, true).Clicked() {
 						a.openLocalFileDialog()
 					}
-					if welcomeAction(c, p, navIconLink, "打开视频链接", "粘贴视频直链或网盘分享链接", compact, false).Clicked() {
-						a.openLinkDialog()
-					}
 					if welcomeAction(c, p, navIconSources, "导入片源", "添加自备的影视配置或 IPTV 列表", compact, false).Clicked() {
 						a.openImportDialog()
+					}
+					if welcomeAction(c, p, navIconLive, "连接 Emby / Jellyfin", "登录你自己的媒体服务器", compact, false).Clicked() {
+						a.openAddMediaServer("")
+					}
+					if welcomeAction(c, p, navIconLink, "打开视频链接", "粘贴视频直链或网盘分享链接", compact, false).Clicked() {
+						a.openLinkDialog()
 					}
 				})
 			})
@@ -912,10 +1014,28 @@ func (a *app) importDialog(c *ui.Context) {
 // videoCard is a poster with its title over it. badge, when set, says where
 // the video comes from; a strong badge marks an exact match.
 func (a *app) videoCard(c *ui.Context, video catalog.Video, badge string, strong bool) ui.Element {
+	return drawVideoCard(
+		c,
+		ui.Box(c),
+		video,
+		badge,
+		strong,
+		a.poster(c, video.Pic),
+	)
+}
+
+func drawVideoCard(
+	c *ui.Context,
+	card ui.Element,
+	video catalog.Video,
+	badge string,
+	strong bool,
+	poster ui.ImageSource,
+) ui.Element {
 	p := paletteFor(c)
-	card := ui.Box(c).Fill().Radius(11).Clip().Background(p.cardPlaceholder).Border(1, p.border).Cursor(ui.CursorPointer)
+	card.Fill().Radius(11).Clip().Background(p.cardPlaceholder).Border(1, p.border).Cursor(ui.CursorPointer)
 	card.Children(func() {
-		applyPosterImage(c, card, a.poster(c, video.Pic))
+		applyPosterImage(c, card, poster)
 		if badge != "" {
 			if strong {
 				ui.Text(c, badge).Absolute().Left(7).Top(7).Padding(2, 7).Radius(6).

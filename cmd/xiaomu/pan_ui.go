@@ -78,6 +78,9 @@ func (a *app) persistPanCredentials() error {
 }
 
 func (a *app) logoutPanProvider(p pan.Provider) {
+	if a.panLogin != nil && a.panLogin.provider == p {
+		a.closePanLoginWindow()
+	}
 	a.panUI.creds.Clear(p)
 	if err := a.persistPanCredentials(); err != nil {
 		a.status = "退出登录保存失败：" + err.Error()
@@ -271,10 +274,11 @@ func (a *app) openPanShare(ref pan.ShareRef) {
 		},
 	}
 	a.title = &titlePage{
-		name:   item.Video.Name,
-		seeds:  []library.Item{item},
-		auto:   false,
-		failed: map[string]string{},
+		name:    item.Video.Name,
+		seeds:   []library.Item{item},
+		pending: item,
+		auto:    false,
+		failed:  map[string]string{},
 	}
 	a.push(routeDetail)
 	originTitle := a.title

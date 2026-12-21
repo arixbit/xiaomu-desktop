@@ -78,6 +78,13 @@ type seekableMediaPlayer interface {
 	Seekable() bool
 }
 
+// cacheRangeMediaPlayer is optionally implemented by mediaPlayer backends (such
+// as mygo-player / libmpv) that expose contiguous buffered time spans in the
+// demuxer cache so the seek bar can render buffered progress.
+type cacheRangeMediaPlayer interface {
+	CachedRanges() []mpvplayer.CacheRange
+}
+
 // advancedMediaPlayer is optionally implemented by mediaPlayer backends (such
 // as mygo-player / libmpv) that expose loop control, typed subtitle/video
 // fine-tuning, arbitrary property getters/setters, and video track metadata.
@@ -158,6 +165,15 @@ func mpvMainPlayerOptions() mpvplayer.Options {
 		Volume:            100,
 		PreventSleep:      &preventSleep,
 		PauseOnLockScreen: &pauseOnLock,
+		ExtraOptions: map[string]string{
+			// Generous forward/backward demuxer cache absorbs upstream jitter
+			// on high-bitrate 4K streams and keeps short backward seeks instant.
+			"cache":                  "yes",
+			"demuxer-max-bytes":      "200MiB",
+			"demuxer-max-back-bytes": "64MiB",
+			"demuxer-readahead-secs": "120",
+			"cache-pause-wait":       "2",
+		},
 	}
 }
 
@@ -228,6 +244,22 @@ func (m *mpvMediaPlayer) Ready() bool {
 	}
 }
 
+func (m *mpvMediaPlayer) firstFrameReady() bool {
+	if m.p.FramesRendered() > 0 {
+		return true
+	}
+	snap := m.p.Snapshot()
+	if snap.VideoWidth > 0 || len(snap.Tracks) == 0 {
+		return false
+	}
+	for _, track := range snap.Tracks {
+		if track.Type == mpvplayer.TrackVideo && track.Selected {
+			return false
+		}
+	}
+	return true // Audio-only media has no video frame to wait for.
+}
+
 func (m *mpvMediaPlayer) Buffering() bool {
 	return m.p.Snapshot().State == mpvplayer.StateBuffering
 }
@@ -254,6 +286,10 @@ func (m *mpvMediaPlayer) Seek(d time.Duration) {
 
 func (m *mpvMediaPlayer) Seekable() bool {
 	return m.p.Snapshot().Seekable
+}
+
+func (m *mpvMediaPlayer) CachedRanges() []mpvplayer.CacheRange {
+	return m.p.Snapshot().CachedRanges
 }
 
 func (m *mpvMediaPlayer) Rate() float64 {

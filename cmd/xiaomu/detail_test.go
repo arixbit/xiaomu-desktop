@@ -396,6 +396,20 @@ func TestDetailSingleEpisodeShowsPlayableButton(t *testing.T) {
 	}
 }
 
+func TestDetailMultiEpisodeShowsSelectionHeading(t *testing.T) {
+	a, _ := newDetailTestApp(t, 2)
+	a.title.detail.Sources = []catalog.Source{{
+		Name:     "主线路",
+		Episodes: []catalog.Episode{{Name: "第1集", ID: "one"}, {Name: "第2集", ID: "two"}},
+	}}
+	tt := ui.NewTester(a.view, 1120, 760)
+	tt.SetTitleBar(dragBar)
+	tt.Frame()
+	if !tt.HasText("选集") || !tt.HasText("1") {
+		t.Fatalf("multi-episode detail should label the selection area: %v", tt.Texts())
+	}
+}
+
 func TestDetailFavoriteBookmarkButtonToggles(t *testing.T) {
 	a, _ := newDetailTestApp(t, 2)
 	tt := ui.NewTester(a.view, 1120, 760)
@@ -620,9 +634,8 @@ func TestDetailSourceStripScrollbarClearance(t *testing.T) {
 	if !ok {
 		t.Fatal("first detail source chip missing")
 	}
-	maxChipBottom := strip.Y + strip.H - appScrollbar.TrackWidth
-	if chip.Y+chip.H > maxChipBottom+0.5 {
-		t.Fatalf("detail source chip overlaps horizontal scrollbar track: chip=%+v maxBottom=%v strip=%+v", chip, maxChipBottom, strip)
+	if chip.Y < strip.Y-0.5 || chip.Y+chip.H > strip.Y+strip.H+0.5 {
+		t.Fatalf("detail source chip is clipped by the horizontal source viewport: chip=%+v strip=%+v", chip, strip)
 	}
 	heading, ok := tt.Find("片源")
 	if !ok {

@@ -31,6 +31,48 @@ func TestImportM3UShowsLiveChannels(t *testing.T) {
 	}
 }
 
+func TestLiveChannelPresentationCleansSourceMetadata(t *testing.T) {
+	channel := iptv.Channel{
+		Name:    "2026-08-27 14:06:22",
+		Group:   "央视",
+		Streams: []iptv.Stream{{URL: "https://example.com/live.m3u8"}},
+	}
+	if got := liveChannelDisplayName(channel.Name); got != "未命名频道" {
+		t.Fatalf("date-only channel name = %q, want 未命名频道", got)
+	}
+	if got := liveChannelMeta(channel, "央视"); got != "1 条线路" {
+		t.Fatalf("selected group metadata = %q, want only line count", got)
+	}
+	if got := liveChannelMeta(channel, "其他"); got != "央视 · 1 条线路" {
+		t.Fatalf("unselected group metadata = %q", got)
+	}
+}
+
+func TestLiveUnsupportedChannelKeepsCurrentPlaybackState(t *testing.T) {
+	a := &app{}
+	t.Cleanup(a.close)
+	a.open = func(string) (*ui.VideoPlayer, error) { return ui.NewVideoPlayer(&stillVideo{}) }
+	a.live.channels = []iptv.Channel{
+		{Name: "频道甲", Streams: []iptv.Stream{
+			{URL: "https://example.com/a.m3u8"}, {URL: "https://example.com/a-backup.m3u8"},
+		}},
+		{Name: "频道乙", Streams: []iptv.Stream{
+			{URL: "ftp://example.com/b"}, {URL: "ftp://example.com/b-backup"},
+		}},
+	}
+	a.playLiveChannel(0, 0)
+	original := a.player
+	if original == nil {
+		t.Fatal("the original live channel did not open")
+	}
+
+	a.playLiveChannel(1, 0)
+	if a.player != original || a.nowPlayingTitle() != "频道甲" || a.live.playingStream != 0 || a.live.attempts != 1 {
+		t.Fatalf("unsupported switch left same player=%t, channel=%q, stream=%d, attempts=%d",
+			a.player == original, a.nowPlayingTitle(), a.live.playingStream, a.live.attempts)
+	}
+}
+
 func TestLiveImportPlaybackAndChannelControls(t *testing.T) {
 	var mediaRequests []string
 	var requestsMu sync.Mutex

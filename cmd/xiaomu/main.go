@@ -24,18 +24,28 @@ import (
 // real process and uses mygo-player (macOS & Windows amd64/arm64) with system
 // video.OpenURL fallback; tests replace open or openMPV.
 type app struct {
-	window  *mygo.Window
-	rawURL  string
-	referer string
-	ua      string
-	status  string
-	player  mediaPlayer
-	proxy   *proxy.Proxy
-	open    func(string) (*ui.VideoPlayer, error)
-	openMPV func(string, mpvplayer.OpenOptions) (mediaPlayer, error)
+	window *mygo.Window
+	// windowReady is set when WhenReady assigns the real window.
+	// Tests assign a zero mygo.Window instead; MyGo window methods
+	// wait on the event loop, which never runs headless, so code
+	// that touches the native window must check this first.
+	windowReady bool
+	rawURL      string
+	referer     string
+	ua          string
+	status      string
+	player      mediaPlayer
+	proxy       *proxy.Proxy
+	open        func(string) (*ui.VideoPlayer, error)
+	openMPV     func(string, mpvplayer.OpenOptions) (mediaPlayer, error)
 
 	proxySession  string
 	panUI         panUIState
+	media         mediaServerUI
+	smb           smbUI
+	webdav        webDAVUI
+	openList      openListUI
+	privateSearch privateSearchUI
 	panLogin      *panLoginSession
 	startPanLogin func(pan.Provider, func())
 
@@ -48,6 +58,8 @@ type app struct {
 	openLocal        func(string) (*ui.VideoPlayer, error)
 	pickLocalFile    func() ([]string, error)
 	pickSubtitleFile func() ([]string, error)
+	copyShareImage   func([]byte) error
+	saveShareFile    func(defaultName string) (string, error)
 	fileDialogOpen   bool
 	addRecent        func(string) error
 	notify           func(id, title, body string)
@@ -72,9 +84,11 @@ type app struct {
 	title             *titlePage
 	library           libraryBrowser
 	discovery         discoveryBrowser
+	doubanCategory    doubanCategoryBrowser
 	live              liveBrowser
 	history           historyStore
 	localPoster       localPosterState
+	share             shareState
 	localFileChecks   map[string]localFileCheck
 	favorites         favoriteStore
 	searchHistory     searchHistoryStore
@@ -85,6 +99,7 @@ type app struct {
 	showFailedSites   bool
 	homeResumeIdx     int
 	homeResumeDir     int
+	homeResumeCheck   string
 	sourcesTab        int
 	sourcesSiteFilter int
 	speedTest         sourceSpeedTest
@@ -94,8 +109,10 @@ type app struct {
 	skipPlayback      seriesSkipPlayback
 	focusSearchGrid   bool
 	preferences       playerPreferences
+	sidebarCollapsed  bool
 	danmaku           danmakuState
 	preferencesPath   string
+	prefsReadErr      error
 	sourcePath        string
 	sourceProfiles    savedSource
 	playbackWait      playbackWait
@@ -107,9 +124,13 @@ type app struct {
 	linkAdvanced      bool
 	linkErr           string
 	closed            bool
-	persist           bool
-	dispatch          func(func())
-	availableUpdate   string
+	// quitting is set by OnBeforeQuit and cleared by OnQuitCanceled, so
+	// the macOS close-to-hide intercept lets a real quit close the
+	// window and run the cleanup in close.
+	quitting        bool
+	persist         bool
+	dispatch        func(func())
+	availableUpdate string
 
 	toast     toastFeedback
 	armed     armedConfirmState
@@ -122,13 +143,36 @@ type app struct {
 	playingDirectLive bool
 	// playingFile is set for a local file opened from the file manager; playingName
 	// is that file's name, shown in the header and Now Playing.
-	playingFile       bool
-	playingFilePath   string
-	playingName       string
+	playingFile         bool
+	playingFilePath     string
+	playingName         string
+	playingMedia        bool
+	playingMediaServer  string
+	playingMediaUser    string
+	playingMediaItem    string
+	playingMediaName    string
+	playingMediaEpisode string
+	playingMediaPic     string
+	playingMediaOrigin  string
+	mediaPlayback       mediaPlaybackState
+	playingSMB          bool
+	playingSMBToken     string
+	playingSMBServer    string
+	playingSMBPath      string
+	playingSMBFile      string
+	playingSMBName      string
+	playingSMBEpisode   string
+	playingSMBOrigin    string
+	playingSMBPic       string
+	smbPlayback         smbPlaybackState
+
+	playingOpenListServer string
+
 	localPlaylist     []string
 	localPlaylistIdx  int
 	playingSource     string
 	playingEpisode    string
+	episodeOpening    *episodeOpening
 	playingSourceIdx  int
 	playingEpisodeIdx int
 	playingStreams    []catalog.Stream
@@ -139,10 +183,14 @@ type app struct {
 
 	// speedBytes/speedAt/speedText are the last throughput sample
 	// taken from the proxy: the bytes served then, when, and the
-	// text the player shows for the rate since.
+	// text the player shows for the rate since. speedLastLive*
+	// briefly holds the last non-zero rate for the header indicator
+	// so bursty segment fetches do not flicker on and off.
 	speedBytes          int64
 	speedAt             time.Time
 	speedText           string
+	speedLastLiveText   string
+	speedLastLiveAt     time.Time
 	panelSource         int
 	panelChoice         *playerSourceChoice
 	panelOpen           bool
@@ -169,6 +217,7 @@ type app struct {
 
 func (a *app) view(c *ui.Context) {
 	a.marquee.beginFrame()
+	defer a.discovery.posters.endFrame()
 	defer a.observeNowPlaying()
 	defer a.syncPlaybackPower(time.Now())
 	a.handleKeyboard(c)
@@ -205,6 +254,10 @@ func (a *app) play() {
 }
 
 func (a *app) closeCurrentPlayer() {
+	a.closeShareDialog()
+	a.episodeOpening = nil
+	a.clearWebDAVPlayback()
+	a.playingOpenListServer = ""
 	a.resetSeekPreview()
 	a.stopDanmaku()
 	a.cancelJob(jobSubtitle)
@@ -229,6 +282,8 @@ func (a *app) adoptPlayer(p mediaPlayer) {
 	// neutral until the first sample a second later.
 	a.speedAt = time.Time{}
 	a.speedText = "—"
+	a.speedLastLiveText = ""
+	a.speedLastLiveAt = time.Time{}
 	a.resumeAt, a.lastPosition = 0, 0
 	a.resumeIssued = false
 	a.panelOpen, a.panelTouched, a.panelSource = false, false, -1
@@ -250,6 +305,8 @@ func (a *app) adoptPlayer(p mediaPlayer) {
 	a.playingFile = false
 	a.playingFilePath = ""
 	a.playingName = ""
+	a.clearPlayingMedia()
+	a.clearPlayingSMB()
 	a.localPlaylist = nil
 	a.localPlaylistIdx = -1
 	a.playingSource, a.playingEpisode = "", ""
@@ -445,7 +502,7 @@ func (a *app) openPlaybackURL(raw string, headers map[string]string, keepCurrent
 			a.proxySession = ""
 			oldSession = ""
 		}
-		p.SetHeaders(headers)
+		p.SetHeadersFor(raw, headers)
 		localURL = p.Wrap(raw)
 	}
 	player, err := a.openMediaURL(localURL)
@@ -459,7 +516,7 @@ func (a *app) openPlaybackURL(raw string, headers map[string]string, keepCurrent
 	}
 	a.adoptPlayer(player)
 	if keepCurrent {
-		p.SetHeaders(headers)
+		p.SetHeadersFor(raw, headers)
 	}
 	if oldSession != "" && oldSession != sessID {
 		p.RemoveSession(oldSession)
@@ -482,6 +539,88 @@ func playbackHeaders(referer, ua string) map[string]string {
 	return h
 }
 
+// shouldHideOnClose reports whether closing the main window hides it
+// instead of closing: macOS keeps the app running with no window, but a
+// quit in progress must let the window close so the cleanup in close
+// runs and the process can exit.
+func shouldHideOnClose(goos string, quitting bool) bool {
+	return goos == "darwin" && !quitting
+}
+
+// shouldShowOnActivate reports whether re-activating the app (a Dock
+// icon click on macOS) brings the main window back: only when no window
+// is visible, which is the state close-to-hide leaves behind.
+func shouldShowOnActivate(goos string, hasVisibleWindows bool) bool {
+	return goos == "darwin" && !hasVisibleWindows
+}
+
+// showMainWindow brings the main window forward: Restore un-minimizes
+// it and Show shows and focuses it. A hidden window (macOS
+// close-to-hide) comes back with its page and state intact. Without
+// a real window (headless tests assign a zero Window) it is a no-op:
+// Restore and Show wait on the MyGo event loop, which never runs
+// there, so calling them would block forever.
+func (a *app) showMainWindow() {
+	if w := a.window; w != nil && a.windowReady {
+		w.Restore()
+		w.Show()
+	}
+}
+
+// pauseForWindowHide pauses playback and saves progress when the main
+// window hides instead of closing (macOS). The player and page state
+// stay, so showing the window again resumes where playback left off;
+// only the sound stops.
+func (a *app) pauseForWindowHide() {
+	if a.player != nil {
+		if a.player.Playing() {
+			a.player.Pause()
+		}
+		// Persist the current position once playback and any resume seek settle.
+		if a.player.Ready() && a.player.Err() == nil && a.playFailure == nil &&
+			a.resumeAt == 0 && !a.autoNextPending {
+			a.recordHistory(a.player, time.Now())
+		}
+	}
+	a.flushHistory()
+	a.syncNowPlayingState()
+}
+
+type startupData struct {
+	ready   sync.WaitGroup
+	sources startupSources
+	shares  startupSMB
+}
+
+// Decode the two potentially large local caches while MyGo starts. Neither
+// reader touches the window or starts network work.
+func preloadStartup() *startupData {
+	data := &startupData{}
+	data.ready.Go(func() { data.sources = readStartupSources(savedSourcePath()) })
+	data.ready.Go(func() { data.shares = readStartupSMB("") })
+	return data
+}
+
+func (a *app) restoreStartup(data *startupData) {
+	a.initDiscovery()
+	a.restoreHistory()
+	a.restoreFavorites()
+	a.restoreLiveState()
+	a.restoreSearchHistory()
+	a.restoreLatency()
+	a.restoreSiteHealth()
+	a.restorePreferences()
+	a.restoreSeriesSkips()
+	a.restoreSourceMemory()
+	a.restorePanCredentials()
+	a.restoreMediaServers()
+	data.ready.Wait()
+	a.applyStartupSMB(data.shares)
+	a.restoreWebDAV()
+	a.restoreOpenList()
+	a.applyStartupSources(data.sources)
+}
+
 func main() {
 	// One instance only, before touching any state: a file opened with
 	// the app, or a xiaomu:// link clicked, while xiaomu runs must reach
@@ -491,6 +630,7 @@ func main() {
 	if !mygo.App.RequestSingleInstanceLock() {
 		return
 	}
+	startup := preloadStartup()
 	// Xiaomu always uses a unified cinema dark appearance across all pages,
 	// regardless of the OS light/dark setting.
 	mygo.Theme.SetSource(mygo.ThemeDark)
@@ -517,9 +657,18 @@ func main() {
 	mygo.App.OnSecondInstance(func(args []string, workingDir string) {
 		// The forwarded file or link reaches OnOpenFile/OnOpenURL
 		// after this; bring the window forward first.
-		if w := a.window; w != nil {
-			w.Restore()
-			w.Focus()
+		a.showMainWindow()
+	})
+	// macOS close-to-hide: a quit closes every window through OnClose,
+	// so track it here — set before the windows close, cleared if the
+	// quit is canceled — and let the window close for real while it
+	// runs. Clicking the Dock icon with no visible window brings the
+	// hidden main window back.
+	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) { a.quitting = true })
+	mygo.App.OnQuitCanceled(func() { a.quitting = false })
+	mygo.App.OnActivate(func(hasVisibleWindows bool) {
+		if shouldShowOnActivate(runtime.GOOS, hasVisibleWindows) {
+			a.showMainWindow()
 		}
 	})
 	mygo.NowPlaying.OnCommand(func(cmd mygo.MediaCommand, position time.Duration) {
@@ -551,25 +700,17 @@ func main() {
 			Content:         ui.View(a.view),
 		})
 		a.window = win
+		a.windowReady = true
 		a.dispatch = win.Update
 		a.watchUpdates()
+		// MyGo can show the window on its first native query or update.
+		a.restoreStartup(startup)
 		if runtime.GOOS == "windows" {
 			// The content under the caption buttons always has a dark background.
 			win.SetWindowButtonsTheme(mygo.ThemeDark)
 			fitMainWindow(win)
 			win.OnUnmaximize(func() { win.Update(func() { fitMainWindow(win) }) })
 		}
-		a.initDiscovery()
-		a.restoreHistory()
-		a.restoreFavorites()
-		a.restoreLiveState()
-		a.restoreSearchHistory()
-		a.restoreLatency()
-		a.restoreSiteHealth()
-		a.restorePreferences()
-		a.restoreSeriesSkips()
-		a.restoreSourceMemory()
-		a.restorePanCredentials()
 		a.setFullScreen(win.IsFullScreen())
 		win.OnFileDrop(func(e *mygo.FileDropEvent) {
 			if e == nil || len(e.Paths) == 0 {
@@ -591,10 +732,25 @@ func main() {
 				}
 			})
 		})
-		a.restoreSavedSource()
 		// Library actions wait separately for the asynchronous restore.
 		a.drainPending()
 		win.OnClosed(a.close)
+		// macOS: Cmd+W, the red button and the Close menu item hide
+		// the window and keep the app in the Dock instead of
+		// quitting; the heavy cleanup in close runs only on a real
+		// quit (Cmd+Q), which OnBeforeQuit marks above. Playback
+		// pauses and saves progress on hide so no sound plays on
+		// in the background.
+		win.OnClose(func(e *mygo.CloseEvent) {
+			if !shouldHideOnClose(runtime.GOOS, a.quitting) {
+				return
+			}
+			e.PreventDefault()
+			win.Update(func() {
+				a.pauseForWindowHide()
+				win.Hide()
+			})
+		})
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)

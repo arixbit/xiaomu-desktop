@@ -389,6 +389,13 @@ func buildClientTrace(state *traceState) *httptrace.ClientTrace {
 	}
 }
 
+type withoutTracingKey struct{}
+
+// WithoutTracing keeps private request metadata out of slow-request logs.
+func WithoutTracing(ctx context.Context) context.Context {
+	return context.WithValue(ctx, withoutTracingKey{}, true)
+}
+
 // RoundTrip executes req with httptrace hooks attached and tracks body transfer
 // completion so slow logs cover the full lifecycle including response streaming.
 func (t *TracingRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -396,10 +403,13 @@ func (t *TracingRoundTripper) RoundTrip(req *http.Request) (*http.Response, erro
 	if base == nil {
 		base = SharedRoundTripper()
 	}
+	ctx := req.Context()
+	if ctx.Value(withoutTracingKey{}) != nil {
+		return base.RoundTrip(req)
+	}
 	state := &traceState{reqStart: time.Now()}
 	trace := buildClientTrace(state)
 
-	ctx := req.Context()
 	tracedReq := req.WithContext(httptrace.WithClientTrace(ctx, trace))
 	resp, err := base.RoundTrip(tracedReq)
 	headersDone := time.Now()

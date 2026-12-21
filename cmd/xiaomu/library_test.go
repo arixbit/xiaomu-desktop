@@ -17,6 +17,27 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestLibraryHomeHealthIgnoresAdmissionTimeout(t *testing.T) {
+	a := &app{}
+	entry := library.Entry{
+		Config: &config.Config{URL: "https://example.com/config"},
+		Site:   config.Site{Key: "healthy", API: "https://example.com/api"},
+	}
+	event := library.Event{
+		Result: &library.Result{Target: library.Target{Entry: entry, Page: 1}},
+		Err:    context.DeadlineExceeded,
+	}
+	a.applyLibraryEvents(&a.library.feed, []library.Event{event})
+	if a.isSiteFailed(entry.Key()) {
+		t.Error("home admission timeout marked the source unhealthy")
+	}
+	event.Duration = time.Second
+	a.applyLibraryEvents(&a.library.feed, []library.Event{event})
+	if !a.isSiteFailed(entry.Key()) {
+		t.Error("home source timeout did not mark the source unhealthy")
+	}
+}
+
 func TestLibraryItemRankPrefersDoubanHotTitles(t *testing.T) {
 	hot := map[string]bool{titleKey("热播片"): true}
 	hotCSP := library.Item{Entry: library.Entry{Site: config.Site{Kind: config.KindCSP}}, Video: catalog.Video{Name: "热播片"}}
@@ -298,16 +319,14 @@ func TestLibraryReloadRetriesFailedSourcesAndRefreshesResults(t *testing.T) {
 	}
 	recovered.Store(true)
 	tt := ui.NewTester(a.view, 960, 640)
-	if err := tt.Click("重新加载"); err != nil {
+	if err := tt.Click("重试全部站点"); err != nil {
 		t.Fatal(err)
 	}
 	if len(search.items) != 2 || good.Load() != 2 || flaky.Load() != 2 || search.progress.Cooling != 0 {
 		t.Fatalf("manual reload: good=%d flaky=%d progress=%+v", good.Load(), flaky.Load(), search.progress)
 	}
-	for _, item := range search.items {
-		if !strings.HasSuffix(item.Video.Name, "-2") {
-			t.Fatalf("reload kept old results: %+v", item.Video)
-		}
+	if !strings.HasSuffix(search.items[0].Video.Name, "-1") || !strings.HasSuffix(search.items[1].Video.Name, "-2") {
+		t.Fatalf("retry should retain the first result and append the recovered site: %+v", search.items)
 	}
 }
 

@@ -91,6 +91,7 @@ type playerOverlayState struct {
 	hideAt             time.Time
 	pointerX, pointerY float32
 	pointerOver        bool
+	pointerElement     uint64
 	keepVisible        bool
 }
 
@@ -327,21 +328,45 @@ func computePlayerStageLayout(
 	}
 }
 
-func (a *app) playerOverlaysVisible(c *ui.Context, screen ui.Element) bool {
-	// PointerPosition makes the element consume presses, which prevents
-	// DragWindow from handing them to the system. Only fullscreen needs pointer
-	// tracking: windowed controls are always visible and must remain draggable.
-	if !a.fullScreen {
-		a.playerOverlay.keepVisible = false
-		return true
+func (a *app) notePlayerPointerActivity(now time.Time) {
+	a.playerOverlay.hideAt = now.Add(playerOverlayIdle)
+}
+
+func (a *app) trackPlayerOverlayElement(c *ui.Context, el ui.Element) {
+	if a.fullScreen {
+		return
+	}
+	x, y, over := el.PointerPosition()
+	if !over {
+		return
 	}
 	s := &a.playerOverlay
-	x, y, over := screen.PointerPosition()
+	id := el.ID()
+	if s.pointerElement != id || !s.pointerOver || x != s.pointerX || y != s.pointerY {
+		s.hideAt = c.Now().Add(playerOverlayIdle)
+	}
+	s.pointerX, s.pointerY = x, y
+	s.pointerOver = true
+	s.pointerElement = id
+}
+
+func (a *app) playerOverlaysVisible(c *ui.Context, screen ui.Element) bool {
+	s := &a.playerOverlay
 	now := c.Now()
-	if s.hideAt.IsZero() || s.keepVisible || a.playerPopovers.anyOpen() || over && (!s.pointerOver || x != s.pointerX || y != s.pointerY) {
+	if a.fullScreen {
+		x, y, over := screen.PointerPosition()
+		moved := s.pointerElement != screen.ID() || s.pointerOver != over || over && (x != s.pointerX || y != s.pointerY)
+		if s.hideAt.IsZero() || s.keepVisible || a.playerPopovers.anyOpen() || a.share.open || moved {
+			s.hideAt = now.Add(playerOverlayIdle)
+		}
+		s.pointerX, s.pointerY, s.pointerOver = x, y, over
+		s.pointerElement = screen.ID()
+	} else if s.hideAt.IsZero() || s.keepVisible || a.playerPopovers.anyOpen() || a.share.open {
+		// Windowed pointer movement is tracked by the video, header, controls,
+		// and the non-interactive background handler below. Keeping the
+		// DragWindow element free of PointerPosition preserves native dragging.
 		s.hideAt = now.Add(playerOverlayIdle)
 	}
-	s.pointerX, s.pointerY, s.pointerOver = x, y, over
 	s.keepVisible = false
 	if now.Before(s.hideAt) {
 		c.After(s.hideAt.Sub(now))
@@ -360,6 +385,13 @@ func (a *app) playerScreen(c *ui.Context) {
 	}
 	a.trackPlayback(c, p)
 	a.checkPlayback(c, p)
+	// Recovery can start another episode's player before this frame continues.
+	p = a.player
+	if p == nil {
+		a.shell(c)
+		return
+	}
+	a.finishEpisodeOpening(p)
 	a.checkSleepTimer(c, p)
 	a.advanceEpisode(p, c.Now())
 	if !a.episodeEnd.since.IsZero() {
@@ -387,6 +419,12 @@ func (a *app) playerScreen(c *ui.Context) {
 			if ev.Kind == ui.InputKeyDown {
 				a.playerPointer.clickAt = time.Time{}
 			}
+		}).HandleInput(func(ev ui.InputEvent) bool {
+			if ev.Kind == ui.InputPointerMove && ev.Button < 0 {
+				a.notePlayerPointerActivity(ev.Time)
+				return true
+			}
+			return false
 		})
 		if !a.fullScreen && dragStripHeight(c) > 0 {
 			screen.DragWindow().Label("拖动窗口（播放页空白）")
@@ -443,6 +481,11 @@ func (a *app) playerScreen(c *ui.Context) {
 				a.panelLastEpisodeKey = localKey
 				a.panelRevealEpisode = true
 			}
+		} else if a.hasMediaSeries() || a.hasSMBSeries() {
+			if showPanel && !a.panelWasShown {
+				a.panelRevealEpisode = true
+			}
+			a.panelWasShown = showPanel
 		}
 		if !showControls && !a.playerExtra.miniMode {
 			screen.Cursor(ui.CursorNone)
@@ -588,6 +631,7 @@ func (a *app) playerScreen(c *ui.Context) {
 		a.danmakuDialog(c)
 		a.subtitleDialog(c, p)
 		a.panAuthPromptDialog(c)
+		a.shareDialog(c)
 	})
 }
 
@@ -728,7 +772,8 @@ func (a *app) playerHeader(c *ui.Context, hasEpisodes, compact bool, floatingRec
 	name := "直链播放"
 	if !a.playingDirect && a.title != nil {
 		name = a.title.name
-		if a.playingEpisode != "" {
+		opening := a.pendingEpisodeOpening()
+		if a.playingEpisode != "" && (opening == nil || opening.player == nil) {
 			name += " · " + a.playingEpisode
 		}
 	}
@@ -743,7 +788,7 @@ func (a *app) playerHeader(c *ui.Context, hasEpisodes, compact bool, floatingRec
 			}
 		}
 	}
-	if a.playingFile {
+	if a.playingFile || a.playingMedia || a.playingSMB || (a.playingDirect && a.playingName != "") {
 		name = a.playingName
 	}
 
@@ -766,6 +811,7 @@ func (a *app) playerHeader(c *ui.Context, hasEpisodes, compact bool, floatingRec
 		left := max(float32(88), c.TitleBar().Left+14)
 		row.Top(top).Left(left).Right(16).Gap(10)
 	}
+	a.trackPlayerOverlayElement(c, row)
 	pillRadius := barH / 2
 	row.Children(func() {
 		backBtn := ui.ButtonBase(c.Key("player-back")).Size(barH, barH).Center().
@@ -792,23 +838,52 @@ func (a *app) playerHeader(c *ui.Context, hasEpisodes, compact bool, floatingRec
 		title := ui.Row(c).Height(barH).Padding(0, titlePadX).AlignItems(ui.Center).Grow(1).MinWidth(0)
 		if floatingRect != nil {
 			stylePlayerFloatingPill(c, title, pillRadius, false)
-		} else {
-			title.Radius(20).Material(glass.Glass{Style: glass.Clear})
 		}
 		if dragStripHeight(c) > 0 {
 			title.DragWindow().Label("拖动窗口")
 		}
+		winW, _ := c.Size()
+		hideHeaderSpeed := narrowHeader || (floatingRect == nil && winW > 0 && winW < 480)
 		title.Children(func() {
-			ui.Text(c, name).SingleLine().TextColor(playerText).TextShadow(0, 1, 4, playerInk).ContentTransition(ctReplace)
-			if badge := a.sleepTimerBadge(c.Now()); badge != "" {
-				ui.Text(c.Key("sleep-badge"), " · "+badge).FontSize(12).FontFeatures("tnum").SingleLine().
-					TextColor(ui.RGB(255, 198, 130)).ContentTransition(ctCountdown).Transition(transMicroBadge)
-			}
-			if a.playerExtra.loop {
-				ui.Text(c.Key("loop-badge"), " · 循环").FontSize(12).SingleLine().
-					TextColor(ui.RGB(142, 230, 178)).Transition(transMicroBadge)
+			ui.Row(c).Grow(1).MinWidth(0).Clip().AlignItems(ui.Center).Children(func() {
+				ui.Text(c, name).SingleLine().TextColor(playerText).TextShadow(0, 1, 4, playerInk).ContentTransition(ctReplace)
+				if badge := a.sleepTimerBadge(c.Now()); badge != "" {
+					ui.Text(c.Key("sleep-badge"), " · "+badge).FontSize(12).FontFeatures("tnum").SingleLine().
+						TextColor(ui.RGB(255, 198, 130)).ContentTransition(ctCountdown).Transition(transMicroBadge)
+				}
+				if a.playerExtra.loop {
+					ui.Text(c.Key("loop-badge"), " · 循环").FontSize(12).SingleLine().
+						TextColor(ui.RGB(142, 230, 178)).Transition(transMicroBadge)
+				}
+			})
+			if !hideHeaderSpeed && !a.playingFile && !a.playingDirectMPV && !a.showingBufferingCenter(a.player) {
+				if speed := a.headerPlaybackSpeed(c); speed != "" {
+					ui.Text(c.Key("header-speed"), speed).FontSize(11.5).FontFeatures("tnum").
+						TextColor(ui.RGBA(248, 249, 255, 0.68)).TextShadow(0, 1, 4, playerInk).
+						SingleLine().Shrink(0).Margin(0, 0, 0, 12).ContentTransition(ctNumeric).PassThrough()
+				}
 			}
 		})
+
+		if a.canShareInPlayer() && !narrowHeader {
+			shareBtn := ui.ButtonBase(c.Key("player-share")).Size(barH, barH).Center().
+				Cursor(ui.CursorPointer).Label("分享")
+			playerHeaderTooltip(c, shareBtn, "分享卡片", ui.AnchorBottom, ui.AnchorTop)
+			if floatingRect != nil {
+				stylePlayerFloatingPill(c, shareBtn, pillRadius, true)
+			} else {
+				shareBtn.Radius(18).Material(glass.Glass{Style: glass.Regular, Interactive: true}).
+					Border(1, ui.RGBA(255, 255, 255, 0.14))
+			}
+			applyPressPose(shareBtn)
+			shareBtn.Children(func() {
+				ui.Icon(c, iconShare).Size(15, 15).TextColor(playerText).PassThrough()
+			})
+			if shareBtn.Clicked() {
+				a.closePlayerPopovers()
+				a.openPlayerShareDialog()
+			}
+		}
 
 		toolBtnSize := barH - 6
 		toolsPill := ui.Row(c).Height(barH).Padding(0, 3).Gap(2).AlignItems(ui.Center).Shrink(0)
@@ -916,12 +991,29 @@ func (a *app) playerHeader(c *ui.Context, hasEpisodes, compact bool, floatingRec
 	})
 }
 
+// showingBufferingCenter reports whether the player should display the
+// centered breathing dots + download speed overlay rather than the top
+// status pill or the header speed readout.
+func (a *app) showingBufferingCenter(p mediaPlayer) bool {
+	if p == nil || a.hasPlayerFailureOverlay(p) || a.running(jobPlay) || p.Err() != nil {
+		return false
+	}
+	if !p.Ready() && a.isLiveStream() && time.Since(a.live.started) >= 15*time.Second {
+		return false
+	}
+	opening := a.pendingEpisodeOpening()
+	if opening != nil {
+		return opening.player == p
+	}
+	return !p.Ready() || p.Buffering()
+}
+
 func (a *app) playerState(c *ui.Context, p mediaPlayer, availW, availH, safeTop, safeBottom, safeLeft, safeRight float32) {
 	a.syncToastState(c, a.busy())
 	message := ""
 	dismissible := false
-	switch {
-	case a.hasPlayerFailureOverlay(p):
+	opening := a.pendingEpisodeOpening()
+	if a.hasPlayerFailureOverlay(p) {
 		var err error
 		if a.playFailure != nil {
 			err = a.playFailure.err
@@ -930,17 +1022,29 @@ func (a *app) playerState(c *ui.Context, p mediaPlayer, availW, availH, safeTop,
 		}
 		a.playerFailureOverlay(c, p, err, availW, availH, safeTop, safeBottom, safeLeft, safeRight)
 		return
+	}
+	// Buffering and first load (including an adopted episode/source open
+	// waiting on its first frame or resume seek) show breathing dots +
+	// download speed at screen center instead of the top pill (issue #116).
+	// Background resolution while the previous episode stays on screen
+	// (opening.player == nil) keeps the top pill, and a live stream still
+	// unready after 15s keeps the pill with its status text.
+	if a.showingBufferingCenter(p) {
+		a.playerBufferingCenter(c)
+		return
+	}
+	liveLongLoad := !p.Ready() && a.isLiveStream() && time.Since(a.live.started) >= 15*time.Second
+	switch {
+	case opening != nil:
+		message = opening.message()
 	case a.running(jobPlay):
 		message = a.status
 	case p.Err() != nil:
 		message = "播放失败：" + p.Err().Error()
 	case !p.Ready():
-		message = "正在加载视频…"
-		if a.isLiveStream() && time.Since(a.live.started) >= 15*time.Second {
-			message = a.status
-		}
-	case p.Buffering():
-		message = "正在缓冲…"
+		// Only the live long-load reaches here; other loading states
+		// returned above with the center overlay.
+		message = a.status
 	case a.status != "" && a.status != "正在播放":
 		message = a.status
 		dismissible = a.toast.ttl == 0
@@ -949,7 +1053,7 @@ func (a *app) playerState(c *ui.Context, p mediaPlayer, availW, availH, safeTop,
 		return
 	}
 	top := float32(84)
-	loadingState := a.running(jobPlay) || (!p.Ready() && p.Err() == nil) || p.Buffering()
+	loadingState := opening != nil || a.running(jobPlay) || liveLongLoad
 	ui.Row(c).Key("player-state-pill").Absolute().Top(top).Left(24).Right(24).Center().Transition(transOSD).Children(func() {
 		ui.Row(c).Padding(9, 14).Gap(10).Radius(14).MaxWidth(640).AlignItems(ui.Center).
 			Material(glass.Glass{Style: glass.Regular}).TextColor(playerText).Children(func() {
@@ -966,11 +1070,35 @@ func (a *app) playerState(c *ui.Context, p mediaPlayer, availW, availH, safeTop,
 	})
 }
 
+// playerBufferingCenter is the buffering/first-load overlay: breathing
+// dots at screen center with the download speed below them (network
+// playback only; a fixed-height slot keeps the dots from shifting while
+// hiding the text whenever there is no active throughput). No text label,
+// clicks pass through.
+func (a *app) playerBufferingCenter(c *ui.Context) {
+	ui.Column(c.Key("player-buffering-center")).Absolute().
+		Top(0).Left(0).Right(0).Bottom(0).Label("缓冲加载指示").
+		Justify(ui.Center).AlignItems(ui.Center).Gap(16).
+		PassThrough().Transition(transOSD).Children(func() {
+		bufferingDots(c)
+		if !a.playingFile && !a.playingDirectMPV {
+			speed := a.playbackSpeed(c)
+			ui.Row(c.Key("buffering-speed-slot")).Height(20).Center().PassThrough().Children(func() {
+				if speed != "" && speed != "—" {
+					ui.Text(c, speed).FontSize(15).FontFeatures("tnum").
+						TextColor(playerText).TextShadow(0, 1, 8, playerInk).
+						SingleLine().ContentTransition(ctNumeric).PassThrough()
+				}
+			})
+		}
+	})
+}
+
 func (a *app) hasUsefulPlayerPanel() bool {
 	if a.playingLive {
 		return len(a.live.channels) > 1 || a.activeEPGURL() != ""
 	}
-	if a.hasLocalPlaylist() {
+	if a.hasLocalPlaylist() || a.hasMediaSeries() || a.hasSMBSeries() {
 		return true
 	}
 	if !a.hasEpisodes() {
@@ -1113,50 +1241,41 @@ func (a *app) playerControls(c *ui.Context, p mediaPlayer, hasEpisodes, compact 
 
 	buildDockBody := func() {
 		duration := p.Duration()
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.End).Children(func() {
-			switch {
-			case a.isLiveStream():
-				ui.Row(c).Grow(1).Height(20).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Box(c.Key("live-onair-dot")).Size(7, 7).Radius(4).Background(ui.RGB(239, 68, 68)).PassThrough()
-					ui.Text(c, "直播").FontSize(12).SingleLine()
-				})
-			case duration > 0:
-				clockW := float32(38)
-				if duration >= 10*time.Hour {
-					clockW = 62
-				} else if duration >= time.Hour {
-					clockW = 54
+		w, h := p.Size()
+		if a.isLiveStream() || duration > 0 || (w > 0 && h > 0) {
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.End).Children(func() {
+				switch {
+				case a.isLiveStream():
+					ui.Row(c).Grow(1).Height(20).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Box(c.Key("live-onair-dot")).Size(7, 7).Radius(4).Background(ui.RGB(239, 68, 68)).PassThrough()
+						ui.Text(c, "直播").FontSize(12).SingleLine()
+					})
+				case duration > 0:
+					clockW := float32(38)
+					if duration >= 10*time.Hour {
+						clockW = 62
+					} else if duration >= time.Hour {
+						clockW = 54
+					}
+					ui.Row(c).Width(clockW).Height(20).Justify(ui.End).AlignItems(ui.Center).Shrink(0).Children(func() {
+						ui.Text(c, playerClock(p.Position())).FontSize(12).FontFeatures("tnum").
+							TextColor(ui.RGBA(248, 249, 255, 0.88)).SingleLine().ContentTransition(ctNumeric)
+					})
+					a.playerSeekBar(c, p, duration)
+					ui.Row(c).Height(20).AlignItems(ui.Center).Shrink(0).Children(func() {
+						ui.Text(c, playerClock(duration)).FontSize(12).FontFeatures("tnum").
+							TextColor(ui.RGBA(248, 249, 255, 0.78)).SingleLine().ContentTransition(ctNumeric)
+					})
+				default:
+					ui.Spacer(c)
 				}
-				ui.Row(c).Width(clockW).Height(20).Justify(ui.End).AlignItems(ui.Center).Shrink(0).Children(func() {
-					ui.Text(c, playerClock(p.Position())).FontSize(12).FontFeatures("tnum").
-						TextColor(ui.RGBA(248, 249, 255, 0.88)).SingleLine().ContentTransition(ctNumeric)
-				})
-				a.playerSeekBar(c, p, duration)
-				ui.Row(c).Height(20).AlignItems(ui.Center).Shrink(0).Children(func() {
-					ui.Text(c, playerClock(duration)).FontSize(12).FontFeatures("tnum").
-						TextColor(ui.RGBA(248, 249, 255, 0.78)).SingleLine().ContentTransition(ctNumeric)
-				})
-			default:
-				ui.Row(c).Grow(1).Height(20).Gap(6).AlignItems(ui.Center).Children(func() {
-					loadingIndicator(c, 11, ui.RGBA(248, 249, 255, 0.72))
-					ui.Text(c, "加载中…").FontSize(12).TextColor(ui.RGBA(248, 249, 255, 0.72)).SingleLine()
-				})
-			}
-			w, h := p.Size()
-			if w > 0 && h > 0 {
-				ui.Row(c).Height(20).AlignItems(ui.Center).Children(func() {
-					a.resolutionBadgeButton(c, w, h)
-				})
-			}
-			if !a.playingFile && !a.playingDirectMPV {
-				if speed := a.playbackSpeed(c); speed != "" && speed != "—" {
+				if w > 0 && h > 0 {
 					ui.Row(c).Height(20).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "↓ "+speed).FontSize(11).FontFeatures("tnum").
-							TextColor(ui.RGBA(248, 249, 255, 0.68)).SingleLine().ContentTransition(ctNumeric)
+						a.resolutionBadgeButton(c, w, h)
 					})
 				}
-			}
-		})
+			})
+		}
 		ui.Row(c).FillWidth().Wrap().Gap(transportGap).AlignItems(ui.Center).Children(func() {
 			// Left zone: transport + divider + volume
 			if a.playingLive {
@@ -1181,11 +1300,30 @@ func (a *app) playerControls(c *ui.Context, p mediaPlayer, hasEpisodes, compact 
 			}
 			multiEp := a.hasMultipleEpisodes()
 			localMulti := a.hasLocalPlaylist()
+			mediaCount := len(a.mediaPlayback.episodes)
+			mediaIndex := -1
+			if mediaCount > 1 {
+				mediaIndex = a.currentMediaEpisodeIndex()
+			}
+			smbCount := len(a.smbPlayback.work.Episodes)
+			smbMulti := smbCount > 1 && a.hasSMBSeries()
+			smbIndex := -1
+			if smbMulti {
+				smbIndex = a.currentSMBEpisodeIndex()
+			}
 			source, episode, current := a.currentEpisode()
 			if !a.playingLive {
 				if multiEp {
 					if playerIconButton(c, "ep-prev", iconPrev, 16, "上一集", "播放上一集", false, !current || episode == 0).Size(iconBtnSize, iconBtnSize).Clicked() {
 						a.playEpisode(a.title.detail.Sources[source].Name, a.title.detail.Sources[source].Episodes[episode-1])
+					}
+				} else if mediaCount > 1 {
+					if playerIconButton(c, "media-prev", iconPrev, 16, "上一集", "播放上一集", false, mediaIndex <= 0 || a.running(jobPlay)).Size(iconBtnSize, iconBtnSize).Clicked() {
+						a.playMediaEpisode(mediaIndex-1, false)
+					}
+				} else if smbMulti {
+					if playerIconButton(c, "smb-prev", iconPrev, 16, "上一集", "播放上一集", false, smbIndex <= 0 || a.running(jobPlay)).Size(iconBtnSize, iconBtnSize).Clicked() {
+						a.playSMBEpisode(smbIndex-1, false)
 					}
 				} else if localMulti {
 					if playerIconButton(c, "local-prev", iconPrev, 16, "上一集", "播放上一集", false, a.localPlaylistIdx <= 0).Size(iconBtnSize, iconBtnSize).Clicked() {
@@ -1230,6 +1368,14 @@ func (a *app) playerControls(c *ui.Context, p mediaPlayer, hasEpisodes, compact 
 				if multiEp {
 					if playerIconButton(c, "ep-next", iconNext, 16, "下一集", "播放下一集", false, !current || episode+1 >= len(a.title.detail.Sources[source].Episodes)).Size(iconBtnSize, iconBtnSize).Clicked() {
 						a.playEpisode(a.title.detail.Sources[source].Name, a.title.detail.Sources[source].Episodes[episode+1])
+					}
+				} else if mediaCount > 1 {
+					if playerIconButton(c, "media-next", iconNext, 16, "下一集", "播放下一集", false, mediaIndex < 0 || mediaIndex+1 >= mediaCount || a.running(jobPlay)).Size(iconBtnSize, iconBtnSize).Clicked() {
+						a.playMediaEpisode(mediaIndex+1, false)
+					}
+				} else if smbMulti {
+					if playerIconButton(c, "smb-next", iconNext, 16, "下一集", "播放下一集", false, smbIndex < 0 || smbIndex+1 >= smbCount || a.running(jobPlay)).Size(iconBtnSize, iconBtnSize).Clicked() {
+						a.playSMBEpisode(smbIndex+1, false)
 					}
 				} else if localMulti {
 					if playerIconButton(c, "local-next", iconNext, 16, "下一集", "播放下一集", false, a.localPlaylistIdx+1 >= len(a.localPlaylist)).Size(iconBtnSize, iconBtnSize).Clicked() {
@@ -1300,6 +1446,7 @@ func (a *app) playerControls(c *ui.Context, p mediaPlayer, hasEpisodes, compact 
 			Left(dockRect.X).Bottom(dockBottom).Width(dockRect.W).
 			Padding(padY, padX).Gap(colGap).Label("播放控制条").
 			Transition(transHUDBottom))
+		a.trackPlayerOverlayElement(c, dock)
 		dock.Children(buildDockBody)
 		return
 	}
@@ -1312,6 +1459,7 @@ func (a *app) playerControls(c *ui.Context, p mediaPlayer, hasEpisodes, compact 
 		Transition(transHUDBottom).Children(func() {
 		dock := stylePlayerFloatingSurface(c, ui.Column(c).FillWidth().MaxWidth(920).
 			Padding(padY, padX).Gap(colGap).Label("播放控制条"))
+		a.trackPlayerOverlayElement(c, dock)
 		dock.Children(buildDockBody)
 	})
 }
@@ -1353,6 +1501,14 @@ func (a *app) playerPanel(c *ui.Context, key string, panelW, panelH float32) ui.
 		}
 		if a.hasLocalPlaylist() {
 			a.panelLocalPlaylist(c, pad, panelContentH)
+			return
+		}
+		if a.hasMediaSeries() {
+			a.panelMediaEpisodes(c, pad, panelContentH)
+			return
+		}
+		if a.hasSMBSeries() {
+			a.panelSMBEpisodes(c, pad, panelContentH)
 			return
 		}
 		if !a.hasEpisodes() { // the header left the player earlier in this frame
@@ -1514,6 +1670,8 @@ func (a *app) panelEpisodes(c *ui.Context, panelBounds ui.Rect, panelW, panelH, 
 	compact := panelContentH <= 285
 	medium := !compact && panelContentH <= 420
 	inlinePickerRow := panelContentH <= 620
+	opening := a.pendingEpisodeOpening()
+	starting := opening != nil && opening.player != nil
 
 	detail := a.title.detail
 	if a.panelChoice != nil {
@@ -1689,7 +1847,7 @@ func (a *app) panelEpisodes(c *ui.Context, panelBounds ui.Rect, panelW, panelH, 
 			selectedLine = 0
 		}
 		selected := detail.Sources[selectedLine]
-		solePlaying := len(selected.Episodes) == 1 && a.panelChoice == nil &&
+		solePlaying := len(selected.Episodes) == 1 && a.panelChoice == nil && !starting &&
 			selected.Name == a.playingSource && selected.Episodes[0].Name == a.playingEpisode
 		if len(selected.Episodes) == 0 || solePlaying {
 			return
@@ -1704,7 +1862,8 @@ func (a *app) panelEpisodes(c *ui.Context, panelBounds ui.Rect, panelW, panelH, 
 		}
 		ui.Grid(c.Key("panel-episode-grid")).FillWidth().Columns(cols).Gap(epGap).Padding(2, padRight, 2, padLeft).Children(func() {
 			for i, episode := range selected.Episodes {
-				active := a.panelChoice == nil && selected.Name == a.playingSource && episode.Name == a.playingEpisode
+				active := a.panelChoice == nil && !starting && selected.Name == a.playingSource && episode.Name == a.playingEpisode
+				pending := opening != nil && selected.Name == opening.line && episode.Name == opening.episode
 				epLabel := episodeButtonLabel(episode.Name)
 				btnKey := fmt.Sprintf("player-episode-%d", i)
 				btn := ui.ButtonBase(c.Key(btnKey)).
@@ -1718,6 +1877,9 @@ func (a *app) panelEpisodes(c *ui.Context, panelBounds ui.Rect, panelW, panelH, 
 					bg = playerEpisodeActive
 					border = playerEpisodeActiveBorder
 					fg = ui.RGB(255, 255, 255)
+				} else if pending {
+					border = playerCoralBorder
+					btn.Tooltip(opening.message())
 				} else if hovered {
 					bg = ui.RGBA(255, 255, 255, 0.13)
 					border = ui.RGBA(255, 255, 255, 0.20)
@@ -1776,7 +1938,7 @@ func (a *app) panelEpisodes(c *ui.Context, panelBounds ui.Rect, panelW, panelH, 
 			})
 			if detail != nil && len(detail.Sources) > 0 {
 				selected := detail.Sources[min(max(selectedLine, 0), len(detail.Sources)-1)]
-				solePlaying := len(selected.Episodes) == 1 && a.panelChoice == nil &&
+				solePlaying := len(selected.Episodes) == 1 && a.panelChoice == nil && !starting &&
 					selected.Name == a.playingSource && selected.Episodes[0].Name == a.playingEpisode
 				if len(selected.Episodes) > 0 && !solePlaying {
 					ui.Box(c).FillWidth().Padding(0, pad).Shrink(0).Children(func() {
@@ -1811,14 +1973,18 @@ func (a *app) panelEpisodes(c *ui.Context, panelBounds ui.Rect, panelW, panelH, 
 		})
 		ui.Column(c.Key("panel-footer-deck")).FillWidth().Shrink(0).Padding(footPadTop, pad, 0, pad).Gap(footGap).Children(func() {
 			a.panelSeriesSkipsInline(c, panelContentH)
-			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "播完自动下一集").FontSize(autoFont).TextColor(ui.RGBA(237, 238, 241, 0.90)).SingleLine().Grow(1)
-				if ui.Switch(c, &a.autoNext).Label("自动下一集").Changed() {
-					a.savePreferences()
-				}
-			})
+			a.panelAutoNextToggle(c, autoFont)
 		})
 	}
+}
+
+func (a *app) panelAutoNextToggle(c *ui.Context, fontSize float32) {
+	ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, "播完自动下一集").FontSize(fontSize).TextColor(ui.RGBA(237, 238, 241, 0.90)).SingleLine().Grow(1)
+		if ui.Switch(c, &a.autoNext).Label("自动下一集").Changed() {
+			a.savePreferences()
+		}
+	})
 }
 
 func sourceMenuMaxHeight(panelBounds, srcBounds ui.Rect, panelH, pad, topGap, closeSize, triggerH, menuGap, winH float32, stackedHeader, justRevealed bool) float32 {
@@ -2228,18 +2394,139 @@ func (a *app) panelLocalPlaylist(c *ui.Context, pad, panelContentH float32) {
 	})
 	ui.Column(c.Key("panel-local-footer-deck")).FillWidth().Shrink(0).Padding(footPadTop, pad, 0, pad).Gap(footGap).Children(func() {
 		a.panelSeriesSkipsInline(c, panelContentH)
-		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "播完自动下一集").FontSize(autoFont).TextColor(ui.RGBA(237, 238, 241, 0.90)).SingleLine().Grow(1)
-			if ui.Switch(c, &a.autoNext).Label("自动下一集").Changed() {
-				a.savePreferences()
-			}
-		})
+		a.panelAutoNextToggle(c, autoFont)
 	})
 }
 
-// hasEpisodes reports whether what plays is an episode of the title on show.
+func (a *app) panelMediaEpisodes(c *ui.Context, pad, panelContentH float32) {
+	m := &a.mediaPlayback
+	episodes := m.episodes
+	count := ""
+	if len(episodes) > 0 {
+		count = fmt.Sprintf("共 %d 集", len(episodes))
+	}
+	compact := panelContentH <= 285
+	closeSize := float32(28)
+	if compact {
+		closeSize = 23
+	}
+	ui.Row(c.Key("panel-media-top")).FillWidth().Padding(0, pad).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
+		ui.Box(c).Grow(1).Children(func() { panelSectionHeader(c, "剧集", count) })
+		if playerIconButton(c, "panel-close", iconClose, 14, "收起面板", "收起面板 (Esc)", false, false).Size(closeSize, closeSize).Radius(8).Clicked() {
+			a.closeEpisodePanel()
+		}
+	})
+	if len(episodes) == 0 {
+		ui.Column(c).FillWidth().Padding(0, pad).Gap(6).Children(func() {
+			switch {
+			case a.running(jobMediaEpisodes):
+				ui.Text(c, "正在读取分集…").FontSize(12).TextColor(playerMutedText)
+			case episodes != nil:
+				ui.Text(c, "暂无可播放分集").FontSize(12).TextColor(playerMutedText)
+			default:
+				if m.listErr != "" {
+					ui.Text(c, m.listErr).FontSize(12).TextColor(playerMutedText)
+				}
+				if playerGlassButton(c, "重新读取分集").Clicked() {
+					a.loadMediaEpisodes()
+				}
+			}
+		})
+		return
+	}
+	list := m.list
+	episodeKey := "media\x00" + a.playingMediaItem
+	if a.panelRevealEpisode || a.panelLastEpisodeKey != episodeKey {
+		a.panelLastEpisodeKey = episodeKey
+		if index := a.currentMediaEpisodeIndex(); index >= 0 {
+			list.ScrollIntoView(index)
+		}
+		a.panelRevealEpisode = false
+	}
+	list.Key = func(i int) any { return episodes[i].ID }
+	outerRight, contentRight := panelScrollInsets(pad)
+	ui.Box(c).FillWidth().Grow(1).MinHeight(0).Padding(0, outerRight, 0, 0).Children(func() {
+		ui.List(c.Key("panel-media-list"), list, len(episodes), func(i int) {
+			item := episodes[i]
+			_, label := mediaHistoryTitle(item)
+			current := item.ID == a.playingMediaItem
+			a11y := "播放 " + label
+			if current {
+				a11y = "正在播放 " + label
+			}
+			if a.panelListRowButton(c, "panel-media-"+item.ID, label, a11y, current, compact).Clicked() && !current {
+				a.playMediaEpisode(i, false)
+			}
+		}).FillWidth().FillHeight().Padding(0, contentRight, 0, pad).Gap(6).
+			ScrollbarStyle(panelScrollbar).KeepScrollbars(true).Label("剧集列表")
+	})
+	if len(episodes) > 1 {
+		autoFont := float32(13)
+		if compact {
+			autoFont = 11.5
+		}
+		ui.Box(c.Key("panel-media-footer")).FillWidth().Padding(0, pad).Shrink(0).Children(func() {
+			a.panelAutoNextToggle(c, autoFont)
+		})
+	}
+}
+
+func (a *app) panelSMBEpisodes(c *ui.Context, pad, panelContentH float32) {
+	m := &a.smbPlayback
+	episodes := m.work.Episodes
+	compact := panelContentH <= 285
+	closeSize := float32(28)
+	autoFont := float32(13)
+	if compact {
+		closeSize = 23
+		autoFont = 11.5
+	}
+	ui.Row(c.Key("panel-smb-top")).FillWidth().Padding(0, pad).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
+		ui.Box(c).Grow(1).Children(func() { panelSectionHeader(c, "剧集", fmt.Sprintf("共 %d 集", len(episodes))) })
+		if playerIconButton(c, "panel-close", iconClose, 14, "收起面板", "收起面板 (Esc)", false, false).Size(closeSize, closeSize).Radius(8).Clicked() {
+			a.closeEpisodePanel()
+		}
+	})
+	if m.list == nil {
+		m.list = &ui.ListState{}
+	}
+	list := m.list
+	activeIndex := a.currentSMBEpisodeIndex()
+	episodeKey := smbHistoryKey(a.playingSMBServer, a.playingSMBPath)
+	if a.panelRevealEpisode || a.panelLastEpisodeKey != episodeKey {
+		if activeIndex >= 0 {
+			list.ScrollIntoView(activeIndex)
+		}
+		a.panelLastEpisodeKey = episodeKey
+		a.panelRevealEpisode = false
+	}
+	list.Key = func(i int) any { return episodes[i].Path }
+	outerRight, contentRight := panelScrollInsets(pad)
+	ui.Box(c).FillWidth().Grow(1).MinHeight(0).Padding(0, outerRight, 0, 0).Children(func() {
+		ui.List(c.Key("panel-smb-list"), list, len(episodes), func(i int) {
+			ep := episodes[i]
+			current := i == activeIndex
+			a11y := "播放 " + ep.Label
+			if current {
+				a11y = "正在播放 " + ep.Label
+			}
+			if a.panelListRowButton(c, "panel-smb-"+ep.Path, ep.Label, a11y, current, compact).Clicked() && !current {
+				a.playSMBEpisode(i, false)
+			}
+		}).FillWidth().FillHeight().Padding(0, contentRight, 0, pad).Gap(6).
+			ScrollbarStyle(panelScrollbar).KeepScrollbars(true).Label("剧集列表")
+	})
+	ui.Column(c.Key("panel-smb-footer")).FillWidth().Padding(0, pad).Gap(6).Shrink(0).Children(func() {
+		a.panelSeriesSkipsInline(c, panelContentH)
+		if len(episodes) > 1 {
+			a.panelAutoNextToggle(c, autoFont)
+		}
+	})
+}
+
+// hasEpisodes reports whether what plays is an episode from a library site.
 func (a *app) hasEpisodes() bool {
-	return !a.playingDirect && !a.playingLive && !a.playingFile && a.title != nil && a.title.detail != nil && len(a.title.detail.Sources) > 0
+	return !a.playingDirect && !a.playingLive && !a.playingFile && !a.playingMedia && !a.playingSMB && a.title != nil && a.title.detail != nil && len(a.title.detail.Sources) > 0
 }
 
 // trackPlayback seeks to where a resumed episode stopped, then keeps the
@@ -2285,6 +2572,8 @@ func (a *app) advanceEpisode(p mediaPlayer, now time.Time) {
 		if p.Ended() || a.skipEndingReady(p) || ended {
 			a.episodeEnd = playbackEnd{}
 			a.clearSleepTimer()
+			// Ended stays true on later frames even after pausing.
+			a.autoNextCanceled = true
 			p.Pause()
 			a.syncNowPlayingState()
 			a.setNotice("本集已播完，定时关闭已暂停播放")
@@ -2309,6 +2598,34 @@ func (a *app) advanceEpisode(p mediaPlayer, now time.Time) {
 		a.recordLocalCompletion(p)
 		a.autoNextPending = true
 		a.playLocalPlaylistIndex(a.localPlaylistIdx + 1)
+		return
+	}
+	if a.hasSMBSeries() {
+		next, ok := a.adjacentSMBEpisodeIndex(1)
+		if !ok {
+			a.episodeEnd = playbackEnd{}
+			return
+		}
+		ended := a.episodeEnd.check(now, p.Ready() && a.resumeAt == 0, p.Buffering(), p.Playing(), p.Position(), p.Duration())
+		if !p.Ended() && !a.skipEndingReady(p) && !ended {
+			return
+		}
+		a.episodeEnd = playbackEnd{}
+		a.playSMBEpisode(next, true)
+		return
+	}
+	if a.hasMediaSeries() {
+		next, ok := a.adjacentMediaEpisodeIndex(1)
+		if !ok {
+			a.episodeEnd = playbackEnd{}
+			return
+		}
+		ended := a.episodeEnd.check(now, p.Ready() && a.resumeAt == 0, p.Buffering(), p.Playing(), p.Position(), p.Duration())
+		if !p.Ended() && !ended {
+			return
+		}
+		a.episodeEnd = playbackEnd{}
+		a.playMediaEpisode(next, true)
 		return
 	}
 	if !a.hasEpisodes() || a.panelChoice != nil && a.panelOpen {
@@ -2370,6 +2687,11 @@ func (a *app) leavePlayer() {
 		a.proxy.RemoveSession(a.proxySession)
 		a.proxySession = ""
 	}
+	if a.proxy != nil {
+		// Do not leave the finished playback's credential headers in the
+		// shared proxy for whatever request comes next.
+		a.proxy.SetHeaders(nil)
+	}
 	a.playingStreams, a.playingStreamIdx = nil, 0
 	a.syncNowPlaying()
 	a.playingLive, a.playingDirect, a.playingDirectMPV, a.playingDirectLive = false, false, false, false
@@ -2377,6 +2699,8 @@ func (a *app) leavePlayer() {
 	a.playingFile = false
 	a.playingFilePath = ""
 	a.playingName = ""
+	a.clearPlayingMedia()
+	a.clearPlayingSMB()
 	a.localPlaylist = nil
 	a.localPlaylistIdx = -1
 	a.playerOverlay = playerOverlayState{}
@@ -2838,6 +3162,18 @@ func (a *app) livePlayerRightControls(c *ui.Context) {
 	}
 }
 
+// speedSampleMaxGap bounds how old a prior throughput sample can be
+// before playbackSpeed discards it and re-anchors. Because sampling only
+// runs while buffering, while the HUD header is visible, or while the
+// stats overlay is open, resuming after minutes of idle sampling must
+// not average old traffic across the gap.
+const speedSampleMaxGap = 3 * time.Second
+
+// headerSpeedHold briefly retains the last non-zero rate in the top
+// header pill so bursty HLS/Range segment gaps do not make the readout
+// blink away between consecutive chunks.
+const headerSpeedHold = 4 * time.Second
+
 // playbackSpeed is the proxy's current download rate, sampled about
 // once a second. The proxy only ever serves playback, so its bytes are
 // the video's bytes: nothing is fetched twice and nothing in the video
@@ -2849,16 +3185,36 @@ func (a *app) playbackSpeed(c *ui.Context) string {
 	}
 	now := c.Now()
 	total := a.proxy.BytesServed()
-	if a.speedAt.IsZero() {
+	if dt := now.Sub(a.speedAt); a.speedAt.IsZero() || dt < 0 || dt > speedSampleMaxGap || total < a.speedBytes {
 		a.speedBytes, a.speedAt, a.speedText = total, now, "—"
-	} else if dt := now.Sub(a.speedAt); dt >= time.Second {
+	} else if dt >= time.Second {
 		a.speedText = formatSpeed(float64(total-a.speedBytes) / dt.Seconds())
 		a.speedBytes, a.speedAt = total, now
+		if a.speedText != "—" {
+			a.speedLastLiveText = a.speedText
+			a.speedLastLiveAt = now
+		}
 	}
 	// Wake the view again in a second so the number keeps moving
 	// even when nothing else rebuilds the player.
 	c.After(time.Second)
 	return a.speedText
+}
+
+// headerPlaybackSpeed returns the real-time download rate for the top
+// header pill, briefly holding the last non-zero rate across short
+// segment fetch gaps and returning "" when idle.
+func (a *app) headerPlaybackSpeed(c *ui.Context) string {
+	speed := a.playbackSpeed(c)
+	if speed != "" && speed != "—" {
+		return speed
+	}
+	if a.speedLastLiveText != "" && !a.speedLastLiveAt.IsZero() {
+		if dt := c.Now().Sub(a.speedLastLiveAt); dt >= 0 && dt <= headerSpeedHold {
+			return a.speedLastLiveText
+		}
+	}
+	return ""
 }
 
 // formatSpeed is a bytes-per-second rate for the player: B/s below a

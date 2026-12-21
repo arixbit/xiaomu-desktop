@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -13,6 +14,36 @@ import (
 	"github.com/arixbit/xiaomu-desktop/internal/library"
 	"github.com/egoist/mygo/ui"
 )
+
+func TestSiteHealthWriterRetriesFailedSnapshotOnFlush(t *testing.T) {
+	parent := filepath.Join(t.TempDir(), "unavailable")
+	if err := os.WriteFile(parent, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	w := &siteHealthWriter{
+		path:    filepath.Join(parent, "source-health.json"),
+		pending: map[string]time.Time{"failed": time.Now()},
+		dirty:   true,
+		stop:    make(chan struct{}),
+		done:    make(chan struct{}),
+	}
+	w.savePending()
+	if w.err == nil {
+		t.Fatal("write unexpectedly succeeded while the parent was unavailable")
+	}
+	if err := os.Remove(parent); err != nil {
+		t.Fatal(err)
+	}
+	s := &siteHealthStore{writer: w}
+	go w.run()
+	if err := s.flush(); err != nil {
+		t.Fatalf("close flush did not retry the pending snapshot: %v", err)
+	}
+	saved, err := readSiteHealth(w.path)
+	if err != nil || !saved["failed"].Equal(w.pending["failed"]) {
+		t.Fatalf("recovered snapshot mismatch: %v, err=%v", saved, err)
+	}
+}
 
 func TestSourcesPageFiltersInvalidSitesAndAllowsRecovery(t *testing.T) {
 	var deadFixed atomic.Bool

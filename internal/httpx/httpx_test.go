@@ -181,6 +181,41 @@ func TestTracingRoundTripperSkipsFastRequestsAndRecordsTimeoutError(t *testing.T
 	}
 }
 
+func TestTracingRoundTripperSkipsPrivateRequests(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Make both requests exceed the threshold even with a coarse clock.
+		time.Sleep(40 * time.Millisecond)
+		_, _ = io.WriteString(w, "fixture")
+	}))
+	defer srv.Close()
+
+	var logs bytes.Buffer
+	client := &http.Client{Transport: WrapRoundTripper(srv.Client().Transport, TracingOptions{
+		Threshold: 5 * time.Millisecond,
+		Logger:    slog.New(slog.NewJSONHandler(&logs, nil)),
+	})}
+	get := func(ctx context.Context) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/Users/fixture/Items", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		DrainAndClose(res.Body)
+	}
+	get(WithoutTracing(context.Background()))
+	if logs.Len() != 0 {
+		t.Fatal("private request metadata was logged")
+	}
+	get(context.Background())
+	if logs.Len() == 0 {
+		t.Fatal("ordinary requests should still be traced")
+	}
+}
+
 func TestTracingRoundTripperConcurrentRaceSafe(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(5 * time.Millisecond)

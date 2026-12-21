@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -78,7 +79,7 @@ func TestBrowserFlow(t *testing.T) {
 		return nil, nil
 	}
 	tt := ui.NewTester(a.view, 960, 640)
-	if !tt.HasText("开始播放") || !tt.HasText("本地视频和视频链接无需先导入片源。") {
+	if !tt.HasText("开始播放") || !tt.HasText("本地视频、视频链接和媒体服务器都无需导入片源。") {
 		t.Fatalf("first launch should explain the available playback paths: %v", tt.Texts())
 	}
 	if _, ok := tt.Find("配置地址"); ok {
@@ -328,4 +329,88 @@ func TestSiteGridArrowsMoveWithoutOpening(t *testing.T) {
 	if a.route() != routeDetail || a.title == nil {
 		t.Fatalf("Enter did not open the choice: route=%v title=%+v", a.route(), a.title)
 	}
+}
+
+func TestRecentUpdatesScrollLoadsMore(t *testing.T) {
+	var firstPage, secondPage, unexpected atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/script.js" {
+			w.Header().Set("Content-Type", "text/javascript")
+			fmt.Fprint(w, `import {Spider} from 'catvod'; export default class Demo extends Spider { homeVideoContent(){return {list:[{vod_id:'home',vod_name:'脚本首页影片'}]}} }`)
+			return
+		}
+		switch r.URL.Query().Get("ac") {
+		case "list":
+			fmt.Fprint(w, `{"class":[{"type_id":1,"type_name":"电影"}]}`)
+		case "detail":
+			var start, end int
+			switch r.URL.Query().Get("pg") {
+			case "1":
+				firstPage.Add(1)
+				start, end = 1, 13
+			case "2":
+				secondPage.Add(1)
+				start, end = 14, 26
+			default:
+				unexpected.Add(1)
+				http.NotFound(w, r)
+				return
+			}
+			fmt.Fprint(w, `{"pagecount":2,"list":[`)
+			for id := start; id <= end; id++ {
+				if id > start {
+					fmt.Fprint(w, ",")
+				}
+				fmt.Fprintf(w, `{"vod_id":"%d","vod_name":"第%d部"}`, id, id)
+			}
+			fmt.Fprint(w, `]}`)
+		default:
+			unexpected.Add(1)
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	a := &app{}
+	defer a.close()
+	a.discovery.tab = "sites"
+	a.resetLibrary(&config.Config{URL: srv.URL + "/config", Sites: []config.Site{
+		{Key: "demo", Name: "演示站点", API: srv.URL, Kind: config.KindJSON},
+		{Key: "script", Name: "演示脚本", API: srv.URL + "/script.js", Kind: config.KindFongMi, Type: 3},
+	}})
+	tt := ui.NewTester(a.view, 1120, 760)
+	viewport, ok := tt.Find("首页推荐")
+	if !ok {
+		t.Fatal("home feed viewport missing")
+	}
+	x, y := viewport.X+viewport.W/2, viewport.Y+viewport.H/2
+	assertPage := func(wantCount int, wantSecond int32) {
+		t.Helper()
+		groups := a.library.feed.groups
+		if len(groups) != wantCount+1 || firstPage.Load() != 1 || secondPage.Load() != wantSecond || unexpected.Load() != 0 {
+			t.Fatalf("recent updates: groups=%d page1=%d page2=%d unexpected=%d", len(groups), firstPage.Load(), secondPage.Load(), unexpected.Load())
+		}
+		if groups[12].name != "脚本首页影片" {
+			t.Fatalf("the previously visible script entry moved: got %q", groups[12].name)
+		}
+		for i := range wantCount {
+			group := groups[i]
+			if i >= 12 {
+				group = groups[i+1]
+			}
+			if group.name != fmt.Sprintf("第%d部", i+1) {
+				t.Fatalf("result %d: got %q", i+1, group.name)
+			}
+		}
+	}
+	assertPage(12, 0)
+	tt.Scroll(x, y, 0, -100)
+	assertPage(12, 0)
+	tt.Scroll(x, y, 0, 3000)
+	assertPage(13, 0)
+	tt.Scroll(x, y, 0, 3000)
+	assertPage(25, 1)
+	tt.Scroll(x, y, 0, 3000)
+	assertPage(26, 1)
+	tt.Scroll(x, y, 0, 3000)
+	assertPage(26, 1)
 }

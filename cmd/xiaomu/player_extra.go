@@ -386,7 +386,7 @@ func (a *app) resetVideoRotation(p mediaPlayer) {
 }
 
 func (a *app) isSingleVideo() bool {
-	return !a.hasMultipleEpisodes() && !a.hasLocalPlaylist()
+	return !a.hasMultipleEpisodes() && !a.hasLocalPlaylist() && !a.hasMediaSeries() && !a.hasSMBSeries()
 }
 
 func (a *app) toggleLoop(p mediaPlayer) {
@@ -607,6 +607,8 @@ func (a *app) currentPlaybackTitle() string {
 		return strings.TrimSuffix(a.playingName, filepath.Ext(a.playingName))
 	case a.playingLive && a.live.playingChannel >= 0 && a.live.playingChannel < len(a.live.channels):
 		return a.live.channels[a.live.playingChannel].Name
+	case a.playingMedia && a.playingName != "":
+		return a.playingName
 	case !a.playingDirect && a.title != nil && a.title.name != "":
 		if a.playingEpisode != "" {
 			return a.title.name + "-" + a.playingEpisode
@@ -744,7 +746,7 @@ func (a *app) buildPlaybackStatsLines(p mediaPlayer) []string {
 	if len(extra) > 0 {
 		lines = append(lines, "状态："+strings.Join(extra, " · "))
 	}
-	if !a.playingFile && a.speedText != "" && a.speedText != "—" {
+	if !a.playingFile && !a.playingDirectMPV && a.speedText != "" && a.speedText != "—" {
 		lines = append(lines, "网速："+a.speedText)
 	}
 	return lines
@@ -753,6 +755,9 @@ func (a *app) buildPlaybackStatsLines(p mediaPlayer) []string {
 func (a *app) playbackStatsOverlay(c *ui.Context, p mediaPlayer) {
 	if !a.playerExtra.statsOpen || a.playerExtra.miniMode {
 		return
+	}
+	if !a.playingFile && !a.playingDirectMPV {
+		a.playbackSpeed(c)
 	}
 	now := c.Now()
 	if a.playerExtra.statsCache.sampledAt.IsZero() || now.Sub(a.playerExtra.statsCache.sampledAt) >= time.Second {

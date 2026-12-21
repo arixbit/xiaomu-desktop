@@ -1207,13 +1207,17 @@ func TestLiveRemovedChannelFromLoadedSourceAndMissingPendingResume(t *testing.T)
 	}
 	// Channel was removed from the ALREADY-LOADED source A: must not show dead resume bar.
 	a.live.state.last = &liveLastChannel{ChannelName: "已删频道", SourceName: "直播A", SourceURL: "https://example.com/a.m3u"}
-	if a.canResumeLastLiveChannel() {
-		t.Fatal("canResumeLastLiveChannel returned true for channel absent from already-loaded source")
+	if source, channel := a.lastLiveChannelTarget(a.live.state.last); source >= 0 || channel >= 0 {
+		t.Fatal("resume target returned for a channel absent from its loaded source")
 	}
 
 	// Pending resume onto another source that lacks the channel must notify instead of failing silently.
-	a.live.pendingResume = "不存在频道"
-	a.tryPendingLiveResume()
+	a.live.state.last = &liveLastChannel{ChannelName: "不存在频道", SourceURL: a.live.sources[1].URL}
+	a.live.cachedChannels = map[string][]iptv.Channel{
+		liveSourceCacheKey(a.live.sources[1]): a.live.channels,
+	}
+	a.live.url = "https://example.com/live.json"
+	a.resumeLastLiveChannel()
 	if !strings.Contains(a.status, "不存在频道") {
 		t.Fatalf("missing pending live resume failed silently: status=%q", a.status)
 	}
@@ -1221,18 +1225,29 @@ func TestLiveRemovedChannelFromLoadedSourceAndMissingPendingResume(t *testing.T)
 
 func TestSearchWithOnlyExcludedSitesDoesNotRecommendRetry(t *testing.T) {
 	a := &app{nav: []routeKind{routeHome, routeSearch}}
+	a.library.root = &config.Config{URL: "https://example.com/config.json"}
 	a.library.search.query = "冷门影片"
-	a.library.search.progress = library.Event{Completed: 2, Total: 2, Skipped: 4, SkippedHealth: 0}
+	a.library.search.progress = library.Event{Skipped: 4}
 	tt := ui.NewTester(a.view, 1120, 760)
-	if tt.HasText("重试全部站点") || strings.Contains(a.library.search.summary(), "暂不可用") {
+	if !tt.HasText("没有可搜索的来源") || tt.HasText("重试全部站点") || strings.Contains(a.library.search.summary(), "暂不可用") {
 		t.Fatalf("intentional exclusions triggered useless retry UI: summary=%q texts=%v", a.library.search.summary(), tt.Texts())
 	}
 
 	// Retryable health-skipped sites DO offer retry.
 	a.library.search.progress.SkippedHealth = 1
 	tt.Frame()
-	if !tt.HasText("重试全部站点") || !strings.Contains(a.library.search.summary(), "1 个站点暂不可用") {
+	if !tt.HasText("暂未找到匹配的影片") || !tt.HasText("重试全部站点") || !strings.Contains(a.library.search.summary(), "1 个站点暂不可用") {
 		t.Fatalf("health-skipped sites did not offer retry: summary=%q texts=%v", a.library.search.summary(), tt.Texts())
+	}
+	a.library.search.progress = library.Event{Completed: 2, Total: 2}
+	tt.Frame()
+	if !tt.HasText("没有找到匹配的影片") || tt.HasText("重试全部站点") {
+		t.Fatalf("completed search did not report a true miss: %v", tt.Texts())
+	}
+	a.library.search.stopped = true
+	tt.Frame()
+	if !tt.HasText("停止前未找到影片") || !tt.HasText("继续搜索") || tt.HasText("没有找到匹配的影片") {
+		t.Fatalf("stopped search looked like a true miss: %v", tt.Texts())
 	}
 }
 
@@ -1431,7 +1446,7 @@ func TestRound2GPTReviewEdgeCases(t *testing.T) {
 	a.live.selectedSource = 0
 	a.live.channels = []iptv.Channel{{Name: "现存频道", Streams: []iptv.Stream{{URL: "https://example.com/1.m3u8"}}}}
 	a.live.state.last = &liveLastChannel{ChannelName: "已删频道", SourceName: "IPTV 直播", SourceURL: "https://example.com/list-1.m3u"}
-	if a.canResumeLastLiveChannel() {
+	if source, channel := a.lastLiveChannelTarget(a.live.state.last); source >= 0 || channel >= 0 {
 		t.Fatal("same-name different-URL or inline source matched dead last-watched channel")
 	}
 

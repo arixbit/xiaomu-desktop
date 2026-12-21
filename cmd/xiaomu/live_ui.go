@@ -15,6 +15,8 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+const liveChannelTwoColumnsAt = 660
+
 type liveFilterCache struct {
 	ptr        *iptv.Channel
 	length     int
@@ -46,8 +48,6 @@ type liveBrowser struct {
 	epgClient                *http.Client
 	nowFn                    func() time.Time
 	state                    liveStateStore
-	pendingResume            string
-	pendingResumeStream      int
 	panelTab                 int // 0=频道, 1=节目单
 	catchupProgram           *iptv.Program
 	groupsCache              []string
@@ -70,6 +70,7 @@ type liveBrowser struct {
 	playingStream            int
 	attempts                 int
 	started                  time.Time
+	skeletonSince            time.Time
 }
 
 func channelsPtr(channels []iptv.Channel) *iptv.Channel {
@@ -306,6 +307,7 @@ func (a *app) setActiveLiveEPGCache(key, epgURL string) {
 func (a *app) applyLivePlaylist(index int, channels []iptv.Channel, epgURL string) {
 	a.live.channels, a.live.selectedSource = channels, index
 	a.live.group, a.live.query = "", ""
+	a.live.skeletonSince = time.Time{}
 	a.live.channelList, a.live.panelChannelList = ui.ListState{}, ui.ListState{}
 	if epgURL == "" && index >= 0 && index < len(a.live.sources) {
 		epgURL = a.live.sources[index].EPG
@@ -315,7 +317,6 @@ func (a *app) applyLivePlaylist(index int, channels []iptv.Channel, epgURL strin
 	a.live.diypLoadingKey = ""
 	a.cancelJob(jobEPG)
 	a.ensureEPGLoaded()
-	a.tryPendingLiveResume()
 }
 
 func (a *app) setLiveSources(sources []iptv.Source) {
@@ -480,8 +481,18 @@ func (a *app) removeLive() {
 }
 
 func (a *app) loadLiveSource(index int) {
+	a.loadLiveSourceThen(index, nil)
+}
+
+func (a *app) loadLiveSourceThen(index int, after func()) {
 	if index < 0 || index >= len(a.live.sources) {
 		return
+	}
+	apply := func(channels []iptv.Channel, epg string) {
+		a.applyLivePlaylist(index, channels, epg)
+		if after != nil {
+			after()
+		}
 	}
 	source := a.live.sources[index]
 	key := liveSourceCacheKey(source)
@@ -499,7 +510,7 @@ func (a *app) loadLiveSource(index int) {
 		if cachedEPG == "" {
 			cachedEPG = a.activeLiveEPGCache()[key]
 		}
-		a.applyLivePlaylist(index, cloneLiveChannels(cached), cachedEPG)
+		apply(cloneLiveChannels(cached), cachedEPG)
 		return
 	}
 	expectedLiveURL := a.live.url
@@ -515,7 +526,7 @@ func (a *app) loadLiveSource(index int) {
 			if a.live.url == expectedLiveURL && a.browser.configURL == expectedConfigURL &&
 				index < len(a.live.sources) && liveSourceCacheKey(a.live.sources[index]) == key {
 				delete(a.live.staleChannels, key)
-				a.applyLivePlaylist(index, fallback, fallbackEPG)
+				apply(fallback, fallbackEPG)
 			}
 			a.status = jobError("加载频道", err)
 		}
@@ -530,7 +541,7 @@ func (a *app) loadLiveSource(index int) {
 				index >= len(a.live.sources) || liveSourceCacheKey(a.live.sources[index]) != key {
 				return
 			}
-			a.applyLivePlaylist(index, pl.Channels, pl.EPG)
+			apply(pl.Channels, pl.EPG)
 			if key != "" {
 				delete(a.live.staleChannels, key)
 				a.setActiveLiveChannelCache(key, pl.Channels)
@@ -548,63 +559,35 @@ func (a *app) loadLiveSource(index int) {
 }
 
 func (a *app) playLiveChannel(index, streamIndex int) {
-	a.live.attempts = 0
-	a.startLiveChannel(index, streamIndex)
+	if index < 0 || index >= len(a.live.channels) || streamIndex < 0 || streamIndex >= len(a.live.channels[index].Streams) {
+		return
+	}
+	a.prepareExternalPlayback()
+	// A pending playlist switch would make the player's channel index point
+	// to a different list after playback starts.
+	a.cancelJob(jobLive)
+	a.startLiveChannel(index, streamIndex, 0)
 }
 
-func (a *app) startLiveChannel(index, streamIndex int) {
-	if index < 0 || index >= len(a.live.channels) {
-		return
-	}
+func (a *app) startLiveChannel(index, streamIndex, attempts int) bool {
 	channel := a.live.channels[index]
-	if streamIndex < 0 || streamIndex >= len(channel.Streams) {
-		return
-	}
-
 	wasLive := a.playingLive && a.player != nil
 	open, touched := a.panelOpen, a.panelTouched
-	for a.live.attempts < len(channel.Streams) {
+	for attempts < len(channel.Streams) {
 		stream := channel.Streams[streamIndex]
-		a.live.attempts++
-		a.live.playingChannel, a.live.playingStream = index, streamIndex
+		attempts++
 		u, err := url.Parse(strings.TrimSpace(stream.URL))
 		scheme := ""
 		if err == nil {
 			scheme = strings.ToLower(u.Scheme)
 		}
+		started := time.Now()
+		var opened bool
 		switch {
 		case err == nil && u.Host != "" && (scheme == "http" || scheme == "https"):
-			a.live.started = time.Now()
-			if a.playURL(stream.URL, stream.Headers) {
-				if wasLive {
-					a.panelOpen, a.panelTouched = open, touched
-				}
-				a.playingLive = true
-				a.live.catchupProgram = nil
-				if a.player != nil {
-					a.player.SetRate(1)
-				}
-				a.recordLastLiveChannel(index, streamIndex)
-				a.ensureChannelDIYPEPG(channel)
-				a.syncNowPlaying()
-				return
-			}
+			opened = a.playURL(stream.URL, stream.Headers)
 		case err == nil && u.Host != "" && (scheme == "rtsp" || scheme == "rtmp") && (mpvBackendSupported() || a.openMPV != nil):
-			a.live.started = time.Now()
-			if a.playDirectMPVURL(stream.URL, stream.Headers) {
-				if wasLive {
-					a.panelOpen, a.panelTouched = open, touched
-				}
-				a.playingLive = true
-				a.live.catchupProgram = nil
-				if a.player != nil {
-					a.player.SetRate(1)
-				}
-				a.recordLastLiveChannel(index, streamIndex)
-				a.ensureChannelDIYPEPG(channel)
-				a.syncNowPlaying()
-				return
-			}
+			opened = a.playDirectMPVURL(stream.URL, stream.Headers)
 		default:
 			if mpvBackendSupported() {
 				a.status = "该频道使用暂不支持的直播协议（当前支持 HTTP/HTTPS、RTSP、RTMP）"
@@ -612,9 +595,29 @@ func (a *app) startLiveChannel(index, streamIndex int) {
 				a.status = "该频道使用非 HTTP 直播协议，桌面端暂不支持直接播放"
 			}
 		}
+		// Keep a still-playing channel's identity if a switch failed before
+		// reaching the player backend.
+		if opened || a.player == nil {
+			a.live.playingChannel, a.live.playingStream = index, streamIndex
+			a.live.started, a.live.attempts = started, attempts
+		}
+		if opened {
+			if wasLive {
+				a.panelOpen, a.panelTouched = open, touched
+			}
+			a.playingLive = true
+			a.live.catchupProgram = nil
+			if a.player != nil {
+				a.player.SetRate(1)
+			}
+			a.recordLastLiveChannel(index, streamIndex)
+			a.ensureChannelDIYPEPG(channel)
+			a.syncNowPlaying()
+			return true
+		}
 		streamIndex = (streamIndex + 1) % len(channel.Streams)
 	}
-
+	return false
 }
 
 // liveGroupRow renders a live channel group item in the left sidebar, matching
@@ -644,7 +647,7 @@ func liveGroupRow(c *ui.Context, key, label, a11yLabel string, count int, select
 	applyPressPose(row)
 	row.Children(func() {
 		if selected {
-			ui.Box(c.Key("lgrp-ind-"+key)).Absolute().Left(4).Top(8).Bottom(8).Width(3).Radius(2).
+			ui.Box(c.Key("lgrp-ind-" + key)).Absolute().Left(4).Top(8).Bottom(8).Width(3).Radius(2).
 				Background(p.accent).Transition(transMatchIndicator(liveGroupIndicatorMatch{}, true)).PassThrough()
 		}
 		if icon != nil {
@@ -662,13 +665,17 @@ func liveGroupRow(c *ui.Context, key, label, a11yLabel string, count int, select
 	return row
 }
 
-func liveChannelMeta(channel iptv.Channel) string {
+func liveChannelMeta(channel iptv.Channel, selectedGroup string) string {
+	group := strings.TrimSpace(channel.Group)
+	if group != "" && group == strings.TrimSpace(selectedGroup) {
+		group = ""
+	}
 	streamCount := len(channel.Streams)
 	switch {
-	case channel.Group != "" && streamCount > 0:
-		return fmt.Sprintf("%s · %d 条线路", channel.Group, streamCount)
-	case channel.Group != "":
-		return channel.Group
+	case group != "" && streamCount > 0:
+		return fmt.Sprintf("%s · %d 条线路", group, streamCount)
+	case group != "":
+		return group
 	case streamCount > 0:
 		return fmt.Sprintf("%d 条线路", streamCount)
 	default:
@@ -676,12 +683,20 @@ func liveChannelMeta(channel iptv.Channel) string {
 	}
 }
 
-func (a *app) liveChannelCard(c *ui.Context, index int) {
+func liveChannelDisplayName(name string) string {
+	trimmed := strings.TrimSpace(name)
+	if _, err := time.Parse("2006-01-02 15:04:05", trimmed); err == nil {
+		return "未命名频道"
+	}
+	return name
+}
+
+func (a *app) liveChannelCard(c *ui.Context, index int, isLast bool) {
 	live := &a.live
 	channel := live.channels[index]
+	displayName := liveChannelDisplayName(channel.Name)
 	p := paletteFor(c)
 	fav := live.state.isFavorite(channel.Name)
-	isLast := live.state.last != nil && liveFavoriteKey(live.state.last.ChannelName) == liveFavoriteKey(channel.Name)
 
 	card := ui.Row(c).Key(fmt.Sprintf("live-channel-%d", index)).Grow(1).MinWidth(0).Height(72).
 		Padding(10, 12).Gap(10).AlignItems(ui.Center)
@@ -691,12 +706,15 @@ func (a *app) liveChannelCard(c *ui.Context, index int) {
 	}
 	card.Children(func() {
 		mainArea := ui.Row(c).Grow(1).MinWidth(0).FillHeight().Gap(10).AlignItems(ui.Center).
-			Cursor(ui.CursorPointer).Label("播放 " + channel.Name)
+			Cursor(ui.CursorPointer).Label("播放 " + displayName)
 		applyPressPose(mainArea)
 		mainArea.Children(func() {
 			a.renderChannelLogo(c, channel, 38)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, channel.Name).FontSize(13.5).Bold().TextColor(p.text).SingleLine()
+				nameText := ui.Text(c, displayName).FontSize(13.5).Bold().TextColor(p.text).SingleLine()
+				if displayName != channel.Name {
+					nameText.Tooltip(channel.Name)
+				}
 				if cur, _ := a.channelEPGCurrent(channel); cur != nil {
 					dotColor := p.success
 					if isLast {
@@ -707,7 +725,7 @@ func (a *app) liveChannelCard(c *ui.Context, index int) {
 						ui.Text(c, "正在播出："+cur.Title).FontSize(11.5).TextColor(p.textMuted).SingleLine().Grow(1).MinWidth(0)
 					})
 				}
-				if meta := liveChannelMeta(channel); meta != "" {
+				if meta := liveChannelMeta(channel, live.group); meta != "" {
 					ui.Text(c, meta).FontSize(10.5).TextColor(p.textFaint).SingleLine()
 				}
 			})
@@ -716,7 +734,7 @@ func (a *app) liveChannelCard(c *ui.Context, index int) {
 			a.playLiveChannel(index, 0)
 		}
 		starIcon := iconStarOutline
-		starLabel := "收藏 " + channel.Name
+		starLabel := "收藏 " + displayName
 		starBg := p.surfaceSubtle
 		starBorder := p.border
 		starFg := p.textMuted
@@ -745,10 +763,20 @@ func (a *app) liveChannelCard(c *ui.Context, index int) {
 	})
 }
 
+func (a *app) liveLoadingPlaceholder(c *ui.Context) {
+	if skeletonReady(c, &a.live.skeletonSince, true, skeletonShowDelay) {
+		liveChannelListSkeleton(c, "live-skeleton", "正在加载频道…")
+	} else {
+		ui.Box(c.Key("live-wait")).Grow(1).FillWidth().Label("正在加载频道…").PassThrough()
+	}
+}
+
 func (a *app) liveView(c *ui.Context) {
 	live := &a.live
 	p := paletteFor(c)
-	if len(live.sources) == 0 {
+	restoring := len(live.sources) == 0 && a.running(jobLive) && live.url != "" && !live.importOpen
+	if len(live.sources) == 0 && !restoring {
+		live.skeletonSince = time.Time{}
 		emptyStateWithAction(c, "添加直播源，开始看电视", "支持 M3U、TXT 频道表，以及影视配置中附带的直播。", "添加直播源", func() {
 			a.openLiveDialog()
 		})
@@ -758,7 +786,8 @@ func (a *app) liveView(c *ui.Context) {
 		showSources := len(live.sources) > 1
 		showSearch := len(live.channels) > 20 || live.query != ""
 		showCount := len(live.channels) > 0 && !showSearch
-		if showSources || showSearch || showCount {
+		showLoading := !showSources && len(live.channels) == 0 && a.running(jobLive)
+		if showSources || showSearch || showCount || showLoading {
 			ui.Column(c).FillWidth().Padding(0, scrollGutter, 0, 0).Gap(0).Children(func() {
 				ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 					if showSources {
@@ -793,23 +822,28 @@ func (a *app) liveView(c *ui.Context) {
 							countText = fmt.Sprintf("共 %d 个频道 · %d 个直播来源", len(live.channels), len(live.sources))
 						}
 						ui.Text(c, countText).FontSize(listSummaryFontSize).FontFeatures("tnum").TextColor(p.textFaint).SingleLine().ContentTransition(ctNumeric)
+					} else if showLoading {
+						ui.Text(c, "正在读取频道…").FontSize(listSummaryFontSize).TextColor(p.textFaint).SingleLine()
 					}
 				})
 			})
 		}
 		if len(live.channels) == 0 {
 			if a.running(jobLive) {
-				emptyState(c, "正在加载频道…", "频道读取后会显示在这里。")
+				a.liveLoadingPlaceholder(c)
 			} else {
+				live.skeletonSince = time.Time{}
 				emptyStateWithAction(c, "这个直播来源没有频道", "可切换上方其他直播来源，或更换直播源地址。", "更换直播源", func() {
 					a.openLiveDialog()
 				})
 			}
 			return
 		}
-		ui.Box(c).FillWidth().Padding(0, scrollGutter, 0, 0).Children(func() {
-			a.liveLastResumeBar(c)
-		})
+		live.skeletonSince = time.Time{}
+		resumeSource, resumeChannel := a.lastLiveChannelTarget(live.state.last)
+		if resumeSource >= 0 || resumeChannel >= 0 {
+			a.liveLastResumeBar(c, resumeChannel)
+		}
 		groups := live.groups()
 		hasFavs := len(live.state.favorites) > 0
 		if !hasFavs && live.group == liveGroupFavorites {
@@ -858,14 +892,14 @@ func (a *app) liveView(c *ui.Context) {
 				return
 			}
 			winW, _ := c.Size()
-			sideW, _ := activeSidebarWidth(winW)
+			sideW, _ := a.sidebarLayout(winW)
 			contentWidth := max(0, winW-20-sideW-10-16)
 			listWidth := contentWidth
 			if hasSidebar {
 				listWidth = max(0, contentWidth-164-16)
 			}
 			cols := 1
-			if listWidth >= 660 {
+			if listWidth >= liveChannelTwoColumnsAt {
 				cols = 2
 			}
 			if live.channelListCols != cols {
@@ -902,7 +936,8 @@ func (a *app) liveView(c *ui.Context) {
 							ui.Box(c).Grow(1).MinWidth(0)
 							continue
 						}
-						a.liveChannelCard(c, indices[pos])
+						idx := indices[pos]
+						a.liveChannelCard(c, idx, idx == resumeChannel)
 					}
 				})
 			}).Grow(1).MinWidth(0).FillHeight().Padding(0, scrollGutter, 0, 0).Gap(10).ScrollbarStyle(appScrollbar)
@@ -986,5 +1021,7 @@ func (a *app) advanceLive(p mediaPlayer) {
 		a.status = fmt.Sprintf("该频道的 %d 条线路均未能启动，请稍后重试", count)
 		return
 	}
-	a.startLiveChannel(a.live.playingChannel, (a.live.playingStream+1)%count)
+	if !a.startLiveChannel(a.live.playingChannel, (a.live.playingStream+1)%count, a.live.attempts) {
+		a.live.attempts = count
+	}
 }

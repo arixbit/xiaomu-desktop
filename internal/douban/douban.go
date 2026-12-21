@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/arixbit/xiaomu-desktop/internal/httpx"
@@ -59,11 +60,12 @@ type Subject struct {
 
 // Feed is a cached snapshot of one list; the timestamp is the last full refresh.
 type Feed struct {
-	Kind     Kind      `json:"kind"`
-	Updated  time.Time `json:"updated"`
-	Subjects []Subject `json:"subjects"`
-	Total    int       `json:"total,omitempty"`
-	Next     int       `json:"next,omitempty"`
+	Kind       Kind      `json:"kind"`
+	Updated    time.Time `json:"updated"`
+	Subjects   []Subject `json:"subjects"`
+	Total      int       `json:"total,omitempty"`
+	Next       int       `json:"next,omitempty"`
+	NoNewItems bool      `json:"no_new_items,omitempty"`
 }
 
 // Fresh reports whether a feed can be reused without a network request.
@@ -94,10 +96,12 @@ func MergePage(base, page Feed) Feed {
 	if page.Total > 0 {
 		merged.Total = page.Total
 	}
-	if page.Next > base.Next {
+	// A single page can overlap completely. Stop if the next offset repeats too.
+	merged.NoNewItems = len(merged.Subjects) == len(base.Subjects)
+	repeated := base.NoNewItems && merged.NoNewItems
+	if page.Next > base.Next && !repeated {
 		merged.Next = page.Next
 	} else {
-		// Pagination did not advance; mark exhausted so callers never loop.
 		merged.Next = max(base.Next, merged.Total)
 	}
 	return merged
@@ -108,6 +112,7 @@ func MergePage(base, page Feed) Feed {
 type Client struct {
 	HTTP     *http.Client
 	CacheDir string
+	cacheMu  sync.Mutex
 }
 
 // New creates a metadata client. An empty cache directory disables persistence.
@@ -224,6 +229,14 @@ func (c *Client) Save(feed Feed) error {
 	feed.Subjects = cleanSubjects(feed.Subjects)
 	if !validKind(feed.Kind) || feed.Updated.IsZero() || len(feed.Subjects) == 0 {
 		return fmt.Errorf("不能缓存空的豆瓣榜单")
+	}
+	c.cacheMu.Lock()
+	defer c.cacheMu.Unlock()
+	// A late page keeps the timestamp of its first page. Preserve a newer
+	// refresh, or further progress within the same refresh, on disk.
+	current := c.Cached(feed.Kind)
+	if current.Updated.After(feed.Updated) || (current.Updated.Equal(feed.Updated) && current.Next > feed.Next) {
+		return nil
 	}
 	if err := os.MkdirAll(c.CacheDir, 0700); err != nil {
 		return err

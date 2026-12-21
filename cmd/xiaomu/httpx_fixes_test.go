@@ -9,10 +9,10 @@ import (
 	"sync/atomic"
 	"testing"
 
+	mpvplayer "github.com/arixbit/mygo-player"
 	"github.com/arixbit/xiaomu-desktop/internal/catalog"
 	"github.com/arixbit/xiaomu-desktop/internal/config"
 	"github.com/arixbit/xiaomu-desktop/internal/library"
-	mpvplayer "github.com/arixbit/mygo-player"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -59,12 +59,15 @@ func TestDepotFailedDocsCooldownAndReloadRecovery(t *testing.T) {
 	if badHits.Load() != 1 {
 		t.Fatalf("second scan re-fetched cooling depot line: badHits = %d, want 1", badHits.Load())
 	}
+	if a.library.search.unavailableSites() != 1 {
+		t.Fatalf("cooling depot line should still be retryable: %+v", a.library.search.progress)
+	}
 
 	// Canceled errors must not poison failedDocs.
-	a.appendLibraryEvent(&a.library.search, library.Event{
+	a.applyLibraryEvents(&a.library.search, []library.Event{{
 		URL: srv.URL + "/canceled.json",
 		Err: context.Canceled,
-	})
+	}})
 	if _, poisoned := a.library.failedDocs[srv.URL+"/canceled.json"]; poisoned {
 		t.Fatal("canceled depot event poisoned failedDocs")
 	}

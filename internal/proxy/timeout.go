@@ -4,12 +4,22 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"strings"
 	"time"
+
+	"github.com/arixbit/xiaomu-desktop/internal/httpx"
 )
 
 // Bound each upstream wait, not the length of a movie or a live stream. The
 // timer stops while writing to AVPlayer, which may deliberately pause reads.
 func (p *Proxy) doWithTimeout(req *http.Request, limit time.Duration) (*http.Response, error) {
+	return p.doWithTimeoutOn(p.client, req, limit)
+}
+
+func (p *Proxy) doWithTimeoutOn(client *http.Client, req *http.Request, limit time.Duration) (*http.Response, error) {
+	if client == nil {
+		client = p.client
+	}
 	timeout := p.readTimeout
 	if timeout <= 0 {
 		timeout = upstreamIdleTimeout
@@ -17,9 +27,13 @@ func (p *Proxy) doWithTimeout(req *http.Request, limit time.Duration) (*http.Res
 	if limit > 0 && limit < timeout {
 		timeout = limit
 	}
-	ctx, cancel := context.WithCancelCause(req.Context())
+	ctx := req.Context()
+	if req.Header.Get("X-Emby-Token") != "" || strings.HasPrefix(req.Header.Get("Authorization"), "MediaBrowser ") {
+		ctx = httpx.WithoutTracing(ctx)
+	}
+	ctx, cancel := context.WithCancelCause(ctx)
 	timer := time.AfterFunc(timeout, func() { cancel(errUpstreamTimeout) })
-	resp, err := p.client.Do(req.WithContext(ctx))
+	resp, err := client.Do(req.WithContext(ctx))
 	timer.Stop()
 	if err != nil {
 		if cause := context.Cause(ctx); cause != nil {

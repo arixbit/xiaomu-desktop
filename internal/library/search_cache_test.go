@@ -2,6 +2,7 @@ package library
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -12,7 +13,35 @@ import (
 
 	"github.com/arixbit/xiaomu-desktop/internal/catalog"
 	"github.com/arixbit/xiaomu-desktop/internal/config"
+	"github.com/arixbit/xiaomu-desktop/internal/source"
 )
+
+func TestSearchCacheDoesNotCoolSourceOnAdmissionTimeout(t *testing.T) {
+	for range source.BackgroundLimit {
+		release, err := source.AcquireBackground(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+	}
+	cache := &SearchCache{}
+	root := &config.Config{URL: "https://example.com/config", Sites: []config.Site{
+		{Key: "healthy", Kind: config.KindJSON, API: "https://example.com/api"},
+	}}
+	options := Options{Query: "example", SearchCache: cache, Timeout: 10 * time.Millisecond}
+	var last Event
+	err := Scan(t.Context(), root, options, func(e Event) { last = e })
+	if err != nil || !errors.Is(last.Err, context.DeadlineExceeded) {
+		t.Fatalf("Scan when all slots are busy: err=%v source err=%v, want a task admission deadline", err, last.Err)
+	}
+	key := searchKey{origin: (Entry{Site: root.Sites[0], Config: root}).Key(), kind: config.KindJSON, query: options.Query, page: 1}
+	if _, err, hit := cache.get(key); hit {
+		t.Errorf("cache lookup after admission timeout: hit=%v err=%v, want a cache miss", hit, err)
+	}
+	if last.Duration != 0 {
+		t.Errorf("Scan when all slots are busy reported source time %v, want zero", last.Duration)
+	}
+}
 
 func scanSearch(t *testing.T, root *config.Config, options Options) ([]Result, Event) {
 	t.Helper()

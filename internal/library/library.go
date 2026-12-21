@@ -54,8 +54,10 @@ type Item struct {
 
 // Target requests another page from one particular site.
 type Target struct {
-	Entry Entry
-	Page  int
+	Entry    Entry
+	Page     int
+	category catalog.ID
+	buffered catalog.Page
 }
 
 // Options controls a home/search scan. Cached documents, Latency and
@@ -79,12 +81,13 @@ type Options struct {
 type Result struct {
 	Target Target
 	Page   catalog.Page
+	Next   *Target // continuation of a home feed batch
 }
 
 // Event is delivered serially as configurations and site requests complete.
 // Duration is how long the site's own request took, when the event carries
-// a site result; a reply served from the search cache has no duration,
-// because no network happened and there is nothing to measure.
+// a site result. Cache hits and tasks that expire before admission have no
+// duration because the source was never called.
 type Event struct {
 	Document                          *config.Config
 	URL, Line                         string
@@ -105,6 +108,7 @@ type completion struct {
 	task     task
 	doc      *config.Config
 	page     catalog.Page
+	next     *Target
 	err      error
 	cooling  bool
 	duration time.Duration
@@ -162,6 +166,9 @@ func Scan(ctx context.Context, root *config.Config, options Options, emit func(E
 			}
 			seenDocs[child.URL] = true
 			if options.Cached[child.URL] == nil && options.SkipDocs[child.URL] {
+				if options.Query != "" {
+					progress.Cooling++
+				}
 				continue
 			}
 			queue = append(queue, task{url: child.URL, line: child.Name, depth: depth + 1})
@@ -266,7 +273,7 @@ func Scan(ctx context.Context, root *config.Config, options Options, emit func(E
 			event.Err = done.err
 			event.Document, event.URL, event.Line = done.doc, done.task.url, done.task.line
 			if done.task.target != nil {
-				event.Result = &Result{Target: *done.task.target, Page: done.page}
+				event.Result = &Result{Target: *done.task.target, Page: done.page, Next: done.next}
 				if !done.cached {
 					event.Duration = done.duration
 				}
@@ -329,10 +336,14 @@ func execute(parent context.Context, work task, options Options) (out completion
 	ctx, cancel := context.WithTimeout(parent, options.Timeout)
 	defer cancel()
 	out = completion{task: work}
-	start := time.Now()
+	var start time.Time
 	// Windows' clock can read zero for a quick local reply; a request
 	// that ran still took time, and zero means "nothing measured".
-	defer func() { out.duration = max(time.Since(start), time.Nanosecond) }()
+	defer func() {
+		if !start.IsZero() {
+			out.duration = max(time.Since(start), time.Nanosecond)
+		}
+	}()
 	if work.target == nil {
 		if work.depth > 4 {
 			out.err = fmt.Errorf("配置仓库嵌套超过 4 层")
@@ -357,6 +368,11 @@ func execute(parent context.Context, work task, options Options) (out completion
 		out.err = err
 		return out
 	}
+	if len(target.buffered.Videos) > 0 {
+		out.setHomeBatch(*target, target.buffered)
+		out.cached = true
+		return out
+	}
 	if options.Query != "" && options.SearchCache != nil {
 		key := searchKey{origin: target.Entry.Key(), assets: options.Assets, kind: target.Entry.Site.Kind, query: options.Query, page: max(target.Page, 1)}
 		if page, err, ok := options.SearchCache.get(key); ok {
@@ -364,8 +380,8 @@ func execute(parent context.Context, work task, options Options) (out completion
 			return out
 		}
 		defer func() {
-			// Stopping or replacing a search must not mark its sources as failed.
-			if parent.Err() == nil {
+			// Admission failures and cancelled scans do not measure the source.
+			if !start.IsZero() && parent.Err() == nil {
 				options.SearchCache.put(key, out.page, out.err)
 			}
 		}()
@@ -385,11 +401,15 @@ func execute(parent context.Context, work task, options Options) (out completion
 		}
 		defer releaseScript()
 	}
+	if err := ctx.Err(); err != nil {
+		out.err = err
+		return out
+	}
 	// Queueing for the shared budget is not the source's measured latency.
 	start = time.Now()
 	var categories []catalog.Category
 	var err error
-	if options.Query == "" {
+	if options.Query == "" && target.Page <= 1 {
 		session, categories, err = source.Open(ctx, target.Entry.Site, options.Assets)
 	} else {
 		session, err = source.OpenContent(ctx, target.Entry.Site, options.Assets)
@@ -399,15 +419,46 @@ func execute(parent context.Context, work task, options Options) (out completion
 		return out
 	}
 	defer session.Close()
-	if options.Query == "" {
-		out.page, out.err = source.Home(ctx, session, categories)
-		// Keep the home feed balanced across sites. Full lists remain browseable.
-		out.page.Videos = out.page.Videos[:min(12, len(out.page.Videos))]
-	} else {
+	switch {
+	case options.Query != "":
 		out.page, out.err = session.Search(ctx, options.Query, target.Page)
+	case target.Page > 1:
+		page, err := session.Category(ctx, string(target.category), target.Page)
+		out.err = err
+		if err == nil {
+			out.setHomeBatch(*target, page)
+		}
+	default:
+		page, category, err := source.Home(ctx, session, categories)
+		out.err = err
+		if err == nil {
+			cursor := *target
+			cursor.category = category
+			kind := target.Entry.Site.Kind
+			// CMS can page its unfiltered list. Other adapters can continue
+			// a known category, and their standalone recommendations are one page.
+			page.HasNext = page.HasNext && (category != "" || kind == config.KindJSON || kind == config.KindXML)
+			out.setHomeBatch(cursor, page)
+		}
 	}
 	if ctx.Err() != nil {
 		out.err = ctx.Err()
 	}
 	return out
+}
+
+func (out *completion) setHomeBatch(cursor Target, page catalog.Page) {
+	const batchSize = 12
+	cursor.buffered = catalog.Page{}
+	switch {
+	case len(page.Videos) > batchSize:
+		// Keep the per-site batch size and show the rest before requesting a new page.
+		cursor.buffered = catalog.Page{Videos: page.Videos[batchSize:], HasNext: page.HasNext}
+		page.Videos = page.Videos[:batchSize]
+		out.next = &cursor
+	case page.HasNext && len(page.Videos) > 0:
+		cursor.Page++
+		out.next = &cursor
+	}
+	out.page = page
 }

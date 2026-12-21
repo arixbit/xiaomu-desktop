@@ -14,6 +14,7 @@ import (
 	"github.com/arixbit/xiaomu-desktop/internal/catalog"
 	"github.com/arixbit/xiaomu-desktop/internal/config"
 	"github.com/arixbit/xiaomu-desktop/internal/library"
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -74,6 +75,30 @@ func TestHistoryFileRoundTrip(t *testing.T) {
 	}
 }
 
+func TestHistoryDoesNotOverwriteUnreadableFile(t *testing.T) {
+	dir := t.TempDir()
+	mygo.App.SetPath(mygo.PathUserData, dir)
+	t.Cleanup(func() { mygo.App.SetPath(mygo.PathUserData, "") })
+	path := filepath.Join(dir, "history.json")
+	const unreadable = `[{"name":"旧记录"}`
+	if err := os.WriteFile(path, []byte(unreadable), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	a := &app{}
+	a.restoreHistory()
+	if a.status == "" {
+		t.Fatal("loading invalid history did not report an error")
+	}
+	a.history.note(historyEntry{Name: "本次播放"})
+	a.flushHistory()
+
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != unreadable {
+		t.Fatalf("invalid history was modified: %q, %v", data, err)
+	}
+}
+
 func TestHistoryProgress(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -90,6 +115,27 @@ func TestHistoryProgress(t *testing.T) {
 				t.Fatalf("progress() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestRemovedLocalHistoryDoesNotOfferCoverMatch(t *testing.T) {
+	a := &app{}
+	defer a.close()
+	a.nav = []routeKind{routeHome, routeHistory}
+	path := filepath.Join(t.TempDir(), "missing.mp4")
+	a.history.note(historyEntry{
+		Name:     "已移除视频",
+		Kind:     historyKindLocal,
+		VideoID:  path,
+		Position: 30,
+		Duration: 600,
+	})
+	tt := ui.NewTester(a.view, 1120, 760)
+	if !tt.HasText("文件已移除") {
+		t.Fatalf("removed local history should explain the missing source: %v", tt.Texts())
+	}
+	if tt.HasText("匹配封面 已移除视频") || tt.HasText("继续播放 已移除视频") {
+		t.Fatalf("removed local history exposed an unusable action: %v", tt.Texts())
 	}
 }
 
@@ -309,7 +355,7 @@ func TestRecordHistoryNotesOftenAndSavesNowAndThen(t *testing.T) {
 	}
 }
 
-func TestReadHistoryIgnoresLegacyNASEntries(t *testing.T) {
+func TestReadHistoryKeepsSMBEntries(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "history.json")
 	raw := `[
 		{"name":"局域网电影.mp4","config_url":"smb://192.0.2.10/Movies","site_key":"nas","kind":"nas","nas_share":"Movies","origin":"内网盘","video_id":"movie.mp4","line":"192.0.2.10","episode":"正片","position":120,"duration":600},
@@ -321,18 +367,22 @@ func TestReadHistoryIgnoresLegacyNASEntries(t *testing.T) {
 	}
 	got, err := readHistory(path)
 	if err != nil {
-		t.Fatalf("readHistory failed on legacy NAS records: %v", err)
+		t.Fatalf("readHistory failed on SMB records: %v", err)
 	}
-	if len(got) != 1 || got[0].Name != "站点片" {
-		t.Fatalf("readHistory = %+v, want only site entry", got)
+	if len(got) != 3 || got[2].Name != "站点片" || !got[0].isNAS() || !got[1].isNAS() {
+		t.Fatalf("readHistory = %+v, want both SMB entries and the site entry", got)
 	}
 	a := &app{}
-	nasEntry := historyEntry{Name: "局域网电影.mp4", ConfigURL: "smb://192.0.2.10/Movies", Kind: historyKindNAS}
-	if a.historyAvailable(nasEntry) {
-		t.Fatal("legacy NAS entry should not be available")
+	defer a.close()
+	if a.historyAvailable(got[0]) {
+		t.Fatal("SMB entry should stay unavailable until that share is saved")
 	}
-	if entries := continueWatchingEntries([]historyEntry{nasEntry, got[0]}); len(entries) != 1 || entries[0].Name != "站点片" {
-		t.Fatalf("continueWatchingEntries included legacy NAS entry: %+v", entries)
+	a.history.entries = got
+	if entries := a.continueWatching(); len(entries) != 1 || entries[0].Name != "站点片" {
+		t.Fatalf("continue watching = %+v, want only the site until the share exists", entries)
+	}
+	if entries := continueWatchingEntries(got); len(entries) != 3 {
+		t.Fatalf("continueWatchingEntries = %+v, want SMB entries kept", entries)
 	}
 }
 
@@ -393,5 +443,48 @@ func TestHistoryViewClearUndoAndUnavailableActions(t *testing.T) {
 	}
 	if len(a.history.entries) != 2 {
 		t.Fatalf("entries after undo clear = %d, want 2", len(a.history.entries))
+	}
+}
+
+func TestHistoryViewClearPreservesHiddenMediaEntries(t *testing.T) {
+	a := &app{nav: []routeKind{routeHistory}}
+	defer a.close()
+	a.media.servers = []savedMediaServer{{ID: "saved", ServerID: "server", UserID: "current"}}
+	a.history.path = filepath.Join(t.TempDir(), "history.json")
+	now := time.Now().UTC()
+	removedServer := historyEntry{Kind: historyKindMedia, SiteKey: "removed", MediaUser: "current", VideoID: "movie", Name: "已移除服务器的影片", Updated: now.Add(-3 * time.Minute)}
+	currentAccount := historyEntry{Kind: historyKindMedia, SiteKey: "server", MediaUser: "current", VideoID: "movie", Name: "当前账号的影片", Updated: now.Add(-2 * time.Minute)}
+	otherAccount := historyEntry{Kind: historyKindMedia, SiteKey: "server", MediaUser: "other", VideoID: "movie", Name: "其他账号的影片", Updated: now.Add(-time.Minute)}
+	site := historyEntry{Kind: historyKindSite, Name: "普通片源的影片", Updated: now}
+	a.history.note(removedServer)
+	a.history.note(currentAccount)
+	a.history.note(otherAccount)
+	a.history.note(site)
+
+	tt := ui.NewTester(a.view, 1120, 760)
+	if !tt.HasText(currentAccount.Name) || !tt.HasText(site.Name) || tt.HasText(otherAccount.Name) || tt.HasText(removedServer.Name) {
+		t.Fatalf("unexpected history visibility: %v", tt.Texts())
+	}
+	if err := tt.Click("清空历史"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("确认清空？"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("还没有播放记录") || tt.HasText("清空历史") {
+		t.Fatalf("history with only hidden entries should show the empty state: %v", tt.Texts())
+	}
+	if got, err := readHistory(a.history.path); err != nil || !reflect.DeepEqual(got, []historyEntry{otherAccount, removedServer}) {
+		t.Fatalf("saved history after clear = %+v, %v", got, err)
+	}
+	if err := tt.Click("撤销"); err != nil {
+		t.Fatal(err)
+	}
+	want := []historyEntry{site, otherAccount, currentAccount, removedServer}
+	if !reflect.DeepEqual(a.history.entries, want) {
+		t.Fatalf("history after undo = %+v, want %+v", a.history.entries, want)
+	}
+	if got, err := readHistory(a.history.path); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("saved history after undo = %+v, %v", got, err)
 	}
 }

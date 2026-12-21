@@ -100,11 +100,11 @@ func TestPanCredentialsPersistAndPlaybackStreamSwitch(t *testing.T) {
 
 	a := &app{persist: true}
 	a.panUI.path = credsPath
-	a.applyAuthorizedCredentials(pan.ProviderQuark, pan.Credentials{
-		QuarkCookie:      "__pus=test_secret_cookie_123",
+	a.panUI.creds = pan.Credentials{
 		TempDirName:      "我的测试临时目录",
 		PreferredQuality: "4k",
-	})
+	}
+	a.applyAuthorizedCredentials(pan.ProviderQuark, pan.Credentials{QuarkCookie: "__pus=test_secret_cookie_123"})
 
 	b := &app{persist: true}
 	b.panUI.path = credsPath
@@ -195,6 +195,69 @@ func TestPanCredentialsPersistAndPlaybackStreamSwitch(t *testing.T) {
 	a.switchPlayingStream(2)
 	if a.playingStreamIdx != 2 || len(openedURLs) != 3 || !strings.HasSuffix(openedURLs[2], "/movie.mp4") {
 		t.Fatalf("expected original MP4 stream session URL, got idx=%d urls=%v status=%s", a.playingStreamIdx, openedURLs, a.status)
+	}
+}
+
+func TestPanLoginTimeoutReleasesSession(t *testing.T) {
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	waitMsg := "正在登录"
+	cleaned := false
+	ls := &panLoginSession{cancel: cancel, cleanup: func() { cleaned = true }}
+	queued := make(chan func(), 1)
+	a := &app{panLogin: ls, status: waitMsg, dispatch: func(fn func()) { queued <- fn }}
+
+	a.watchPanLoginWindow(ctx, ls, nil, panLoginSpec{}, waitMsg, nil)
+	select {
+	case finish := <-queued:
+		finish()
+	case <-time.After(time.Second):
+		t.Fatal("expired login never scheduled cleanup")
+	}
+	if a.panLogin != nil || !cleaned || a.status != panLoginTimeoutNotice {
+		t.Fatalf("expired login retained its state: active=%t, cleaned=%t, status=%q", a.panLogin != nil, cleaned, a.status)
+	}
+}
+
+func TestPanLoginCompletionKeepsOtherProviderAndPreferenceChanges(t *testing.T) {
+	previous := pan.DefaultCredentials()
+	t.Cleanup(func() { pan.SetDefaultCredentials(previous) })
+	a := &app{}
+	a.panUI.creds = pan.Credentials{PreferredQuality: "4k"}
+	a.applyAuthorizedCredentials(pan.ProviderQuark, pan.Credentials{
+		QuarkCookie:      "__pus=test",
+		UCCookie:         "uc_session=old",
+		PreferredQuality: "auto",
+	})
+	if !a.panUI.creds.Has(pan.ProviderQuark) || a.panUI.creds.Has(pan.ProviderUC) || a.panUI.creds.EffectiveQuality() != "4k" {
+		t.Fatal("login replaced settings that changed while authorization was in progress")
+	}
+}
+
+func TestQueuedPanLoginResultCannotApplyAfterCancelOrLogout(t *testing.T) {
+	previous := pan.DefaultCredentials()
+	t.Cleanup(func() { pan.SetDefaultCredentials(previous) })
+	for _, action := range []string{"cancel", "logout"} {
+		t.Run(action, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			ls := &panLoginSession{provider: pan.ProviderQuark, cancel: cancel}
+			var finish func()
+			a := &app{panLogin: ls, dispatch: func(fn func()) { finish = fn }}
+			a.panUI.creds.QuarkCookie = "__pus=test"
+			a.postPanLoginResult(ctx, ls, "正在登录", func() {
+				t.Error("accepted a canceled authorization")
+			})
+			if action == "cancel" {
+				cancel() // The native close event cancels before the UI removes its session pointer.
+			} else {
+				a.logoutPanProvider(ls.provider)
+				if a.panLogin != nil || a.panUI.creds.Has(ls.provider) {
+					t.Fatal("logging out left active authorization state")
+				}
+			}
+			finish()
+		})
 	}
 }
 

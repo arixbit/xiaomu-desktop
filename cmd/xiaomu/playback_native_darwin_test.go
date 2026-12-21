@@ -170,6 +170,33 @@ func TestNativeVODRecoveryAndPreferences(t *testing.T) {
 			a.playNextLine()
 		}
 	}
+	t.Run("automatic opening skips a stream that never starts", func(t *testing.T) {
+		a.playEpisodeWalking("waiting", a.title.detail.Sources[0].Episodes[0], 4*time.Second)
+		waiting := a.player
+		if waiting == nil || waiting.Err() != nil {
+			t.Fatalf("the primary line did not open and wait: %s", a.status)
+		}
+		view := ui.NewTester(a.view, 1120, 760)
+		view.Advance(playbackWaitLimit + time.Second)
+		p := a.player
+		if p == nil || p == waiting || a.playFailure != nil || a.playingSource != "h264" || a.playingEpisode != "第1集" {
+			t.Fatalf("the opening timeout did not switch to the same episode: source=%q episode=%q state=%v", a.playingSource, a.playingEpisode, view.Texts())
+		}
+		p.SetMuted(true)
+		deadline := time.Now().Add(15 * time.Second)
+		for time.Now().Before(deadline) {
+			view.Frame()
+			if err := p.Err(); err != nil {
+				t.Fatal(err)
+			}
+			if w, h := p.Size(); w > 0 && h > 0 && p.Ready() && a.resumeAt == 0 &&
+				p.Position() >= 5*time.Second && a.pendingEpisodeOpening() == nil {
+				return
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		t.Fatalf("the backup line did not confirm playback at the resume position: position=%s resume=%s opening=%v", p.Position(), a.resumeAt, a.pendingEpisodeOpening() != nil)
+	})
 }
 
 func TestNativeSeriesSkipAndSourceMemory(t *testing.T) {

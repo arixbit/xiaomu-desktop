@@ -13,6 +13,7 @@ import (
 
 	"github.com/arixbit/xiaomu-desktop/internal/catalog"
 	"github.com/arixbit/xiaomu-desktop/internal/iptv"
+	"github.com/arixbit/xiaomu-desktop/internal/smb"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
@@ -135,6 +136,47 @@ func TestSystemIntegrationColdStartSearchMustSurviveConfigRestore(t *testing.T) 
 	finish()
 	if a.route() != routeSearch || a.library.search.query != "示例剧" {
 		t.Fatalf("launch search lost: before=%q rootLoaded=%v route=%v search=%q", before, a.library.root != nil, a.route(), a.library.search.query)
+	}
+}
+
+func TestSystemIntegrationManualSearchSupersedesQueuedSearchLink(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"sites":[{"key":"unsupported","name":"示例","type":3,"api":"csp_Example"}]}`))
+	}))
+	t.Cleanup(srv.Close)
+	a := &app{}
+	t.Cleanup(a.close)
+	a.smb.servers = []savedSMB{{ID: "share", Address: "smb.example.com", Share: "Videos"}}
+	a.storeSMBIndex("share", []smb.FileRef{{Path: "手动搜索.mp4"}})
+	queued := make(chan func(), 1)
+	a.dispatch = func(fn func()) { queued <- fn }
+	a.readConfig(srv.URL, true)
+	a.handleDeepLink("xiaomu://search?wd=" + url.QueryEscape("链接搜索"))
+	if a.pendingLibrary == nil {
+		t.Fatal("the link did not queue during configuration restore")
+	}
+	var finish func()
+	select {
+	case finish = <-queued:
+	case <-time.After(3 * time.Second):
+		t.Fatal("config did not return")
+	}
+	a.dispatch = nil
+	tt := ui.NewTester(a.view, 1120, 760)
+	if err := tt.Click("片名"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("手动搜索")
+	tt.Key(0, ui.KeyEnter)
+	if len(a.privateSearch.results) != 1 {
+		t.Fatal("manual search did not find private results before sources loaded")
+	}
+	finish()
+	if a.privateSearch.term != "手动搜索" || len(a.privateSearch.results) != 1 {
+		t.Fatalf("config restore replaced the manual search: private query=%q results=%d", a.privateSearch.term, len(a.privateSearch.results))
+	}
+	if a.route() != routeSearch || a.browser.query != "手动搜索" || a.library.search.query != "手动搜索" {
+		t.Fatalf("config restore changed the whole-library search: query=%q source query=%q", a.browser.query, a.library.search.query)
 	}
 }
 

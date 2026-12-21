@@ -27,14 +27,56 @@ type SessionConfig struct {
 
 type sessionHeadersKey struct{}
 
+// boundHeaders is a header set tied to the origin it was registered for.
+// Credential headers in the set are only sent to that origin; other
+// headers (Referer, User-Agent) travel with every proxied request.
+type boundHeaders struct {
+	headers map[string]string
+	origin  string // scheme://host, lowercased; "" means unbound
+}
+
+func originOf(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host)
+}
+
+func requestOrigin(u *url.URL) string {
+	if u == nil || u.Host == "" {
+		return ""
+	}
+	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host)
+}
+
+func isCredentialHeader(name string) bool {
+	switch {
+	case strings.EqualFold(name, "Authorization"),
+		strings.EqualFold(name, "X-Emby-Authorization"),
+		strings.EqualFold(name, "X-Emby-Token"),
+		strings.EqualFold(name, "Cookie"):
+		return true
+	}
+	return false
+}
+
 type proxySession struct {
 	mu            sync.RWMutex
 	targetURL     string
 	headers       map[string]string
+	boundOrigin   string
 	filename      string
 	prefetch      bool
 	refresh       func(ctx context.Context) (string, map[string]string, error)
 	lastRefreshed time.Time
+	refreshing    *refreshFlight
+}
+
+type refreshFlight struct {
+	done  chan struct{}
+	ok    bool
+	retry bool
 }
 
 // RegisterSession mounts a dedicated local route that keeps its own headers and
@@ -46,11 +88,12 @@ func (p *Proxy) RegisterSession(cfg SessionConfig) (id, localURL string) {
 
 	name := sanitizeFilename(cfg.Filename, cfg.URL)
 	s := &proxySession{
-		targetURL: strings.TrimSpace(cfg.URL),
-		headers:   clone(cfg.Headers),
-		filename:  name,
-		prefetch:  cfg.Prefetch,
-		refresh:   cfg.Refresh,
+		targetURL:   strings.TrimSpace(cfg.URL),
+		headers:     clone(cfg.Headers),
+		boundOrigin: originOf(cfg.URL),
+		filename:    name,
+		prefetch:    cfg.Prefetch,
+		refresh:     cfg.Refresh,
 	}
 	p.mu.Lock()
 	if p.sessions == nil {
@@ -71,6 +114,10 @@ func (p *Proxy) RemoveSession(id string) {
 	p.invalidatePlaylistsLocked("s:" + id + "|")
 	p.invalidatePlaylistsLocked("u:" + id + "|")
 	p.mu.Unlock()
+	if p.hlsPrefetch != nil {
+		p.hlsPrefetch.invalidateScope("s:" + id)
+		p.hlsPrefetch.invalidateScope("u:" + id)
+	}
 }
 
 func (p *Proxy) session(id string) (*proxySession, bool) {
@@ -80,38 +127,67 @@ func (p *Proxy) session(id string) (*proxySession, bool) {
 	return s, ok
 }
 
-func (s *proxySession) snapshot() (target string, headers map[string]string) {
+func (s *proxySession) snapshot() (target string, bh boundHeaders) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.targetURL, clone(s.headers)
+	return s.targetURL, boundHeaders{headers: clone(s.headers), origin: s.boundOrigin}
 }
 
-func (s *proxySession) tryRefresh(ctx context.Context) (string, map[string]string, bool) {
+func (s *proxySession) tryRefresh(ctx context.Context) (string, boundHeaders, bool) {
 	if s.refresh == nil {
-		return "", nil, false
+		return "", boundHeaders{}, false
 	}
-	s.mu.Lock()
-	// Coalesce/rate-limit refreshes so concurrent range probes do not hammer upstream.
-	if time.Since(s.lastRefreshed) < 5*time.Second {
-		t, h := s.targetURL, clone(s.headers)
+	for ctx.Err() == nil {
+		s.mu.Lock()
+		if time.Since(s.lastRefreshed) < 5*time.Second {
+			t, bh := s.targetURL, boundHeaders{headers: clone(s.headers), origin: s.boundOrigin}
+			s.mu.Unlock()
+			return t, bh, true
+		}
+		if flight := s.refreshing; flight != nil {
+			s.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return "", boundHeaders{}, false
+			case <-flight.done:
+				if flight.ok {
+					t, bh := s.snapshot()
+					return t, bh, true
+				}
+				// A cancelled owner must not prevent a live waiter from refreshing.
+				if flight.retry {
+					continue
+				}
+				return "", boundHeaders{}, false
+			}
+		}
+		flight := &refreshFlight{done: make(chan struct{})}
+		s.refreshing = flight
 		s.mu.Unlock()
-		return t, h, true
-	}
-	s.mu.Unlock()
 
-	newURL, newHeaders, err := s.refresh(ctx)
-	if err != nil || strings.TrimSpace(newURL) == "" {
-		return "", nil, false
+		newURL, newHeaders, err := s.refresh(ctx)
+		newURL = strings.TrimSpace(newURL)
+		s.mu.Lock()
+		flight.ok = err == nil && newURL != ""
+		flight.retry = ctx.Err() != nil
+		if flight.ok {
+			s.targetURL = newURL
+			s.boundOrigin = originOf(newURL)
+			if newHeaders != nil {
+				s.headers = clone(newHeaders)
+			}
+			s.lastRefreshed = time.Now()
+		}
+		s.refreshing = nil
+		close(flight.done)
+		s.mu.Unlock()
+		if flight.ok {
+			t, bh := s.snapshot()
+			return t, bh, true
+		}
+		return "", boundHeaders{}, false
 	}
-	s.mu.Lock()
-	s.targetURL = strings.TrimSpace(newURL)
-	if newHeaders != nil {
-		s.headers = clone(newHeaders)
-	}
-	s.lastRefreshed = time.Now()
-	t, h := s.targetURL, clone(s.headers)
-	s.mu.Unlock()
-	return t, h, true
+	return "", boundHeaders{}, false
 }
 
 func (p *Proxy) serveSession(w http.ResponseWriter, r *http.Request) {
@@ -154,6 +230,11 @@ func (p *Proxy) serveSession(w http.ResponseWriter, r *http.Request) {
 	}
 
 	isHLSPath := playlist("", u.Path) || playlist("", sess.filename)
+	if isSub && r.Method == http.MethodGet && r.Header.Get("Range") == "" && !isPreview && !playlist("", u.Path) {
+		if p.serveOrPrefetchHLSSegment(w, r, "s:"+id, target, headers) {
+			return
+		}
+	}
 	if r.Method == http.MethodGet && sess.prefetch && !isSub && !isHLSPath && !isPreview {
 		if p.servePrefetch(w, r, sess, target, headers) {
 			return
@@ -189,29 +270,45 @@ func (p *Proxy) serveSession(w http.ResponseWriter, r *http.Request) {
 	wrapSub := func(raw string) string {
 		return p.base + "/s/" + id + "/sub?url=" + url.QueryEscape(raw)
 	}
-	p.writeMediaResponse(w, r, resp, u, cacheKey, headers, wrapSub, reqLimit)
+	p.writeMediaResponse(w, r, resp, u, cacheKey, headers, true, wrapSub, reqLimit)
 }
 
-func (p *Proxy) doSessionRequest(ctx context.Context, method, target string, headers map[string]string, rangeHdr string, isHLS bool) (*http.Response, error) {
-	return p.doSessionRequestWithTimeout(ctx, method, target, headers, rangeHdr, isHLS, 0)
+func (p *Proxy) doSessionRequest(ctx context.Context, method, target string, bh boundHeaders, rangeHdr string, isHLS bool) (*http.Response, error) {
+	return p.doSessionRequestWithTimeout(ctx, method, target, bh, rangeHdr, isHLS, 0)
 }
 
-func (p *Proxy) doSessionRequestWithTimeout(ctx context.Context, method, target string, headers map[string]string, rangeHdr string, isHLS bool, timeoutLimit time.Duration) (*http.Response, error) {
-	reqCtx := context.WithValue(ctx, sessionHeadersKey{}, headers)
+func (p *Proxy) doPrefetchRequest(ctx context.Context, target string, bh boundHeaders, rangeHdr string) (*http.Response, error) {
+	reqCtx := context.WithValue(ctx, sessionHeadersKey{}, bh)
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, target, nil)
+	if err != nil {
+		return nil, err
+	}
+	applyMap(req, bh)
+	if rangeHdr != "" {
+		req.Header.Set("Range", rangeHdr)
+	}
+	return p.doWithTimeoutOn(p.prefetchClient, req, 0)
+}
+
+func (p *Proxy) doSessionRequestWithTimeout(ctx context.Context, method, target string, bh boundHeaders, rangeHdr string, isHLS bool, timeoutLimit time.Duration) (*http.Response, error) {
+	reqCtx := context.WithValue(ctx, sessionHeadersKey{}, bh)
 	req, err := http.NewRequestWithContext(reqCtx, method, target, nil)
 	if err != nil {
 		return nil, err
 	}
-	applyMap(req, headers)
+	applyMap(req, bh)
 	if rangeHdr != "" && !isHLS {
 		req.Header.Set("Range", rangeHdr)
 	}
 	return p.doWithTimeout(req, timeoutLimit)
 }
 
-func applyMap(req *http.Request, headers map[string]string) {
-	for k, v := range headers {
+func applyMap(req *http.Request, bh boundHeaders) {
+	for k, v := range bh.headers {
 		if v == "" || strings.EqualFold(k, "Host") {
+			continue
+		}
+		if isCredentialHeader(k) && requestOrigin(req.URL) != bh.origin {
 			continue
 		}
 		req.Header.Set(k, v)

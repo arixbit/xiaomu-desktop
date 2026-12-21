@@ -40,7 +40,7 @@ func (a *app) nowPlayingTitle() string {
 	if a.playingLive && a.live.playingChannel >= 0 && a.live.playingChannel < len(a.live.channels) {
 		return a.live.channels[a.live.playingChannel].Name
 	}
-	if a.playingFile {
+	if a.playingFile || a.playingSMB || ((a.playingMedia || a.playingDirect) && a.playingName != "") {
 		return a.playingName
 	}
 	if !a.playingDirect && a.title != nil && a.title.name != "" {
@@ -95,6 +95,20 @@ func (a *app) currentNowPlaying() mygo.NowPlayingInfo {
 			commands |= mygo.MediaNext
 		}
 		if a.localPlaylistIdx > 0 {
+			commands |= mygo.MediaPrevious
+		}
+	} else if a.hasMediaSeries() {
+		if _, ok := a.adjacentMediaEpisodeIndex(1); ok {
+			commands |= mygo.MediaNext
+		}
+		if _, ok := a.adjacentMediaEpisodeIndex(-1); ok {
+			commands |= mygo.MediaPrevious
+		}
+	} else if a.hasSMBSeries() {
+		if _, ok := a.adjacentSMBEpisodeIndex(1); ok {
+			commands |= mygo.MediaNext
+		}
+		if _, ok := a.adjacentSMBEpisodeIndex(-1); ok {
 			commands |= mygo.MediaPrevious
 		}
 	}
@@ -227,6 +241,18 @@ func (a *app) playNextMedia() {
 		}
 		return
 	}
+	if a.hasMediaSeries() {
+		if next, ok := a.adjacentMediaEpisodeIndex(1); ok {
+			a.playMediaEpisode(next, false)
+		}
+		return
+	}
+	if a.hasSMBSeries() {
+		if next, ok := a.adjacentSMBEpisodeIndex(1); ok {
+			a.playSMBEpisode(next, false)
+		}
+		return
+	}
 	if line, episode, ok := a.nextEpisode(); ok {
 		a.playEpisode(line, episode)
 	}
@@ -242,6 +268,18 @@ func (a *app) playPreviousMedia() {
 	if a.playingFile {
 		if _, ok := a.prevLocalFile(); ok {
 			a.playLocalPlaylistIndex(a.localPlaylistIdx - 1)
+		}
+		return
+	}
+	if a.hasMediaSeries() {
+		if prev, ok := a.adjacentMediaEpisodeIndex(-1); ok {
+			a.playMediaEpisode(prev, false)
+		}
+		return
+	}
+	if a.hasSMBSeries() {
+		if prev, ok := a.adjacentSMBEpisodeIndex(-1); ok {
+			a.playSMBEpisode(prev, false)
 		}
 		return
 	}

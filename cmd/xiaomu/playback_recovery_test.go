@@ -40,6 +40,105 @@ func TestPlaybackWaitOnlyTimesOutContinuousWaiting(t *testing.T) {
 	}
 }
 
+type stalledMediaPlayer struct {
+	mediaPlayer
+	ready     bool
+	buffering bool
+}
+
+func (p *stalledMediaPlayer) Ready() bool           { return p.ready }
+func (p *stalledMediaPlayer) Buffering() bool       { return p.buffering }
+func (*stalledMediaPlayer) Playing() bool           { return true }
+func (*stalledMediaPlayer) Position() time.Duration { return 0 }
+
+func TestPlaybackWaitRoutesOnlyAutomaticStartupToBackup(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		automatic  bool
+		started    bool
+		wantBackup bool
+	}{
+		{name: "automatic startup", automatic: true, wantBackup: true},
+		{name: "explicit line"},
+		{name: "after playback started", automatic: true, started: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newPlayerTestApp(t)
+			a.title.detail.Sources = append(a.title.detail.Sources, catalog.Source{
+				Name: "备用", Episodes: []catalog.Episode{{Name: "02", ID: "backup"}},
+			})
+			var requests []string
+			a.title.session = &recoverySession{play: func(_ context.Context, line string, e catalog.Episode) (catalog.Playback, error) {
+				requests = append(requests, line+"/"+e.Name)
+				return catalog.Playback{URL: "https://example.com/video.mp4"}, nil
+			}}
+			a.open = func(string) (*ui.VideoPlayer, error) { return ui.NewVideoPlayer(&timedVideo{}) }
+			const at = 20 * time.Second
+			episode := a.title.detail.Sources[0].Episodes[1]
+			if tc.automatic {
+				a.playEpisodeWalking("线路", episode, at)
+			} else {
+				a.playEpisodeAt("线路", episode, at)
+			}
+			if len(requests) != 1 || requests[0] != "线路/第2集" || a.player == nil || a.playFailure != nil {
+				t.Fatalf("primary failed to open: requests=%v player=%v failure=%v", requests, a.player, a.playFailure)
+			}
+			player := &stalledMediaPlayer{mediaPlayer: a.player, ready: tc.started}
+			a.player = player
+			tt := ui.NewTester(func(c *ui.Context) { a.checkPlayback(c, a.player) }, 720, 480)
+			if tc.started {
+				if !a.playbackStarted {
+					t.Fatal("initial playing frame was not observed")
+				}
+				player.buffering = true
+				tt.Frame()
+			}
+			tt.Advance(playbackWaitLimit)
+			if tc.wantBackup {
+				if len(requests) != 2 || requests[1] != "备用/02" || a.player == player || a.playingSource != "备用" || a.playingEpisode != "02" || a.playbackPosition() != at || a.playFailure != nil {
+					t.Fatalf("startup did not resume on backup: requests=%v line=%q episode=%q position=%s failure=%v",
+						requests, a.playingSource, a.playingEpisode, a.playbackPosition(), a.playFailure)
+				}
+			} else if len(requests) != 1 || a.player != player || a.playFailure == nil || a.playFailure.at != at {
+				t.Fatalf("wait changed an explicit or already playing line: requests=%v line=%q failure=%+v",
+					requests, a.playingSource, a.playFailure)
+			}
+		})
+	}
+}
+
+func TestSavedPlaybackStartupUsesRemainingAutomaticBudget(t *testing.T) {
+	a := newPlayerTestApp(t)
+	title := a.title
+	title.detail.Sources = append(title.detail.Sources, catalog.Source{
+		Name: "备用", Episodes: []catalog.Episode{{Name: "02", ID: "backup"}},
+	})
+	title.session = &recoverySession{play: func(_ context.Context, line string, e catalog.Episode) (catalog.Playback, error) {
+		t.Errorf("target %s/%s was resolved after the aggregate deadline", line, e.Name)
+		return catalog.Playback{}, errors.New("测试线路故障")
+	}}
+	a.open = func(string) (*ui.VideoPlayer, error) { return ui.NewVideoPlayer(&timedVideo{}) }
+	const at = 20 * time.Second
+	const remaining = 11 * time.Second
+	deadline := time.Now().Add(remaining)
+	episode := title.detail.Sources[0].Episodes[1]
+	a.savedEpisodeResult(title, catalog.Playback{URL: "https://example.com/video.mp4"}, episode, at, deadline).apply()
+	if a.player == nil || a.playFailure != nil {
+		t.Fatalf("saved episode did not open: player=%v failure=%v", a.player, a.playFailure)
+	}
+	a.player = &stalledMediaPlayer{mediaPlayer: a.player}
+	tt := ui.NewTester(func(c *ui.Context) { a.checkPlayback(c, a.player) }, 720, 480)
+	tt.Advance(remaining - time.Second)
+	if a.playFailure != nil {
+		t.Fatalf("saved episode timed out early: %v", a.playFailure.err)
+	}
+	tt.Advance(2 * time.Second)
+	failure := a.playFailure
+	if failure == nil || !errors.Is(failure.err, errRouteWalkTimeout) || failure.episode != episode || failure.at != at || a.routeWalk.on {
+		t.Fatalf("remaining budget did not end saved playback with the original target: failure=%+v automatic=%v", failure, a.routeWalk.on)
+	}
+}
+
 type recoverySession struct {
 	source.Session
 	play func(context.Context, string, catalog.Episode) (catalog.Playback, error)

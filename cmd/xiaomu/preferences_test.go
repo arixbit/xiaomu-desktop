@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/arixbit/xiaomu-desktop/internal/iptv"
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -103,5 +104,32 @@ func TestReadPlaybackPreferencesDefaultsAndInvalidFile(t *testing.T) {
 		if got != tc.want || (err != nil) != tc.bad {
 			t.Fatalf("%s: %+v, %v", tc.data, got, err)
 		}
+	}
+}
+
+func TestPlaybackPreferencesDoNotOverwriteUnreadableFile(t *testing.T) {
+	dir := t.TempDir()
+	mygo.App.SetPath(mygo.PathUserData, dir)
+	t.Cleanup(func() { mygo.App.SetPath(mygo.PathUserData, "") })
+	path := filepath.Join(dir, "preferences.json")
+	const unreadable = `{"volume":0.2,"rate":`
+	if err := os.WriteFile(path, []byte(unreadable), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	a := &app{}
+	a.restorePreferences()
+	if a.preferences != defaultPlayerPreferences() || a.status == "" {
+		t.Fatalf("startup did not use defaults and report the error: %q", a.status)
+	}
+	a.preferences.Volume = 0.5
+	saveErr := a.savePreferences()
+
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != unreadable {
+		t.Fatalf("invalid preferences were modified: %q, %v", data, err)
+	}
+	if saveErr == nil {
+		t.Fatal("save reported success despite failing to load the file")
 	}
 }

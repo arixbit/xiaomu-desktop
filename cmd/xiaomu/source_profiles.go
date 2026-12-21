@@ -56,9 +56,6 @@ func (a *app) activateSourceProfile(live bool, profile sourceProfile) {
 			a.browser.assets = profile.Assets
 			a.clearSiteHealth()
 			a.showFailedSites = false
-			if a.live.url == "" {
-				a.live.pendingResume, a.live.pendingResumeStream = "", 0
-			}
 			a.applyLibraryConfigMode(profile.URL, doc, nil, nil, nil, true)
 			a.setNotice("已启用影视配置")
 			if a.persist {
@@ -93,7 +90,6 @@ func (a *app) activateLiveProfile(profile sourceProfile) {
 					a.status = jobError("启用直播源", err)
 					return
 				}
-				a.live.pendingResume, a.live.pendingResumeStream = "", 0
 				a.setLiveImport(profile.URL, sources)
 				if key := liveSourceCacheKey(source); key != "" {
 					a.setActiveLiveChannelCache(key, playlist.Channels)

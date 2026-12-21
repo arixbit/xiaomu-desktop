@@ -32,7 +32,8 @@ type historyEntry struct {
 	EntryKey   string    `json:"entry_key"`
 	SiteKey    string    `json:"site_key"`
 	Kind       string    `json:"kind,omitempty"`
-	NASShare   string    `json:"nas_share,omitempty"` // share name, with the server address in Line
+	NASShare   string    `json:"nas_share,omitempty"`  // share name, with the server address in Line
+	MediaUser  string    `json:"media_user,omitempty"` // Emby/Jellyfin user id the entry was recorded under
 	Origin     string    `json:"origin,omitempty"`
 	VideoID    string    `json:"video_id"`
 	Line       string    `json:"line"`
@@ -49,22 +50,33 @@ type historyEntry struct {
 
 // historyKindNAS marks an entry recorded from a NAS file; historyKindSite
 // marks one recorded from a library site; historyKindLocal marks one recorded
-// from a local file on disk. Kind is the only type check: a site whose key
-// happens to be "nas" or "local" must never be mistaken for one.
+// from a local file on disk; historyKindMedia marks one played from a
+// user-added Emby or Jellyfin server. Kind is the only type check: a site
+// whose key happens to be "nas", "local", or "media" must never be mistaken
+// for one. Media entries store the server's stable history key (its own
+// server id, else its address) in SiteKey, the item id in VideoID, and the
+// signed-in user id in MediaUser, never the access token or a media URL.
+// The user id is part of the identity: re-logging in with another account
+// must not adopt the previous account's progress.
 const (
 	historyKindNAS   = "nas"
 	historyKindSite  = "site"
 	historyKindLocal = "local"
+	historyKindMedia = "media"
 )
 
-// isNAS reports whether the entry is a legacy NAS record from an older release.
-// Such records are ignored on load so upgrading from v0.8.7 never errors or
-// treats them as site entries.
+func mediaHistoryKey(serverID, userID, itemID string) string {
+	return "media:" + serverID + ":" + userID + ":" + itemID
+}
+
+// isNAS reports a SMB share entry. Kind is "nas" for entries written by the
+// current player and by the older single-share release. Progress stays in
+// this local history; nothing is written back to the share.
 func (e historyEntry) isNAS() bool {
 	switch e.Kind {
 	case historyKindNAS:
 		return true
-	case historyKindSite, historyKindLocal:
+	case historyKindSite, historyKindLocal, historyKindMedia:
 		return false
 	default:
 		return strings.HasPrefix(e.ConfigURL, "smb://")
@@ -73,6 +85,10 @@ func (e historyEntry) isNAS() bool {
 
 func (e historyEntry) isLocal() bool {
 	return e.Kind == historyKindLocal
+}
+
+func (e historyEntry) isMedia() bool {
+	return e.Kind == historyKindMedia
 }
 
 func localHistoryKey(path string) string {
@@ -97,6 +113,16 @@ func localHistoryOrigin(path string) string {
 func (e historyEntry) dedupKey() string {
 	if e.isLocal() && e.VideoID != "" {
 		return localHistoryKey(e.VideoID)
+	}
+	if e.isMedia() && e.SiteKey != "" && e.VideoID != "" {
+		return mediaHistoryKey(e.SiteKey, e.MediaUser, e.VideoID)
+	}
+	if e.isNAS() && e.VideoID != "" {
+		server := e.SiteKey
+		if server == "" || server == historyKindNAS {
+			server = e.ConfigURL
+		}
+		return smbHistoryKey(server, e.VideoID)
 	}
 	return titleKey(e.Name)
 }
@@ -143,6 +169,7 @@ type historyListRow struct {
 type historyStore struct {
 	entries      []historyEntry
 	path         string
+	readErr      error
 	dirty        bool
 	noted        time.Time
 	saved        time.Time
@@ -154,6 +181,7 @@ type historyStore struct {
 	rowsHead     *historyEntry
 	rowsLen      int
 	rowsDayStart time.Time
+	rowsGen      uint64
 }
 
 func (h *historyStore) findByTitle(name string) (historyEntry, bool) {
@@ -167,7 +195,7 @@ func (h *historyStore) findByTitle(name string) (historyEntry, bool) {
 	}
 	if idx, ok := h.byTitle[key]; ok && idx < len(h.entries) {
 		e := h.entries[idx]
-		if !e.isNAS() && !e.isLocal() && titleKey(e.Name) == key {
+		if !e.isNAS() && !e.isLocal() && !e.isMedia() && titleKey(e.Name) == key {
 			return e, true
 		}
 		h.rebuildTitleIndex()
@@ -194,7 +222,7 @@ func (h *historyStore) findLocalByPath(path string) (historyEntry, bool) {
 func (h *historyStore) rebuildTitleIndex() {
 	idx := make(map[string]int, len(h.entries))
 	for i, e := range h.entries {
-		if e.isNAS() || e.isLocal() {
+		if e.isNAS() || e.isLocal() || e.isMedia() {
 			continue
 		}
 		k := titleKey(e.Name)
@@ -211,20 +239,26 @@ func (h *historyStore) rebuildTitleIndex() {
 	}
 }
 
-func (h *historyStore) listRows(now time.Time) []historyListRow {
+// listRows builds the grouped history rows, skipping entries the visible
+// predicate rejects (media entries of accounts that are not currently
+// saved). gen must change whenever the predicate's answers may change.
+func (h *historyStore) listRows(now time.Time, visible func(historyEntry) bool, gen uint64) []historyListRow {
 	localNow := now.Local()
 	dayStart := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, localNow.Location())
 	var head *historyEntry
 	if len(h.entries) > 0 {
 		head = &h.entries[0]
 	}
-	if h.rowsHead == head && h.rowsLen == len(h.entries) && h.rowsDayStart.Equal(dayStart) && len(h.rowsCache) > 0 {
+	if h.rowsHead == head && h.rowsLen == len(h.entries) && h.rowsDayStart.Equal(dayStart) && h.rowsGen == gen && h.rowsCache != nil {
 		return h.rowsCache
 	}
 	dayEnd := dayStart.AddDate(0, 0, 1)
 	rows := make([]historyListRow, 0, len(h.entries)+2)
 	heading := ""
 	for i, e := range h.entries {
+		if visible != nil && !visible(e) {
+			continue
+		}
 		group := "更早"
 		if !e.Updated.Before(dayStart) && e.Updated.Before(dayEnd) {
 			group = "今天"
@@ -239,6 +273,7 @@ func (h *historyStore) listRows(now time.Time) []historyListRow {
 	h.rowsHead = head
 	h.rowsLen = len(h.entries)
 	h.rowsDayStart = dayStart
+	h.rowsGen = gen
 	return rows
 }
 
@@ -254,6 +289,9 @@ func (h *historyStore) note(e historyEntry) {
 			if e.isLocal() && e.LocalPoster == "" {
 				e.LocalPoster, e.PosterManual = old.LocalPoster, old.PosterManual
 				e.PosterSeriesID = old.PosterSeriesID
+			}
+			if e.isNAS() && e.Pic == "" {
+				e.Pic = old.Pic
 			}
 		}
 	}
@@ -302,6 +340,10 @@ func (h *historyStore) flush() error {
 	if !h.dirty || h.path == "" {
 		return nil
 	}
+	if h.readErr != nil {
+		// Preserve the original file if startup could not load it.
+		return h.readErr
+	}
 	if err := writeJSONFile(h.path, h.entries); err != nil {
 		return err
 	}
@@ -321,14 +363,7 @@ func readHistory(path string) ([]historyEntry, error) {
 	if err := json.Unmarshal(data, &entries); err != nil {
 		return nil, fmt.Errorf("读取播放历史：%w", err)
 	}
-	kept := entries[:0]
-	for _, entry := range entries {
-		if entry.isNAS() {
-			continue
-		}
-		kept = append(kept, entry)
-	}
-	return kept, nil
+	return entries, nil
 }
 
 // restoreHistory reads the history kept beside the saved source.
@@ -339,6 +374,7 @@ func (a *app) restoreHistory() {
 	}
 	a.history.path = filepath.Join(filepath.Dir(sourcePath), "history.json")
 	entries, err := readHistory(a.history.path)
+	a.history.readErr = err
 	if err != nil {
 		a.status = err.Error()
 		return
@@ -390,6 +426,18 @@ func (a *app) recordHistory(p mediaPlayer, now time.Time) {
 			Duration:  duration,
 			Updated:   now,
 		})
+	case a.playingMedia && a.playingMediaItem != "":
+		a.noteMediaPlayback(position, duration, now)
+	case a.playingSMB && a.playingSMBPath != "":
+		// A failed automatic switch leaves the old player running. Keep its
+		// completion until playback actually moves back before the skip point.
+		if completedFrom := a.smbPlayback.completedFrom; completedFrom > 0 {
+			if time.Duration(position*float64(time.Second))+time.Second >= completedFrom {
+				return
+			}
+			a.smbPlayback.completedFrom = 0
+		}
+		a.noteSMBPlayback(position, duration, now)
 	case a.playingFile && a.playingFilePath != "":
 		a.history.noted = now
 		poster, seriesID := a.takePendingLocalPoster()
@@ -410,6 +458,43 @@ func (a *app) recordHistory(p mediaPlayer, now time.Time) {
 	if now.Sub(a.history.saved) >= historySaveGap {
 		a.flushHistory()
 	}
+}
+
+func (a *app) noteSMBPlayback(position, duration float64, now time.Time) {
+	a.history.noted = now
+	srv, _ := a.smbServer(a.playingSMBServer)
+	a.history.note(historyEntry{
+		Name:      a.playingSMBName,
+		Pic:       a.playingSMBPic,
+		ConfigURL: srv.server().URL(),
+		SiteKey:   a.playingSMBServer,
+		Kind:      historyKindNAS,
+		NASShare:  srv.Share,
+		Origin:    a.playingSMBOrigin,
+		VideoID:   a.playingSMBPath,
+		Line:      srv.Address,
+		Episode:   a.playingSMBEpisode,
+		Position:  position,
+		Duration:  duration,
+		Updated:   now,
+	})
+}
+
+func (a *app) noteMediaPlayback(position, duration float64, now time.Time) {
+	a.history.noted = now
+	a.history.note(historyEntry{
+		Name:      a.playingMediaName,
+		Pic:       a.playingMediaPic,
+		SiteKey:   a.playingMediaServer,
+		Kind:      historyKindMedia,
+		MediaUser: a.playingMediaUser,
+		Origin:    a.playingMediaOrigin,
+		VideoID:   a.playingMediaItem,
+		Episode:   a.playingMediaEpisode,
+		Position:  position,
+		Duration:  duration,
+		Updated:   now,
+	})
 }
 
 func (a *app) recordLocalCompletion(p mediaPlayer) {
@@ -458,25 +543,66 @@ type localFileCheck struct {
 	at time.Time
 }
 
+func checkLocalFile(path string) localFileCheck {
+	info, err := os.Stat(path)
+	return localFileCheck{ok: err == nil && !info.IsDir(), at: time.Now()}
+}
+
+func (a *app) cacheLocalFileCheck(path string, check localFileCheck) {
+	if a.localFileChecks == nil {
+		a.localFileChecks = make(map[string]localFileCheck)
+	}
+	a.localFileChecks[path] = check
+}
+
+// The first frame must not wait for a sleeping drive or a disconnected mount.
+// Keep the previous answer during refresh. A click still rechecks the file.
+func (a *app) resumeAvailability(e historyEntry) (available, checking bool) {
+	if !e.isLocal() || e.VideoID == "" {
+		return a.historyAvailable(e), false
+	}
+	path := e.VideoID
+	last, known := a.localFileChecks[path]
+	if known && time.Since(last.at) < localFileCheckTTL {
+		return last.ok, false
+	}
+	if a.homeResumeCheck == path && a.running(jobResumeFile) {
+		return last.ok, !known
+	}
+	a.homeResumeCheck = path
+	save := func(check localFileCheck) {
+		// A history row or an explicit resume may have checked it since.
+		if a.localFileChecks[path] == last {
+			a.cacheLocalFileCheck(path, check)
+		}
+	}
+	a.run(jobResumeFile, "", func(context.Context) (jobResult, error) {
+		check := checkLocalFile(path)
+		return jobResult{apply: func() { save(check) }}, nil
+	}, func(error) { save(localFileCheck{at: time.Now()}) })
+	current, known := a.localFileChecks[path]
+	return current.ok, !known
+}
+
 // historyAvailable reports whether the entry's source or local file is still available.
 func (a *app) historyAvailable(e historyEntry) bool {
 	if e.isNAS() {
-		return false
+		_, ok := a.smbServerForHistory(e)
+		return ok
 	}
 	if e.isLocal() {
 		if e.VideoID == "" {
 			return false
 		}
-		now := time.Now()
-		if c, ok := a.localFileChecks[e.VideoID]; ok && now.Sub(c.at) < localFileCheckTTL {
+		if c, ok := a.localFileChecks[e.VideoID]; ok && time.Since(c.at) < localFileCheckTTL {
 			return c.ok
 		}
-		info, err := os.Stat(e.VideoID)
-		ok := err == nil && !info.IsDir()
-		if a.localFileChecks == nil {
-			a.localFileChecks = map[string]localFileCheck{}
-		}
-		a.localFileChecks[e.VideoID] = localFileCheck{ok: ok, at: now}
+		check := checkLocalFile(e.VideoID)
+		a.cacheLocalFileCheck(e.VideoID, check)
+		return check.ok
+	}
+	if e.isMedia() {
+		_, ok := a.mediaServerForHistory(e)
 		return ok
 	}
 	return a.configAvailable(e.ConfigURL)
@@ -530,6 +656,11 @@ func resumePoint(detail catalog.Detail, e historyEntry) (line int, episode catal
 // resume plays an entry from where it stopped, straight into the player.
 func (a *app) resume(e historyEntry) {
 	if e.isNAS() {
+		a.resumeSMB(e)
+		return
+	}
+	if e.isMedia() {
+		a.resumeMedia(e)
 		return
 	}
 	if e.isLocal() {
@@ -574,6 +705,7 @@ func (a *app) resume(e historyEntry) {
 	assets := strings.TrimSpace(a.browser.assets)
 	sniff := a.sniffPage
 	a.cancelJob(jobTitle)
+	deadline := time.Now().Add(routeWalkLimit)
 	a.run(jobPlay, "继续播放", func(ctx context.Context) (jobResult, error) {
 		// Match the saved episode by name or number, never by another site's
 		// list position. A missing episode or failed resolution falls back.
@@ -616,7 +748,7 @@ func (a *app) resume(e historyEntry) {
 				return jobResult{}, false
 			}
 			t := &titlePage{name: e.Name, pic: e.Pic, item: item, session: session, detail: &detail, line: line, routeNote: noteSwitchedLine(detail, from, line), routeExhausted: exhausted}
-			return a.savedEpisodeResult(t, play, episode, at), true
+			return a.savedEpisodeResult(t, play, episode, at, deadline), true
 		}
 		if !e.finished() {
 			if result, ok := tryPreferred(e.Episode, time.Duration(e.Position*float64(time.Second))); ok {
@@ -660,7 +792,7 @@ func (a *app) resume(e historyEntry) {
 			return jobResult{}, err
 		}
 		t := &titlePage{name: e.Name, pic: e.Pic, item: item, session: session, detail: &detail, line: line, routeNote: noteSwitchedLine(detail, from, line), routeExhausted: exhausted}
-		return a.savedEpisodeResult(t, play, episode, at), nil
+		return a.savedEpisodeResult(t, play, episode, at, deadline), nil
 	}, nil)
 }
 
@@ -668,10 +800,35 @@ func (a *app) historyClearButton(c *ui.Context) bool {
 	return a.armedDangerButtonStyled(c, "clear-history", "清空历史", "确认清空？", "", 6, 13, 12.5)
 }
 
+func (a *app) clearVisibleHistory() {
+	h := &a.history
+	snapshot := h.entries
+	var kept []historyEntry
+	var removed []int
+	for i, entry := range snapshot {
+		if a.mediaEntryCurrent(entry) {
+			removed = append(removed, i)
+		} else {
+			kept = append(kept, entry)
+		}
+	}
+	h.entries, h.dirty = kept, true
+	h.byTitle, h.rowsCache, h.list = nil, nil, ui.ListState{}
+	a.flushHistory()
+	a.setUndoNotice("已清空播放历史", "撤销", func() {
+		for _, i := range removed {
+			h.restore(i, snapshot[i])
+		}
+		h.list = ui.ListState{}
+		a.flushHistory()
+	})
+}
+
 func (a *app) historyView(c *ui.Context) {
 	h := &a.history
 	p := paletteFor(c)
-	if len(h.entries) == 0 {
+	rows := h.listRows(c.Now(), a.mediaEntryCurrent, a.media.gen)
+	if len(rows) == 0 {
 		ui.Column(c).Fill().Children(func() {
 			ui.Row(c).FillWidth().Padding(0, scrollGutter, 0, 0).Justify(ui.End).Children(func() {
 				a.localPosterSettingsButton(c)
@@ -691,25 +848,13 @@ func (a *app) historyView(c *ui.Context) {
 			ui.Text(c, "观看记录仅保存在本机").FontSize(listSummaryFontSize).TextColor(p.textMuted).Grow(1)
 			a.localPosterSettingsButton(c)
 			if a.historyClearButton(c) {
-				snapshot := append([]historyEntry(nil), h.entries...)
-				h.entries, h.dirty = nil, true
-				h.byTitle, h.rowsCache, h.list = nil, nil, ui.ListState{}
-				a.flushHistory()
-				a.setUndoNotice("已清空播放历史", "撤销", func() {
-					if len(a.history.entries) == 0 {
-						a.history.entries = snapshot
-					} else {
-						for i := len(snapshot) - 1; i >= 0; i-- {
-							a.history.restore(0, snapshot[i])
-						}
-					}
-					a.history.byTitle, a.history.rowsCache, a.history.list = nil, nil, ui.ListState{}
-					a.history.dirty = true
-					a.flushHistory()
-				})
+				a.clearVisibleHistory()
+				rows = nil
 			}
 		})
-		rows := h.listRows(c.Now())
+		if len(rows) == 0 {
+			return
+		}
 		h.list.Key = func(row int) any { return rows[row].key }
 		h.list.Label = func(row int) string { return rows[row].label }
 		ui.List(c, &h.list, len(rows), func(row int) {
@@ -755,9 +900,14 @@ func (a *app) historyRow(c *ui.Context, i int, e historyEntry) {
 				origin := e.Origin
 				originColor := p.textFaint
 				if !available {
-					if e.isLocal() {
+					switch {
+					case e.isLocal():
 						origin = "文件已移除"
-					} else {
+					case e.isMedia():
+						origin = "服务器已移除"
+					case e.isNAS():
+						origin = "SMB 已移除"
+					default:
 						origin = "片源已移除"
 					}
 					originColor = p.warning
@@ -771,10 +921,20 @@ func (a *app) historyRow(c *ui.Context, i int, e historyEntry) {
 			a.resume(e)
 		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			if e.isLocal() && glassButton(c, "匹配封面").Height(34).Padding(0, 10).FontSize(12.5).Label("匹配封面 "+e.Name).Clicked() {
+			if available && e.isLocal() && glassButton(c, "匹配封面").Height(34).Padding(0, 10).FontSize(12.5).Label("匹配封面 "+e.Name).Clicked() {
 				a.openLocalPosterDialog(e)
 			}
 			switch {
+			case !available && (e.isMedia() || e.isNAS()):
+				if glassButton(c, "添加服务器").Height(34).Padding(0, 14).FontSize(12.5).Label("添加服务器以恢复 " + e.Name).Clicked() {
+					a.switchTab(routeSources)
+					a.sourcesTab = 2
+					if e.isNAS() {
+						a.openAddSMB("")
+					} else {
+						a.openAddMediaServer("")
+					}
+				}
 			case available:
 				resumeBtn := ui.ButtonBase(c.Key("hist-resume-"+e.dedupKey())).Height(34).Padding(0, 14).Gap(6).Radius(9).
 					AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("继续播放 " + e.Name)

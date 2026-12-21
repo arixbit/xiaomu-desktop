@@ -48,6 +48,33 @@ func TestFixRepeatedResultAllocation(t *testing.T) {
 	}
 }
 
+func TestLibraryBatchWithoutNewItemsKeepsResultSnapshot(t *testing.T) {
+	doc, events := makeBenchLibraryEvents(1, 2)
+	a := &app{library: libraryBrowser{root: doc}}
+	defer a.close()
+	s := &a.library.search
+	s.query = "合成"
+	a.applyLibraryEvents(s, events)
+	beforeItems, beforeGroups := &s.items[0], &s.groups[0]
+	entry := events[0].Result.Target.Entry
+	empty := library.Event{Result: &library.Result{Target: library.Target{Entry: entry}}, Completed: 2}
+	a.applyLibraryEvents(s, []library.Event{empty})
+	if &s.groups[0] != beforeGroups || s.progress.Completed != 2 {
+		t.Error("empty reply should update progress and retain the result groups")
+	}
+	duplicate := library.Event{Result: &library.Result{
+		Target: library.Target{Entry: entry, Page: 1},
+		Page:   catalog.Page{Videos: events[0].Result.Page.Videos, HasNext: true},
+	}}
+	a.applyLibraryEvents(s, []library.Event{duplicate})
+	if &s.items[0] != beforeItems || &s.groups[0] != beforeGroups || s.groupIndexHead != beforeItems {
+		t.Error("duplicate reply should retain the results and their index")
+	}
+	if len(s.more) != 1 || s.more[0].Page != 2 {
+		t.Fatalf("duplicate reply lost next page: %+v", s.more)
+	}
+}
+
 func TestFixResultSnapshotOwnership(t *testing.T) {
 	doc := &config.Config{URL: "https://example.com/config.json"}
 	items := []library.Item{

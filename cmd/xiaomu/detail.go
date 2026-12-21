@@ -33,7 +33,7 @@ type titlePage struct {
 	name, pic        string
 	score            string            // Douban score, when the opener knew one
 	seeds            []library.Item    // sources known when the page opened
-	sourceScan       *libraryScan      // private title search for playback from history or following
+	sourceScan       *libraryScan      // this title's independent source lookup
 	failed           map[string]string // source → why it could not be read
 	auto             bool              // open the first source that reads
 	searchFallback   bool              // a saved source may have disappeared
@@ -90,7 +90,7 @@ func (a *app) showTitle(name, pic string, seeds []library.Item, searchFallback b
 	}
 	if len(seeds) == 0 || preferred.VideoID != "" && a.configAvailable(preferred.ConfigURL) && !knownPreferred {
 		a.title.searchFallback = false
-		a.startScan(&a.library.search, name, false)
+		a.startTitleSearch()
 		return
 	}
 	a.autoOpenTitle()
@@ -100,6 +100,8 @@ func (a *app) showTitle(name, pic string, seeds []library.Item, searchFallback b
 func (a *app) clearTitle() {
 	a.cancelJob(jobTitle)
 	a.cancelJob(jobPlay)
+	a.closeShareDialog()
+	a.episodeOpening = nil
 	if a.title != nil {
 		if s := a.title.sourceScan; s != nil {
 			a.stopScan(s)
@@ -258,7 +260,8 @@ func (a *app) autoOpenTitle() {
 	}
 	// Library replies arrive out of order. Give the saved source its chance
 	// before auto-opening a quicker search response from another site.
-	if !preferredSeen && preferred.VideoID != "" && a.configAvailable(preferred.ConfigURL) && a.library.search.running && titleKey(a.library.search.query) == titleKey(t.name) {
+	search := a.titleSearch()
+	if !preferredSeen && preferred.VideoID != "" && a.configAvailable(preferred.ConfigURL) && search.running && titleKey(search.query) == titleKey(t.name) {
 		return
 	}
 	if len(untried) >= 2 && detailHedgeDelay > 0 {
@@ -271,8 +274,49 @@ func (a *app) autoOpenTitle() {
 	}
 	if t.searchFallback {
 		t.searchFallback = false
-		a.startScan(&a.library.search, t.name, false)
+		a.startTitleSearch()
 	}
+}
+
+func (a *app) startTitleSearch() {
+	if a.inStack(routeSearch) && a.title.sourceScan == nil {
+		a.title.sourceScan = &libraryScan{}
+	}
+	a.startScan(a.titleSearch(), a.title.name, false)
+}
+
+func (a *app) refreshTitleSearch(previousDocs map[string]*config.Config) {
+	t := a.title
+	if t == nil || t.sourceScan == nil {
+		return
+	}
+	root := a.library.root
+	if root == nil {
+		a.stopScan(t.sourceScan)
+		t.sourceScan = nil
+		return
+	}
+
+	// Retain known sources from depot lines while their documents load again.
+	// Keep the previous documents out of the refreshed scan's cache.
+	docs := a.library.reachableDocuments(previousDocs)
+
+	known := a.candidates()
+	t.seeds = known[:0]
+	for _, item := range known {
+		doc := docs[configURL(item.Entry)].doc
+		if doc == nil || item.Entry.Config == nil {
+			continue
+		}
+		key := item.Entry.Key()
+		entry, ok := findSite(doc, key, item.Entry.Site.Key)
+		if ok && entry.Key() == key {
+			entry.Line = item.Entry.Line
+			item.Entry = entry
+			t.seeds = append(t.seeds, item)
+		}
+	}
+	a.startScan(t.sourceScan, t.name, false)
 }
 
 // openItem reads a video's detail from its own site.
@@ -588,6 +632,10 @@ func (a *app) initialEpisodeChunk(title string, detail catalog.Detail, lineIdx i
 
 // showRelated replaces a title nobody has with the search that looked for it.
 func (a *app) showRelated() {
+	if a.inStack(routeSearch) {
+		a.pop()
+		return
+	}
 	a.browser.query = a.library.search.query
 	a.clearTitle()
 	a.nav[len(a.nav)-1] = routeSearch
@@ -676,8 +724,9 @@ func (a *app) loadEpisode(line string, episode catalog.Episode, at time.Duration
 	}
 	a.playbackWait = playbackWait{}
 	a.beginSourceAttempt(t.item, line, episode.Name)
+	opening := a.beginEpisodeOpening("", line, episode.Name)
 	resolver := resolve.Resolver{Sniff: a.sniffPage, Parsers: entryParsers(t.item.Entry)}
-	a.run(jobPlay, label, func(ctx context.Context) (jobResult, error) {
+	a.runUntil(jobPlay, label, a.routeWalk.deadline, func(ctx context.Context) (jobResult, error) {
 		selected := episode
 		var refreshed []catalog.Source
 		var lineIndex int
@@ -718,6 +767,7 @@ func (a *app) loadEpisode(line string, episode catalog.Episode, at time.Duration
 		if a.title != t {
 			return
 		}
+		a.episodeOpening = nil
 		a.failSourceAttempt()
 		a.failureUI.retrying = false
 		a.failureUI.retryJobGen = 0
@@ -753,6 +803,7 @@ func (a *app) loadEpisode(line string, episode catalog.Episode, at time.Duration
 			return
 		}
 	})
+	opening.jobGen = a.jobGen(jobPlay)
 	if a.failureUI.retrying {
 		if a.running(jobPlay) {
 			a.failureUI.retryJobGen = a.jobGen(jobPlay)
@@ -808,14 +859,14 @@ func (a *app) resumeAfterPanLogin(line string, episode catalog.Episode, at time.
 }
 
 // startEpisode opens resolved media as an episode of the title on show.
-func (a *app) startEpisode(play catalog.Playback, line string, episode catalog.Episode, at time.Duration) {
-	a.startEpisodeInternal(play, line, episode, at, false)
+func (a *app) startEpisode(play catalog.Playback, line string, episode catalog.Episode, at time.Duration) *episodeOpening {
+	return a.startEpisodeInternal(play, line, episode, at, false)
 }
 
-func (a *app) startEpisodeInternal(play catalog.Playback, line string, episode catalog.Episode, at time.Duration, retried bool) {
+func (a *app) startEpisodeInternal(play catalog.Playback, line string, episode catalog.Episode, at time.Duration, retried bool) *episodeOpening {
 	t := a.title
 	if t == nil {
-		return
+		return nil
 	}
 	wasReplacing := a.player != nil
 	prevLine := a.playingSource
@@ -825,6 +876,7 @@ func (a *app) startEpisodeInternal(play catalog.Playback, line string, episode c
 	a.sourceAttempt.line, a.sourceAttempt.episode = line, episode.Name
 	a.flushHistory()
 	if !a.openEpisodeMedia(play) {
+		a.episodeOpening = nil
 		a.failSourceAttempt()
 		a.failureUI.retrying = false
 		a.failureUI.retryJobGen = 0
@@ -836,15 +888,14 @@ func (a *app) startEpisodeInternal(play catalog.Playback, line string, episode c
 			cause = "无法打开播放地址"
 		}
 		openErr := errors.New(cause)
-		if a.hopOrFail(line, episode, at, openErr, openErr, retried) {
-			return
-		}
-		return
+		a.hopOrFail(line, episode, at, openErr, openErr, retried)
+		return nil
 	}
-	a.notePlayingEpisode(line, episode, at)
+	opening := a.notePlayingEpisode(line, episode, at)
 	if wasReplacing && prevLine != "" && prevLine != line {
-		a.showPlayerOSD("已切换：" + line)
+		opening.confirmation = "已切换：" + line
 	}
+	return opening
 }
 
 func selectPlaybackStream(play catalog.Playback) (catalog.Stream, int, bool) {
@@ -894,9 +945,11 @@ func (a *app) openEpisodeMedia(play catalog.Playback) bool {
 	return true
 }
 
-func (a *app) notePlayingEpisode(line string, episode catalog.Episode, at time.Duration) {
+func (a *app) notePlayingEpisode(line string, episode catalog.Episode, at time.Duration) *episodeOpening {
 	t := a.title
 	a.playingSource, a.playingEpisode, a.resumeAt = line, episode.Name, at
+	opening := a.beginEpisodeOpening("", line, episode.Name)
+	opening.player = a.player
 	a.playbackStarted = false
 	a.rememberWalkEpisode(line, episode, at)
 	a.playingSourceIdx, a.playingEpisodeIdx = -1, -1
@@ -906,6 +959,7 @@ func (a *app) notePlayingEpisode(line string, episode catalog.Episode, at time.D
 	a.revealContinueWatching(t.name)
 	a.updateFollowedTitle()
 	a.startDanmaku()
+	return opening
 }
 
 var spacedDashEpisode = regexp.MustCompile(`(?:\s+[-–—]\s*)0*([0-9]{1,3})(?:\s*[\[\(【（]|$)`)
@@ -1031,7 +1085,10 @@ func (a *app) detailView(c *ui.Context) {
 	if pic == "" && t.detail != nil && t.detail.Pic != "" {
 		pic = t.detail.Pic
 	}
-	posterSrc := a.poster(c, pic)
+	posterSrc, reused := a.discovery.posters.reuse(pic)
+	if !reused {
+		posterSrc = a.poster(c, pic)
+	}
 
 	ui.Box(c).Fill().Children(func() {
 		if !p.reduceTransparency {
@@ -1087,6 +1144,28 @@ func (a *app) detailResumeCTA(t *titlePage) (label, lineName string, ep catalog.
 	return "", "", catalog.Episode{}, 0, false
 }
 
+// detailLoading reports whether the currently open title is still waiting for
+// its initial detail metadata (either searching for candidate sources or
+// reading the first candidate). Once detail is loaded, switching sources keeps
+// the existing content visible instead of reverting to skeletons.
+func (a *app) detailLoading(t *titlePage) bool {
+	if t == nil || t.detail != nil {
+		return false
+	}
+	if a.running(jobTitle) {
+		return true
+	}
+	s := a.titleSearch()
+	return s != nil && s.running && titleKey(s.query) == titleKey(t.name)
+}
+
+func detailScoreBadge(c *ui.Context, p appPalette, score string) {
+	ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+		ui.Icon(c, iconStarFilled).Size(12, 12).TextColor(p.gold).PassThrough()
+		ui.Text(c, "豆瓣 "+score).FontSize(13).Bold().TextColor(p.gold).SingleLine()
+	})
+}
+
 // detailHero renders the poster and editorial metadata at the top of the detail page.
 func (a *app) detailHero(c *ui.Context, t *titlePage, posterSrc ui.ImageSource) {
 	p := paletteFor(c)
@@ -1101,8 +1180,29 @@ func (a *app) detailHero(c *ui.Context, t *titlePage, posterSrc ui.ImageSource) 
 		ui.Column(c).Grow(1).MinWidth(0).Gap(10).Children(func() {
 			ui.Text(c, t.name).FontSize(30).Bold()
 			if t.detail == nil {
-				ui.Row(c).Wrap().Gap(10).AlignItems(ui.Center).Children(func() {
+				loading := a.detailLoading(t)
+				if t.score != "" || loading {
+					ui.Row(c).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
+						if t.score != "" {
+							detailScoreBadge(c, p, t.score)
+							if loading {
+								ui.Text(c, "·").FontSize(13).TextColor(p.textFaint).SingleLine()
+							}
+						}
+						if loading {
+							detailHeroMetaSkeleton(c, p, t.score != "")
+						}
+					})
+				}
+				if loading {
+					detailHeroSynopsisSkeleton(c, p)
+				}
+				ui.Row(c).FillWidth().Wrap().Gap(10).AlignItems(ui.Center).Padding(2, 0, 0, 0).Children(func() {
+					if loading {
+						skeletonBlock(c, "detail-cta-skel", p, 116, 38, 9, true)
+					}
 					a.favoriteButton(c)
+					a.shareButton(c)
 				})
 				return
 			}
@@ -1116,6 +1216,9 @@ func (a *app) detailHero(c *ui.Context, t *titlePage, posterSrc ui.ImageSource) 
 					shown := ctaLabel
 					if playingNow {
 						shown = "正在打开…"
+						if opening := a.pendingEpisodeOpening(); opening != nil {
+							shown = opening.message()
+						}
 					}
 					cta := ui.ButtonBase(c.Key("detail-play-cta")).Height(38).Padding(0, 18).Gap(8).Radius(9).
 						AlignItems(ui.Center).Cursor(ui.CursorPointer).Disabled(playingNow).Label(shown)
@@ -1139,6 +1242,7 @@ func (a *app) detailHero(c *ui.Context, t *titlePage, posterSrc ui.ImageSource) 
 					}
 				}
 				a.favoriteButton(c)
+				a.shareButton(c)
 			})
 			if a.title != t {
 				return
@@ -1172,10 +1276,7 @@ func (a *app) detailHeroMeta(c *ui.Context, t *titlePage) {
 	}
 	ui.Row(c).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 		if t.score != "" {
-			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, iconStarFilled).Size(12, 12).TextColor(p.gold).PassThrough()
-				ui.Text(c, "豆瓣 "+t.score).FontSize(13).Bold().TextColor(p.gold).SingleLine()
-			})
+			detailScoreBadge(c, p, t.score)
 		}
 		if len(parts) > 0 {
 			if t.score != "" {
@@ -1333,7 +1434,8 @@ func detailSourceFailBadge(msg string) string {
 func (a *app) detailSourceStrip(c *ui.Context, candidates []library.Item) {
 	t, search := a.title, &a.library.search
 	p := paletteFor(c)
-	searching := search.running && titleKey(search.query) == titleKey(t.name)
+	lookup := a.titleSearch()
+	searching := lookup.running && titleKey(lookup.query) == titleKey(t.name)
 	showRelated := titleKey(search.query) == titleKey(t.name) && len(search.groups) > 1 && len(candidates) > 0
 	ui.Column(c).FillWidth().Gap(9).Children(func() {
 		ui.Row(c).FillWidth().MinHeight(28).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
@@ -1354,12 +1456,12 @@ func (a *app) detailSourceStrip(c *ui.Context, candidates []library.Item) {
 				stopBtn.Background(stopBtn.AnimateColor("detail-search-bg", bg, animColor)).Border(1, p.accentBorder)
 				stopBtn.Children(func() {
 					loadingIndicator(c, 11, p.accent)
-					ui.Text(c, fmt.Sprintf("后台找源 %d/%d", search.progress.Completed, search.progress.Total)).
+					ui.Text(c, fmt.Sprintf("后台找源 %d/%d", lookup.progress.Completed, lookup.progress.Total)).
 						FontSize(12).FontFeatures("tnum").TextColor(p.accentLightText).SingleLine().ContentTransition(ctNumeric).PassThrough()
 					ui.Text(c, "· 停止").FontSize(11.5).TextColor(p.textMuted).SingleLine().PassThrough()
 				})
 				if applyPressPose(stopBtn).Clicked() {
-					a.stopScan(search)
+					a.stopScan(lookup)
 				}
 			case !a.inStack(routeSearch) && a.library.root != nil && titleKey(search.query) != titleKey(t.name):
 				findBtn := ui.ButtonBase(c.Key("detail-find-sources")).Height(28).Padding(0, 10).Gap(5).Radius(8).
@@ -1386,45 +1488,54 @@ func (a *app) detailSourceStrip(c *ui.Context, candidates []library.Item) {
 			}
 		})
 		if len(candidates) > 0 {
-			ui.ScrollHorizontal(c.Key("detail-source-chips")).Label("片源列表").FillWidth().
-				Padding(0, 0, 12, 0).Gap(8).AlignItems(ui.Center).ScrollbarStyle(appScrollbar).Children(func() {
-				for _, item := range candidates {
-					if a.title != t {
-						return
-					}
-					key := itemKey(item)
-					loading := a.running(jobTitle) && itemKey(t.pending) == key
-					state := detailSourceChipState(t, item, a.playFailure)
-					isPan := isPanSiteKind(item.Entry.Site.Kind)
-					latencyText := ""
-					tier := 0
-					tip := item.Entry.Label()
-					switch {
-					case loading:
-						latencyText = "读取中…"
-					case state == sourceChipFailed || state == sourceChipSelectedFailed:
-						msg := t.failed[key]
-						if msg == "" && a.playFailure != nil && a.playFailure.err != nil {
-							msg = a.playFailure.err.Error()
+			ui.Row(c.Key("detail-source-viewport")).FillWidth().Height(36).AlignItems(ui.Center).Children(func() {
+				ui.ScrollHorizontal(c.Key("detail-source-chips")).Label("片源列表").Tooltip("横向滚动查看更多片源").Grow(1).MinWidth(0).Height(36).
+					Padding(0, 4, 0, 0).Gap(8).AlignItems(ui.Center).Scrollbars(false).Children(func() {
+					for _, item := range candidates {
+						if a.title != t {
+							return
 						}
-						latencyText = detailSourceFailBadge(msg)
-						if msg != "" {
-							tip = msg
+						key := itemKey(item)
+						loading := a.running(jobTitle) && itemKey(t.pending) == key
+						state := detailSourceChipState(t, item, a.playFailure)
+						isPan := isPanSiteKind(item.Entry.Site.Kind)
+						latencyText := ""
+						tier := 0
+						tip := item.Entry.Label()
+						switch {
+						case loading:
+							latencyText = "读取中…"
+						case state == sourceChipFailed || state == sourceChipSelectedFailed:
+							msg := t.failed[key]
+							if msg == "" && a.playFailure != nil && a.playFailure.err != nil {
+								msg = a.playFailure.err.Error()
+							}
+							latencyText = detailSourceFailBadge(msg)
+							if msg != "" {
+								tip = msg
+							}
+						default:
+							if d, ok := a.latency.get(item.Entry.Key()); ok {
+								latencyText = formatLatency(d)
+								tier = latencyTier(d.Milliseconds())
+							}
 						}
-					default:
-						if d, ok := a.latency.get(item.Entry.Key()); ok {
-							latencyText = formatLatency(d)
-							tier = latencyTier(d.Milliseconds())
+						chipEl := sourceStatusChip(c, "src-"+key, item.Entry.Label(), isPan, latencyText, tier, state).
+							Label("来源 " + item.Entry.Label()).Tooltip(tip)
+						if chipEl.Clicked() {
+							t.auto = false
+							a.openCandidate(item)
 						}
 					}
-					chipEl := sourceStatusChip(c, "src-"+key, item.Entry.Label(), isPan, latencyText, tier, state).
-						Label("来源 " + item.Entry.Label()).Tooltip(tip)
-					if chipEl.Clicked() {
-						t.auto = false
-						a.openCandidate(item)
-					}
+				})
+				if len(candidates) > 1 {
+					ui.Box(c.Key("detail-source-more")).Width(20).Height(36).Shrink(0).Center().PassThrough().Children(func() {
+						ui.Text(c, "›").FontSize(18).TextColor(p.accent).PassThrough()
+					})
 				}
 			})
+		} else if searching {
+			detailSourceChipsSkeleton(c, p)
 		}
 		if a.title != t {
 			return
@@ -1467,12 +1578,12 @@ func isGenericLineName(name string) bool {
 	return s == "" || s == "线路" || s == "默认" || s == "默认线路"
 }
 
-func detailEpisodeColumns(c *ui.Context) int {
+func (a *app) detailEpisodeColumns(c *ui.Context) int {
 	winW, _ := c.Size()
 	if winW <= 0 {
 		return 10
 	}
-	sideW, _ := activeSidebarWidth(winW)
+	sideW, _ := a.sidebarLayout(winW)
 	contentW := winW - sideW - 78
 	switch {
 	case contentW >= 760:
@@ -1499,7 +1610,13 @@ func useEpisodeGrid(episodes []catalog.Episode) bool {
 
 func (a *app) detailPlaybackSection(c *ui.Context) {
 	t := a.title
-	if t == nil || t.detail == nil {
+	if t == nil {
+		return
+	}
+	if t.detail == nil {
+		if a.detailLoading(t) {
+			detailPlaybackSkeleton(c, a.detailEpisodeColumns(c))
+		}
 		return
 	}
 	p := paletteFor(c)
@@ -1518,7 +1635,10 @@ func (a *app) detailPlaybackSection(c *ui.Context) {
 	showLines := len(t.detail.Sources) > 1 || !isGenericLineName(line.Name)
 	showChunks := count > episodeChunk
 	if showLines || showChunks {
-		ui.Column(c).FillWidth().Gap(0).Children(func() {
+		ui.Column(c).FillWidth().Gap(7).Children(func() {
+			if count > 1 {
+				ui.Text(c, "选集").FontSize(14).Bold().TextColor(p.text).SingleLine()
+			}
 			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 				if showLines {
 					ui.ScrollHorizontal(c.Key("detail-line-tabs")).Grow(1).MinWidth(0).Gap(18).Scrollbars(false).Children(func() {
@@ -1570,7 +1690,7 @@ func (a *app) detailPlaybackSection(c *ui.Context) {
 	page := line.Episodes[start:min(start+episodeChunk, count)]
 	gridKey := fmt.Sprintf("episodes-%d-%d", t.line, t.chunk)
 	if count > 1 && useEpisodeGrid(page) {
-		cols := detailEpisodeColumns(c)
+		cols := a.detailEpisodeColumns(c)
 		ui.Grid(c.Key(gridKey)).FillWidth().Columns(cols).Gap(8).Children(func() {
 			for j, episode := range page {
 				globalIdx := start + j
@@ -1664,12 +1784,12 @@ func (a *app) detailEpisodeButton(c *ui.Context, key int, episode catalog.Episod
 	border := p.border
 	fg := p.text
 	if active {
-		bg = p.accent
-		border = p.accent
-		fg = p.accentText
+		bg = p.accentSoft
+		border = p.accentBorder
+		fg = p.text
 		if hovered {
-			bg = p.accentHover
-			border = p.accentHover
+			bg = p.surfaceSelected
+			border = p.accent
 		}
 	} else {
 		if watched {
@@ -1702,6 +1822,8 @@ func (a *app) detailEpisodeButton(c *ui.Context, key int, episode catalog.Episod
 			knownWidth: innerW,
 		})
 		if active {
+			ui.Box(c.Key(fmt.Sprintf("detail-episode-selected-%d", key))).Size(5, 5).Radius(3).
+				Absolute().Left(8).Top(16).Background(p.accent).PassThrough()
 			if progress > 0 {
 				ui.Progress(c, progress).Absolute().Left(5).Right(5).Bottom(3).Height(2).Radius(1).
 					Background(ui.RGBA(255, 255, 255, 0.30)).TextColor(p.accentText).PassThrough()

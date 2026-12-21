@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -11,11 +12,188 @@ import (
 	"testing"
 	"time"
 
-	"github.com/arixbit/xiaomu-desktop/internal/iptv"
 	mpvplayer "github.com/arixbit/mygo-player"
+	"github.com/arixbit/xiaomu-desktop/internal/iptv"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/netimage"
 )
+
+func TestLivePlaybackSupersedesQueuedEpisode(t *testing.T) {
+	for _, catchup := range []bool{false, true} {
+		t.Run(fmt.Sprintf("catchup=%t", catchup), func(t *testing.T) {
+			updates := make(chan func(), 1)
+			a := &app{dispatch: func(fn func()) { updates <- fn }}
+			a.live.channels = []iptv.Channel{{
+				Name: "测试频道", Catchup: "append", CatchupSource: "?start=${start}", CatchupDays: 7,
+				Streams: []iptv.Stream{{URL: "https://example.com/live.m3u8"}},
+			}}
+			a.open = func(string) (*ui.VideoPlayer, error) { return ui.NewVideoPlayer(&stillVideo{}) }
+			t.Cleanup(a.close)
+			applied, discarded := false, false
+			a.run(jobPlay, "解析分集", func(context.Context) (jobResult, error) {
+				return jobResult{
+					apply:   func() { applied = true },
+					discard: func() { discarded = true },
+				}, nil
+			}, nil)
+			var finish func()
+			select {
+			case finish = <-updates:
+			case <-time.After(2 * time.Second):
+				t.Fatal("episode completion did not arrive")
+			}
+
+			if catchup {
+				now := a.liveNow()
+				prog := iptv.Program{Title: "测试节目", Start: now.Add(-time.Hour), End: now.Add(-time.Minute)}
+				if !a.playCatchupProgram(0, 0, prog) {
+					t.Fatalf("catchup did not open: %q", a.status)
+				}
+			} else {
+				a.playLiveChannel(0, 0)
+			}
+			finish()
+			if a.player == nil || !a.playingLive || applied || !discarded {
+				t.Fatalf("after selecting live playback, player=%v live=%t episode applied=%t discarded=%t", a.player != nil, a.playingLive, applied, discarded)
+			}
+		})
+	}
+}
+
+func TestLivePlaybackKeepsChannelWhileAnotherPlaylistFinishes(t *testing.T) {
+	for _, catchup := range []bool{false, true} {
+		t.Run(fmt.Sprintf("catchup=%t", catchup), func(t *testing.T) {
+			updates := make(chan func(), 1)
+			a := &app{dispatch: func(fn func()) { updates <- fn }}
+			t.Cleanup(a.close)
+			a.open = func(string) (*ui.VideoPlayer, error) { return ui.NewVideoPlayer(&stillVideo{}) }
+			a.live.sources = []iptv.Source{
+				{Name: "来源 A", Channels: []iptv.Channel{{
+					Name: "频道甲", Catchup: "append", CatchupSource: "?start=${start}", CatchupDays: 7,
+					Streams: []iptv.Stream{{URL: "https://example.com/a.m3u8"}},
+				}}},
+				{Name: "来源 B", Channels: []iptv.Channel{{
+					Name: "频道乙", Streams: []iptv.Stream{{URL: "https://example.com/b.m3u8"}},
+				}}},
+			}
+			a.applyLivePlaylist(0, a.live.sources[0].Channels, "")
+			a.loadLiveSource(1)
+			finish := nextNavigationUpdate(t, updates)
+
+			if catchup {
+				now := a.liveNow()
+				prog := iptv.Program{Title: "测试节目", Start: now.Add(-time.Hour), End: now.Add(-time.Minute)}
+				if !a.playCatchupProgram(0, 0, prog) {
+					t.Fatalf("catchup did not open: %q", a.status)
+				}
+			} else {
+				a.playLiveChannel(0, 0)
+			}
+			if a.player == nil || !a.playingLive {
+				t.Fatal("the selected channel did not open")
+			}
+			finish()
+			if got := a.nowPlayingTitle(); got != "频道甲" {
+				t.Fatalf("now playing after unrelated playlist completion = %q, want 频道甲", got)
+			}
+		})
+	}
+}
+
+func TestLiveResumeUsesRecordedSourceForSameNamedChannels(t *testing.T) {
+	const guide = "https://example.com/epg-b.xml"
+	epg, err := iptv.ParseXMLTV([]byte(`<tv>
+		<channel id="b"><display-name>同名频道</display-name></channel>
+		<programme start="20261124180000 +0800" stop="20261124190000 +0800" channel="b"><title>B 源节目</title></programme>
+	</tv>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &app{nav: []routeKind{routeLive}}
+	t.Cleanup(a.close)
+	a.open = func(string) (*ui.VideoPlayer, error) { return ui.NewVideoPlayer(&stillVideo{}) }
+	a.live.nowFn = func() time.Time { return time.Date(2026, 11, 24, 10, 30, 0, 0, time.UTC) }
+	a.live.xmltvCache = map[string]*iptv.EPG{guide: epg}
+	a.live.sources = []iptv.Source{
+		{Name: "来源 A", URL: "https://example.com/a.m3u", Channels: []iptv.Channel{{
+			Name: "同名频道", Streams: []iptv.Stream{{URL: "https://example.com/a.m3u8"}},
+		}}},
+		{Name: "来源 B", URL: "https://example.com/b.m3u", Channels: []iptv.Channel{{
+			Name: "同名频道", Streams: []iptv.Stream{{URL: "https://example.com/b.m3u8"}},
+		}}},
+	}
+	a.applyLivePlaylist(1, a.live.sources[1].Channels, guide)
+	a.library.liveChannels = map[string][]iptv.Channel{
+		liveSourceCacheKey(a.live.sources[0]): a.live.sources[0].Channels,
+	}
+	a.live.state.last = &liveLastChannel{SourceURL: a.live.sources[0].URL, ChannelName: "同名频道", Group: "A 源分组"}
+
+	tt := ui.NewTester(a.view, 1120, 760)
+	if !tt.HasText("A 源分组") || tt.HasText("·  正在播出：B 源节目") {
+		t.Errorf("resume banner used the visible source's programme: %v", tt.Texts())
+	}
+	if err := tt.Click("恢复上次频道"); err != nil {
+		t.Fatal(err)
+	}
+	if !a.playingLive || a.live.state.last.SourceURL != a.live.sources[0].URL {
+		t.Fatalf("resumed live=%t from %q, want %q", a.playingLive, a.live.state.last.SourceURL, a.live.sources[0].URL)
+	}
+}
+
+func TestLiveResumeOnlyPlaysForItsOwnPlaylistRequest(t *testing.T) {
+	for _, next := range []string{"another playlist", "direct playback", "none"} {
+		t.Run(next, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprint(w, "#EXTM3U\n#EXTINF:-1,同名频道\nhttps://example.com/"+r.URL.Path[1:]+".m3u8\n")
+			}))
+			defer srv.Close()
+			updates := make(chan func(), 2)
+			a := &app{dispatch: func(fn func()) { updates <- fn }}
+			a.open = func(string) (*ui.VideoPlayer, error) { return ui.NewVideoPlayer(&stillVideo{}) }
+			t.Cleanup(a.close)
+			a.live.sources = []iptv.Source{
+				{Name: "来源 A", URL: srv.URL + "/a"},
+				{Name: "来源 B", URL: srv.URL + "/b"},
+			}
+			a.live.state.last = &liveLastChannel{SourceURL: srv.URL + "/a", ChannelName: "同名频道"}
+			wait := func() func() {
+				t.Helper()
+				select {
+				case fn := <-updates:
+					return fn
+				case <-time.After(2 * time.Second):
+					t.Fatal("playlist completion did not arrive")
+					return nil
+				}
+			}
+			a.resumeLastLiveChannel()
+			finish := wait()
+			switch next {
+			case "another playlist":
+				a.loadLiveSource(1)
+				finish()
+				wait()()
+				if a.player != nil || a.live.selectedSource != 1 {
+					t.Fatalf("manual playlist selection started a player=%v, selected source=%d", a.player != nil, a.live.selectedSource)
+				}
+			case "direct playback":
+				if !a.playDirectURL("https://example.com/direct.mp4", nil) {
+					t.Fatalf("direct playback did not open: %q", a.status)
+				}
+				direct := a.player
+				finish()
+				if a.player != direct || !a.playingDirect || a.live.selectedSource != 0 {
+					t.Fatalf("playlist completion replaced direct playback=%t, selected source=%d", a.player != direct, a.live.selectedSource)
+				}
+			case "none":
+				finish()
+				if a.player == nil || !a.playingLive || a.live.selectedSource != 0 {
+					t.Fatalf("resume did not play its source: player=%v live=%t selected source=%d", a.player != nil, a.playingLive, a.live.selectedSource)
+				}
+			}
+		})
+	}
+}
 
 func TestLiveFavoritesPinningAndLastChannelResume(t *testing.T) {
 	statePath := filepath.Join(t.TempDir(), "live_state.json")
@@ -383,7 +561,7 @@ func TestLiveCatchupDoesNotJumpBackToLiveAndSupportsSeekSpeedAndMiniBar(t *testi
 		if opened != 1 || a.live.catchupProgram == nil {
 			t.Fatalf("slow catchup jumped back to live: opened=%d catchup=%+v", opened, a.live.catchupProgram)
 		}
-		if !tt.HasText("正在加载视频…") {
+		if _, ok := tt.Find("缓冲加载指示"); !ok {
 			t.Fatalf("slow catchup did not keep loading indicator: %v", tt.Texts())
 		}
 	})

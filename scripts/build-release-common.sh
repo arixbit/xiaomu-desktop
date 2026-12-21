@@ -34,10 +34,11 @@ import subprocess
 import sys
 
 platform, *raw_args = sys.argv[1:]
-if platform not in ("darwin", "windows"):
+if platform not in ("darwin", "windows", "linux"):
     sys.exit("不支持的发布平台。")
 macos = platform == "darwin"
-platform_name = "macOS" if macos else "Windows"
+linux = platform == "linux"
+platform_name = {"darwin": "macOS", "windows": "Windows", "linux": "Linux"}[platform]
 architectures = ("arm64", "amd64") if macos else ("amd64", "arm64")
 architecture_label = " 与 ".join(architectures)
 
@@ -158,17 +159,37 @@ def check_architectures(platform_dir, *expected):
             arch_errors.append(f"{binary}: 期望 {' '.join(expected)}，实际 {got or probe.stderr.strip()}")
 
 
-# MyGo may skip NSIS without failing, so validate the Windows installers too.
+def check_linux_architecture(platform_dir, arch):
+    expected = {"amd64": 0x3E, "arm64": 0xB7}[arch]
+    binary = platform_dir / slug
+    if not binary.is_file():
+        missing.append(str(binary))
+        return
+    header = binary.read_bytes()[:20]
+    if len(header) < 20 or header[:4] != b"\x7fELF":
+        arch_errors.append(f"{binary}: 非有效 ELF 二进制")
+        return
+    machine = int.from_bytes(header[18:20], "little")
+    if machine != expected:
+        arch_errors.append(f"{binary}: 期望 ELF machine 0x{expected:x} ({arch})，实际 0x{machine:x}")
+
+
+# MyGo may skip NSIS without failing, so validate all platform installers too.
 for arch in architectures:
     target = f"{platform}-{arch}"
     if macos:
         installers = (f"{slug}-{version}-{arch}.dmg", f"{slug}-{version}-macos-{arch}.zip")
+    elif linux:
+        rpm_arch = "x86_64" if arch == "amd64" else "aarch64"
+        installers = (f"{slug}_{version}_{arch}.deb", f"{slug}-{version}-1.{rpm_arch}.rpm", "install.sh")
     else:
         installers = (f"{slug}-setup-{version}-{arch}.exe",)
     platform_dir = out / target
     check_artifacts(platform_dir, (*installers, f"{slug}-{version}-{target}.tar.gz", f"update-{target}.json"))
     if macos:
         check_architectures(platform_dir, "arm64" if arch == "arm64" else "x86_64")
+    elif linux:
+        check_linux_architecture(platform_dir, arch)
 
 if macos:
     platform_dir = out / "darwin-universal"

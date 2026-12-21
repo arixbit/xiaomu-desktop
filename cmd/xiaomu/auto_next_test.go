@@ -133,6 +133,27 @@ func TestAutoNextNaturalEndDoesNotWaitForFallback(t *testing.T) {
 	}
 }
 
+func TestSleepAfterEpisodeSuppressesLaterEndCallbacks(t *testing.T) {
+	a := newKeyboardTestApp(t)
+	a.autoNext = true
+	a.player.Seek(a.player.Duration())
+	if !a.player.Ended() {
+		t.Fatal("fixture must report a natural end")
+	}
+	requests := 0
+	a.title.session = &recoverySession{play: func(context.Context, string, catalog.Episode) (catalog.Playback, error) {
+		requests++
+		return catalog.Playback{}, errors.New("must not be requested")
+	}}
+	a.setSleepAfterEpisode()
+	now := time.Now()
+	a.advanceEpisode(a.player, now)
+	a.advanceEpisode(a.player, now.Add(time.Second))
+	if a.playerExtra.sleepMode != sleepOff || a.player.Playing() || requests != 0 {
+		t.Fatalf("sleep after end left mode=%v playing=%v next episode requests=%d", a.playerExtra.sleepMode, a.player.Playing(), requests)
+	}
+}
+
 func TestAutoNextWhenClockStopsJustBeforeDuration(t *testing.T) {
 	a := newKeyboardTestApp(t)
 	a.autoNext = true

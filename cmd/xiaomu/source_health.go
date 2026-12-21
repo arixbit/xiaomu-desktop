@@ -181,16 +181,27 @@ func (w *siteHealthWriter) run() {
 			}
 			timer.Stop()
 		}
-		w.mu.Lock()
-		dirty := w.dirty
-		snap := w.pending
-		w.dirty = false
-		w.mu.Unlock()
-		if dirty {
-			w.err = writeJSONFile(w.path, snap)
-		}
+		w.savePending()
 		if closing {
 			return
+		}
+	}
+}
+
+func (w *siteHealthWriter) savePending() {
+	w.mu.Lock()
+	dirty := w.dirty
+	snap := w.pending
+	w.dirty = false
+	w.mu.Unlock()
+	if dirty {
+		w.err = writeJSONFile(w.path, snap)
+		if w.err != nil {
+			// pending always holds the latest snapshot, even if a newer
+			// one was queued while this write was in progress.
+			w.mu.Lock()
+			w.dirty = true
+			w.mu.Unlock()
 		}
 	}
 }

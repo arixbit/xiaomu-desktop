@@ -72,8 +72,12 @@ func TestFullscreenPlayerOverlays(t *testing.T) {
 	a.panelOpen = true
 	tt := ui.NewTester(a.view, 1120, 760)
 	tt.Advance(4 * time.Second)
+	if _, ok := tt.Find("返回"); ok || tt.HasText("播完自动下一集") {
+		t.Fatal("idle windowed controls and episode panel did not hide")
+	}
+	tt.Move(500, 300)
 	if _, ok := tt.Find("返回"); !ok || !tt.HasText("播完自动下一集") {
-		t.Fatal("windowed controls should stay visible")
+		t.Fatal("windowed pointer movement did not restore controls")
 	}
 	a.setFullScreen(true)
 	tt.Frame()
@@ -130,11 +134,15 @@ func TestFullscreenPlayerOverlays(t *testing.T) {
 	a.setFullScreen(false)
 	tt.Frame()
 	tt.Advance(4 * time.Second)
+	if _, ok := tt.Find("返回"); ok {
+		t.Fatalf("leaving fullscreen left windowed controls visible after idle: %v", tt.Texts())
+	}
+	tt.Move(501, 300)
 	if _, ok := tt.Find("返回"); !ok {
-		t.Fatalf("leaving fullscreen did not restore back button: %v", tt.Texts())
+		t.Fatalf("leaving fullscreen did not restore windowed controls after pointer movement: %v", tt.Texts())
 	}
 	if _, ok := tt.Find("静音切换"); !ok || tt.Cursor() == ui.CursorNone {
-		t.Fatalf("leaving fullscreen did not restore controls: %v", tt.Texts())
+		t.Fatalf("pointer movement did not restore windowed controls: %v", tt.Texts())
 	}
 }
 
@@ -179,11 +187,14 @@ func TestFormatSpeed(t *testing.T) {
 
 func TestPlayerShowsNetworkSpeed(t *testing.T) {
 	a := newPlayerTestApp(t)
+	// Speed shows at screen center while buffering (issue #116), not in
+	// the control bar.
+	a.player = &bufferingStubPlayer{mediaPlayer: a.player, ready: true, buffering: true}
 	tt := ui.NewTester(a.view, 1120, 760)
 	tt.Frame()
-	// Idle speed ("—") stays hidden until real throughput flows.
-	if tt.HasText("网速") || tt.HasText("↓") {
-		t.Fatalf("idle speed should be hidden before any flow: %v", tt.Texts())
+	// Before any flow the speed text stays hidden.
+	if tt.HasText("↓") || tt.HasText("—") {
+		t.Fatalf("idle buffering speed should be hidden before flow: %v", tt.Texts())
 	}
 	// 2 MiB through the proxy, then one second later the player
 	// shows the rate for it.
@@ -210,8 +221,8 @@ func TestPlayerShowsNetworkSpeed(t *testing.T) {
 	resp.Body.Close()
 	tt.Advance(time.Second)
 	tt.Frame()
-	if !tt.HasText("↓ 2.0 MB/s") {
-		t.Fatalf("speed did not show the rate: %v", tt.Texts())
+	if !tt.HasText("2.0 MB/s") || tt.HasText("↓") {
+		t.Fatalf("speed did not show the plain rate: %v", tt.Texts())
 	}
 }
 

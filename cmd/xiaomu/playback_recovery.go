@@ -57,12 +57,29 @@ func (a *app) checkPlayback(c *ui.Context, p mediaPlayer) {
 		return
 	}
 	err := p.Err()
-	a.notePlaybackStarted(p)
+	now := c.Now()
 	if err == nil {
-		err = a.playbackWait.check(c.Now(), p.Ready(), p.Buffering(), p.Playing(), p.Position())
+		ready, buffering, playing := p.Ready(), p.Buffering(), p.Playing()
+		position := p.Position()
+		if a.routeWalk.on {
+			if mpv, ok := p.(*mpvMediaPlayer); ok {
+				ready = ready && mpv.firstFrameReady()
+			}
+			if !ready {
+				position = 0 // An advancing media clock does not prove that a frame is visible.
+			}
+		}
+		if !a.playbackStarted && ready && !buffering && playing {
+			a.playbackStarted = true
+			a.stopRouteWalk()
+		}
+		err = a.playbackWait.check(now, ready, buffering, playing, position)
+		if playing && a.routeWalk.expired(now) {
+			err = errRouteWalkTimeout
+		}
 	}
-	a.observeSourcePlayback(c.Now(), p, err)
-	if err != nil && a.routeWalk.on && !a.playbackStarted && p.Err() != nil {
+	a.observeSourcePlayback(now, p, err)
+	if err != nil && a.routeWalk.on && !a.playbackStarted {
 		if line, episode, ok := a.currentEpisode(); ok {
 			source := a.title.detail.Sources[line]
 			pos := a.playbackPosition()
@@ -87,7 +104,11 @@ func (a *app) checkPlayback(c *ui.Context, p mediaPlayer) {
 			a.playerOverlay = playerOverlayState{}
 		}
 	} else if !a.playbackWait.since.IsZero() {
-		c.After(time.Second)
+		delay := time.Second
+		if a.routeWalk.on {
+			delay = min(delay, a.routeWalk.deadline.Sub(now))
+		}
+		c.After(delay)
 	}
 }
 

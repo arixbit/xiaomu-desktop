@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 const cacheLimit = 80 << 20
@@ -39,6 +40,10 @@ func Save(dir string, data []byte) (string, error) {
 	}
 	budget := cacheLimit - int64(len(data))
 	if existing, err := ReadCached(dir, key); err == nil && bytes.Equal(existing, data) {
+		now := time.Now()
+		if err := os.Chtimes(path, now, now); err != nil {
+			return "", err
+		}
 		return key, prune(dir, key, budget)
 	}
 	f, err := os.CreateTemp(dir, ".poster-*")
