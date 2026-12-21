@@ -174,6 +174,10 @@ export {makeSpider as __jsEvalReturn};`
 export default class Demo extends Spider {
   homeContent() {return {class: [{type_id: "fongmi", type_name: "FongMi"}]};}
 }`
+	const staticDrpy = `export default class Engine {
+  static init(ext) {this.label = ext;}
+  static home() {return JSON.stringify({class: [{type_id: this.label, type_name: this.label}]});}
+}`
 	const drpy = `// export function __jsEvalReturn() {}
 export default {
   init() {},
@@ -188,9 +192,11 @@ export default {
 	}{
 		{name: "FongMi with marker in comment", file: "entry.js", script: fongmi, want: "fongmi"},
 		{name: "drpy2 with marker in comment", file: "drpy2.js", script: drpy, want: "drpy2"},
+		{name: "drpy2 with static methods", file: "drpy2.js", ext: "drpy2", script: staticDrpy, want: "drpy2"},
 		{name: "old drpy2 fallback with marker in comment", file: "entry.js", script: drpy, want: "drpy2"},
 		{name: "long drpy2 URL with marker in comment", file: strings.Repeat("a", 1024) + "drpy2.js", script: drpy, want: "drpy2"},
 		{name: "long FongMi URL with marker in comment", file: strings.Repeat("b", 1024) + ".js", script: fongmi, want: "fongmi"},
+		{name: "CatVod built-in asset fallback", file: "entry.js", script: `import {net} from "assets://js/lib/catvod.js";` + catvod, want: "catvod"},
 		{name: "CatVod star re-export", file: "entry.js", script: `export * from './impl.js';`, want: "catvod"},
 		{name: "CatVod with drpy filename", file: "catvod-drpy.js", script: catvod, want: "catvod"},
 		{name: "CatVod with JS ext", file: "entry.js", ext: "./options.js", script: catvod, want: "catvod"},
@@ -313,5 +319,44 @@ export default {init() {}, home() {return '{"class":[]}';}};`
 	defer session.Close()
 	if got := hits.Load(); got != 1 {
 		t.Fatalf("entry fetched %d times, want 1", got)
+	}
+}
+
+func TestOpenDrpyLocalCatVodAsset(t *testing.T) {
+	const script = `import {label} from "assets://js/lib/catvod.js";
+export default {
+  init() {},
+  home() {return JSON.stringify({class: [{type_id: label, type_name: label}]});}
+};`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/drpy2.js" {
+			t.Errorf("unexpected request %s", r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/javascript")
+		fmt.Fprint(w, script)
+	}))
+	defer srv.Close()
+	site := config.Site{Kind: config.KindDRPY2, Type: 3, API: srv.URL + "/drpy2.js"}
+	for _, name := range []string{"catvod.js", "js/lib/catvod.js"} {
+		t.Run(name, func(t *testing.T) {
+			assets := t.TempDir()
+			file := filepath.Join(assets, name)
+			if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(file, []byte(`export const label = "local";`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			session, categories, err := Open(context.Background(), site, assets)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer session.Close()
+			if len(categories) != 1 || categories[0].ID != "local" {
+				t.Fatalf("categories = %+v, want local asset", categories)
+			}
+		})
 	}
 }

@@ -406,16 +406,17 @@ func decodeSites(top, video json.RawMessage, depot bool) ([]rawSite, error) {
 			return nil, err
 		}
 		for _, item := range items {
-			if item[0] != '{' {
+			var candidate struct {
+				API string `json:"api"`
+			}
+			if err := json.Unmarshal(item, &candidate); err != nil || strings.TrimSpace(candidate.API) == "" {
 				continue
 			}
 			var site rawSite
 			if err := json.Unmarshal(item, &site); err != nil {
 				return nil, fmt.Errorf("video.sites: %w", err)
 			}
-			if strings.TrimSpace(site.API) != "" {
-				sites = append(sites, site)
-			}
+			sites = append(sites, site)
 		}
 		return sites, nil
 	}

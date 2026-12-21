@@ -70,6 +70,7 @@ type Engine struct {
 	fetch          Fetcher
 	useModuleCache bool
 	modules        map[string]string
+	fallbackAssets map[string]string
 	assets         string
 	entry          string
 	ctx            context.Context
@@ -82,8 +83,11 @@ func Open(opt Options) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
+	fallbackAssets := make(map[string]string)
 	for name, src := range opt.FallbackModules {
-		if _, ok := modules[name]; !ok {
+		if key, ok := strings.CutPrefix(name, "assets://"); ok {
+			fallbackAssets[key] = src
+		} else if _, ok := modules[name]; !ok {
 			modules[name] = src
 		}
 	}
@@ -100,6 +104,7 @@ func Open(opt Options) (*Engine, error) {
 		fetch:          opt.Fetch,
 		useModuleCache: opt.Fetch == nil,
 		modules:        modules,
+		fallbackAssets: fallbackAssets,
 		assets:         opt.AssetsDir,
 		store:          map[string]string{},
 		ctx:            context.Background(),
@@ -820,6 +825,9 @@ func (e *Engine) readAsset(key string) (string, error) {
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return "", err
 		}
+	}
+	if src, ok := e.fallbackAssets[key]; ok {
+		return src, nil
 	}
 	return "", fmt.Errorf("drpy: asset %s: %w", key, os.ErrNotExist)
 }

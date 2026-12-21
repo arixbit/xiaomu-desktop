@@ -30,8 +30,11 @@ import * as entry from %s;
 export default {
   kind() {
     if (typeof entry.__jsEvalReturn === 'function') return 'catvod';
-    if (typeof entry.default === 'function') return 'fongmi';
-    return 'drpy2';
+    const Engine = entry.default;
+    if (typeof Engine !== 'function') return 'drpy2';
+    // A drpy engine can expose its methods on the class itself.
+    if (typeof Engine.init === 'function' && typeof Engine.home === 'function') return 'drpy2';
+    return 'fongmi';
   }
 };
 `
