@@ -57,16 +57,18 @@
 
 ## 下载与安装
 
-v0.11.5 修复了打开网盘分享链接时可能发生的闪退和本地视频封面缓存清理问题，新增影视分享卡片、豆瓣影视分类筛选和「关于小幕」，并优化了启动流程。macOS、Windows 和 Linux 均提供 `x64` 与 `ARM64` 安装包。`v0.3.0–v0.9.7` 的 macOS 用户可以通过桥接清单两跳升级。下载页附有 `SHA256SUMS` 校验文件。[最新版下载](https://github.com/arixbit/xiaomu-desktop/releases/latest) · [v0.11.5 版本说明](docs/releases/v0.11.5.md)
+v0.11.6 优先加载首页可见的海报，改进了选集和播放控制，新增基础 CatVodOpen 支持及在线更新备用下载地址。macOS、Windows 和 Linux 均提供 `x64` 与 `ARM64` 安装包。下载页附有 `SHA256SUMS` 校验文件。
+
+[最新版下载](https://github.com/arixbit/xiaomu-desktop/releases/latest) · [官网备用下载](https://xiaomu.arixbit.me/#install) · [v0.11.6 版本说明](docs/releases/v0.11.6.md)
 
 ### macOS
 
-1. Apple Silicon（M 系列）下载 `xiaomu-0.11.5-arm64.dmg` 或 `xiaomu-0.11.5-macos-arm64.zip`，Intel 下载 `xiaomu-0.11.5-amd64.dmg` 或 `xiaomu-0.11.5-macos-amd64.zip`。打开 DMG 或解压 ZIP 后，将 `Xiaomu.app` 移到“应用程序”。
+1. Apple Silicon（M 系列）下载 `xiaomu-0.11.6-arm64.dmg` 或 `xiaomu-0.11.6-macos-arm64.zip`，Intel 下载 `xiaomu-0.11.6-amd64.dmg` 或 `xiaomu-0.11.6-macos-amd64.zip`。打开 DMG 或解压 ZIP 后，将 `Xiaomu.app` 移到“应用程序”。
 2. 本版使用本地签名，尚无 Developer ID 签名及 Apple 公证。首次打开如被系统拦截，请在确认下载来源后，到“系统设置 → 隐私与安全性”选择“仍要打开”。也可以在终端执行 `xattr -d com.apple.quarantine /Applications/Xiaomu.app` 去掉隔离标记，之后双击即可打开；这会跳过 Gatekeeper 的首次检查，只在你信任下载来源时使用。
 
 ### Windows
 
-在 GitHub Releases 按架构下载 `xiaomu-setup-0.11.5-amd64.exe`（Windows x64）或 `xiaomu-setup-0.11.5-arm64.exe`（Windows ARM64），均内置对应架构的 `mpv-2.dll`。按提示安装到当前用户目录，无需管理员权限。安装包未做 Authenticode 签名，首次打开时 SmartScreen 可能提示未知发布者。
+在 GitHub Releases 按架构下载 `xiaomu-setup-0.11.6-amd64.exe`（Windows x64）或 `xiaomu-setup-0.11.6-arm64.exe`（Windows ARM64），均内置对应架构的 `mpv-2.dll`。按提示安装到当前用户目录，无需管理员权限。安装包未做 Authenticode 签名，首次打开时 SmartScreen 可能提示未知发布者。
 
 ### Linux
 
@@ -141,7 +143,7 @@ Xiaomu Mobile is maintained and released independently. Visit [xiaomu-mobile](ht
 
 **播放卡住或黑屏？** 在播放页打开「换源与选集」，换一条线路或换个来源，同集会自动续上进度。
 
-**怎么更新？** 应用内会提示新版本，点提示就能更新；也可以去 Releases 手动下载最新版覆盖安装。
+**怎么更新？** 在应用内点击更新提示即可。从 v0.11.5 升级时，首次检查更新仍需连接 GitHub。若检查或下载失败，可到[小幕官网](https://xiaomu.arixbit.me/#install)手动下载安装。使用 v0.3.0–v0.9.7 的 macOS Universal 用户可先升级到 v0.9.8，重启后再更新到本版。
 
 **我的数据存在哪？** 配置、历史、追剧都只存在本机，不上传任何服务器。
 
@@ -157,11 +159,12 @@ Xiaomu Mobile is maintained and released independently. Visit [xiaomu-mobile](ht
 感谢每一位给小幕出过力的人：
 
 - [@smapie](https://github.com/smapie)：报告 Windows 最大化后迷你小窗错乱、追剧进度条百分比错误，并建议片源管理支持多套备用片源——三项均已在 v0.10.4 修复/实现。
-- [@juejijianghuaa](https://github.com/juejijianghuaa)：建议支持猫影视 CatVodOpen 配置，已采纳并完成开发，待发布验证。
+- [@juejijianghuaa](https://github.com/juejijianghuaa)：建议支持猫影视 CatVodOpen 配置，v0.11.6 新增基础支持。[Issue #96](https://github.com/arixbit/xiaomu-desktop/issues/96)
 - [@soyi](https://github.com/soyi)：建议在 macOS 上按 `⌘W` 关闭主窗口后保留小幕，点击 Dock 图标即可恢复窗口。这项改动已在 v0.11.1 实现。[Issue #101](https://github.com/arixbit/xiaomu-desktop/issues/101)
 - [@sunnynie](https://github.com/sunnynie)：提出首页影视细分类需求，已在 v0.11.5 实现「全部分类」筛选页。[Issue #122](https://github.com/arixbit/xiaomu-desktop/issues/122)
 - [@rockygao](https://github.com/rockygao)：贡献本地视频封面缓存时间修复，已合入 v0.11.5。[PR #130](https://github.com/arixbit/xiaomu-desktop/pull/130)
 - [@cytown](https://github.com/cytown)：报告打开百度网盘分享链接时可能闪退的问题，已在 v0.11.5 修复。[Issue #127](https://github.com/arixbit/xiaomu-desktop/issues/127)
+- [@rayhashcell](https://github.com/rayhashcell)：为 README 补充 Android 和 iOS 下载入口及中英文安装说明。[PR #134](https://github.com/arixbit/xiaomu-desktop/pull/134)
 
 以后提交代码、提出好方案、报告 bug 的朋友，都会记在这里。
 
@@ -184,10 +187,10 @@ Xiaomu Mobile is maintained and released independently. Visit [xiaomu-mobile](ht
 现有功能：
 
 - 配置加载：仓库（`urls` 线路列表）或单份配置；带注释和尾逗号的 JSON；JPEG/PNG 里的 `前缀**base64`；HTTP 失败时改走 HTTPS；把 `api`、`ext`、`spider` 的相对路径解析成绝对地址。jar 只解析，不下载、不执行。
-- 站点分类：type 0 XML CMS、type 1 JSON CMS、type 3 的 drpy2（`.js`）与 FongMi class、`csp_XBPQ` 文本规则（原生解释）、其他 `csp_` jar（未适配）、`.py`（不支持）。
+- 站点分类：type 0 XML CMS、type 1 JSON CMS、type 3 的 drpy2（`.js`）、FongMi class 与基础 CatVodOpen（`__jsEvalReturn`）、`csp_XBPQ` 文本规则（原生解释）、其他 `csp_` jar（未适配）、`.py`（不支持）。
 - drpy2 宿主：QuickJS（`modernc.org/quickjs`，无 cgo）。按 ES 模块加载引擎和 `ext` 规则，并能加载 `assets://js/lib/` 下的 cheerio、crypto-js、jsencrypt、gbk、模板.js。宿主提供 `req`、`joinUrl`、`local.get/set/delete`，以及用 Go 实现的 `pdfh` / `pdfa` / `pd`。
 - `xiaomu-probe`：给定配置地址和可选线路名，对前 N 个站点跑 首页 → 分类 → 详情 → 播放，打印通过/失败和耗时。
-- 原生片库窗口：导入后自动汇集仓库内各条线路的首页推荐与最近更新；在顶部搜索框输入片名即可跨站搜索，结果陆续显示，同名影片合并为一项并标出来源数；点击海报进入详情页，选择来源和分集播放。搜索优先展示片名精确匹配，支持加载更多结果。单站分类浏览在“片源管理”页。已导入的配置地址和本地脚本目录只保存在本机，重启后恢复。支持 drpy2、type 0/1 CMS、基础 FongMi class 和通用 XBPQ；专用 Android jar 自动跳过。后台请求限制并发、逐站超时，并可停止。
+- 原生片库窗口：导入后自动汇集仓库内各条线路的首页推荐与最近更新；在顶部搜索框输入片名即可跨站搜索，结果陆续显示，同名影片合并为一项并标出来源数；点击海报进入详情页，选择来源和分集播放。搜索优先展示片名精确匹配，支持加载更多结果。单站分类浏览在“片源管理”页。已导入的配置地址和本地脚本目录只保存在本机，重启后恢复。支持 drpy2、type 0/1 CMS、基础 FongMi class、基础 CatVodOpen 和通用 XBPQ；专用 Android jar 自动跳过。后台请求限制并发、逐站超时，并可停止。
 - 豆瓣热播：首页提供“实时热门／热门电影／热门剧集／热门综艺／热门动漫／热门短剧／热门纪录片／Top 250／最近更新”。点击「全部分类」可进入电影、电视剧、综艺、动漫和纪录片筛选页，按地区、年份、题材或综艺形态组合筛选，并支持分页加载与本地缓存。豆瓣提供片名、海报、评分、更新集数与 Top 250 名次，点击海报即在用户导入的片库中搜索；榜单和分类页都不提供播放地址。各榜单分别缓存在本机，6 小时内复用，支持下滑触底自动加载下一页与手动刷新；更新失败时保留上次的列表。海报请求会携带豆瓣所需的 Referer 和 User-Agent。
 - 打开链接：侧边栏底部“打开链接”可粘贴视频直链或夸克 / UC / 阿里云盘 / 百度网盘分享链接，支持可选 Referer 和 User-Agent。HTTP(S) 媒体请求头经本机 `127.0.0.1` 代理注入并由 `mygo-player`（`libmpv`）播放（无 `libmpv` 环境回退 MyGo `ui.Video`）。
 - 网页取流：识别 CMS 分享页、HTML5 播放器、MacCMS 播放配置与 iframe，支持配置中的 type 0 网页解析和 type 1 JSON 解析。动态网页使用临时 WKWebView 会话，采集媒体请求和所需 UA / Referer / Cookie，不向页面开放 Go 方法。
