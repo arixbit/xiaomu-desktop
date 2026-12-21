@@ -1,0 +1,72 @@
+# 小幕 Xiaomu
+
+> 小幕（Xiaomu）是一款免费、开源的原生多源桌面播放器，支持 macOS、Windows 和 Linux。一个入口，聚合你的所有片源：本地视频、Emby / Jellyfin 媒体库、SMB / OpenList / WebDAV 远程存储，以及用户自备的 TVBox 配置和 IPTV 频道列表。
+>
+> Xiaomu is a free and open-source native multi-source desktop player for macOS, Windows and Linux. It brings local videos, Emby / Jellyfin libraries, SMB / OpenList / WebDAV storage, and user-supplied TVBox configurations and IPTV playlists together in one app. It ships no content sources or default configurations; every source is provided by the user.
+
+小幕不内置片源或默认配置，所有片源均由用户自行提供。配置、播放历史、追剧和播放进度只保存在本机，不上传任何服务器。
+
+## 基本信息
+
+- 项目主页：https://github.com/arixbit/xiaomu-desktop
+- 官网：https://xiaomu.arixbit.me/
+- 文档站：https://arixbit.github.io/xiaomu-desktop/
+- 下载页：https://ai.arixbit.me/xiaomu/
+- 最新版本：https://github.com/arixbit/xiaomu-desktop/releases/latest
+- 移动版仓库：https://github.com/arixbit/xiaomu-mobile
+- 开源协议：https://github.com/arixbit/xiaomu-desktop/blob/main/LICENSE
+- 开发语言：Go（桌面界面基于 MyGo，播放后端为 mygo-player / libmpv）
+
+## 核心功能
+
+- 本地视频：双击、拖入或 `⌘O` 打开，支持 MKV、MP4、MOV 等格式硬解，自动匹配字幕和弹幕，同目录自动连播。
+- 私人媒体库：直连自己的 Emby / Jellyfin 服务器，浏览海报目录与原文件直播，支持弹幕、剧集连播与账号隔离续播。
+- 跨站搜索：`⌘K` 输入片名，多来源同名影片合并显示，失效站点自动过滤。
+- 影视分类：首页「全部分类」按电影、电视剧、综艺、动漫和纪录片筛选，可按地区、年份、题材等浏览。
+- 播放中换源：不退出播放页即可切换线路，同集自动续上进度。
+- 弹幕：`D` 键开关，60fps 渲染，本地视频和 Emby / Jellyfin 影片都能自动匹配，也支持自定义弹弹play 兼容服务。
+- 字幕与音轨：内嵌字幕切换、本地外挂字幕加载与拖拽、多音轨切换、字幕偏移与在线外挂字幕匹配。
+- 网盘与远程存储：支持视频直链和网盘分享链接，可通过 AList、OpenList、WebDAV 和 SMB 浏览并播放远程视频。
+- IPTV 直播：M3U / TXT 频道表，节目单（EPG）、收藏与回看。
+- 追剧与继续观看：新集系统通知，片头片尾按剧跳过，首页展示最近观看与进度。
+- TVBox 配置：支持导入自备的 TVBox 配置（含基础 CatVodOpen 支持），具体兼容性见文档。
+
+## 下载与安装
+
+- 最新版下载：https://github.com/arixbit/xiaomu-desktop/releases/latest
+- 官网备用下载：https://xiaomu.arixbit.me/#install
+- macOS 13+：提供 Apple Silicon 与 Intel 的 DMG / ZIP；当前为本地签名、未做 Apple 公证，首次打开需在「系统设置 → 隐私与安全性」选择「仍要打开」。
+- Windows 10/11：提供 x64 与 ARM64 安装包（setup exe），按提示安装到当前用户目录，无需管理员权限；安装包未做 Authenticode 签名。
+- Linux：提供 x64 / ARM64 的 `.deb`、`.rpm` 安装包与免安装 `tar.gz`，也可用一键脚本安装到当前用户目录，无需 root：
+
+```sh
+curl -fsSL https://github.com/arixbit/xiaomu-desktop/releases/latest/download/install.sh | sh
+```
+
+- 移动版（Android APK / iOS IPA）单独维护与发布：https://github.com/arixbit/xiaomu-mobile
+
+## 文档
+
+- [README](https://github.com/arixbit/xiaomu-desktop/blob/main/README.md)：项目介绍、功能、安装与常见问题
+- [开发手册](https://github.com/arixbit/xiaomu-desktop/blob/main/docs/development.md)：环境要求、构建、探针与真机测试
+- [弹幕服务](https://github.com/arixbit/xiaomu-desktop/blob/main/docs/danmaku.md)：内置直连弹幕来源与兼容服务配置
+- [在线外挂字幕匹配](https://github.com/arixbit/xiaomu-desktop/blob/main/docs/subtitle.md)：字幕来源与限制
+- [TVBox 兼容性核查](https://github.com/arixbit/xiaomu-desktop/blob/main/docs/tvbox-compatibility.md)：与 Android TVBox 的兼容性评估
+- [MyGo 适配记录](https://github.com/arixbit/xiaomu-desktop/blob/main/docs/mygo-workarounds.md)
+- [发布流程](https://github.com/arixbit/xiaomu-desktop/blob/main/docs/releasing.md)
+- [TLA+ 状态机验证](https://github.com/arixbit/xiaomu-desktop/blob/main/docs/tla/README.md)：18 个模型，覆盖导航、搜索、播放、追剧等异步流程
+- [版本说明](https://github.com/arixbit/xiaomu-desktop/blob/main/docs/releases)：各版本更新记录（当前 v0.11.6）
+- [CHANGELOG](https://github.com/arixbit/xiaomu-desktop/blob/main/CHANGELOG.md)
+- [CONTRIBUTING](https://github.com/arixbit/xiaomu-desktop/blob/main/CONTRIBUTING.md)
+
+## 开发与构建
+
+- 环境要求 Go 1.27.4 或更新；界面只使用 MyGo 包 `ui`，没有网页前端。
+- 播放后端为 [mygo-player](https://github.com/arixbit/mygo-player)（libmpv，零 cgo）；界面与构建基础为 [MyGo](https://github.com/egoist/mygo)。
+- 状态机验证可运行 `scripts/check-tla.sh /path/to/tla2tools.jar`、`go test ./...`、`go vet ./...`。
+- CI：https://github.com/arixbit/xiaomu-desktop/actions/workflows/ci.yml
+
+## 数据与隐私
+
+- 不内置任何片源、默认配置或账号；所有配置与片源由用户自行导入。
+- 配置、历史、追剧与播放进度仅保存在本机，不上传服务器。
