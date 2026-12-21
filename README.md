@@ -164,7 +164,7 @@ Xiaomu Mobile is maintained and released independently. Visit [xiaomu-mobile](ht
 - [@sunnynie](https://github.com/sunnynie)：提出首页影视细分类需求，已在 v0.11.5 实现「全部分类」筛选页。[Issue #122](https://github.com/arixbit/xiaomu-desktop/issues/122)
 - [@rockygao](https://github.com/rockygao)：贡献本地视频封面缓存时间修复，已合入 v0.11.5。[PR #130](https://github.com/arixbit/xiaomu-desktop/pull/130)
 - [@cytown](https://github.com/cytown)：报告打开百度网盘分享链接时可能闪退的问题，已在 v0.11.5 修复。[Issue #127](https://github.com/arixbit/xiaomu-desktop/issues/127)
-- [@rayhashcell](https://github.com/rayhashcell)：为 README 补充 Android 和 iOS 下载入口及中英文安装说明。[PR #134](https://github.com/arixbit/xiaomu-desktop/pull/134)
+- [@rayhashcell](https://github.com/rayhashcell)：优化首页海报加载和列表自动补充。另在 [PR #134](https://github.com/arixbit/xiaomu-desktop/pull/134) 中为 README 补充 Android 和 iOS 下载入口及中英文安装说明。
 
 以后提交代码、提出好方案、报告 bug 的朋友，都会记在这里。
 
