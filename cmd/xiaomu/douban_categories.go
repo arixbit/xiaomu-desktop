@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/arixbit/xiaomu-desktop/internal/catalog"
 	"github.com/arixbit/xiaomu-desktop/internal/douban"
 	"github.com/egoist/mygo/ui"
 )
@@ -153,13 +152,13 @@ type doubanCategoryBrowser struct {
 	feed          douban.CategoryFeed
 	loading       bool
 	loadingMore   bool
+	refreshFailed bool
 	moreFailed    bool
 	message       string
 	skeletonSince time.Time
 	selected      int
 	grid          ui.GridState
 	scroll        ui.ScrollState
-	lastScrollY   float32
 	cancel        context.CancelFunc
 	gen           uint64
 }
@@ -208,7 +207,7 @@ func (a *app) stopDoubanCategory() {
 	}
 	b.loading = false
 	b.loadingMore = false
-	b.moreFailed = false
+	b.refreshFailed, b.moreFailed = false, false
 	b.message = ""
 }
 
@@ -231,10 +230,9 @@ func (a *app) changeDoubanCategory(typeIndex, countryIndex, yearIndex, genreInde
 	b.feed = douban.CategoryFeed{}
 	b.loading = false
 	b.loadingMore = false
-	b.moreFailed = false
+	b.refreshFailed, b.moreFailed = false, false
 	b.message = ""
 	b.scroll.Y = 0
-	b.lastScrollY = 0
 	b.skeletonSince = time.Time{}
 	a.loadDoubanCategory(false)
 }
@@ -257,13 +255,12 @@ func (a *app) loadDoubanCategory(force bool) {
 	gen := b.gen
 	b.loading = true
 	b.loadingMore = false
-	b.moreFailed = false
+	b.refreshFailed, b.moreFailed = false, false
 	b.message = ""
 	b.skeletonSince = time.Time{}
 	b.selected = -1
 	if force {
 		b.scroll.Y = 0
-		b.lastScrollY = 0
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	b.cancel = cancel
@@ -308,6 +305,7 @@ func (a *app) loadDoubanCategory(force bool) {
 		update(func() {
 			b.loading, b.cancel = false, nil
 			if err != nil {
+				b.refreshFailed = true
 				if len(b.feed.Subjects) > 0 {
 					b.message = "豆瓣分类暂时无法更新，正在显示上次结果。"
 				} else {
@@ -332,9 +330,11 @@ func (a *app) loadDoubanCategory(force bool) {
 
 func (a *app) loadMoreDoubanCategory() {
 	b := &a.doubanCategory
-	if a.discovery.client == nil || a.closed || a.route() != routeDoubanCategories || b.loading || b.loadingMore || b.moreFailed || !b.feed.HasMore {
+	unavailable := a.discovery.client == nil || a.closed || a.route() != routeDoubanCategories
+	if unavailable || b.loading || b.loadingMore || !b.feed.HasMore {
 		return
 	}
+
 	b.gen++
 	gen := b.gen
 	b.loadingMore = true
@@ -507,57 +507,31 @@ func (a *app) doubanCategoryView(c *ui.Context) {
 			}
 			b.skeletonSince = time.Time{}
 			b.grid.Selected = &b.selected
-			b.grid.Key = func(i int) any { return b.feed.Subjects[i].ID }
-			b.grid.Label = func(i int) string { return "查找影片 " + b.feed.Subjects[i].Title }
-			grid := ui.GridView(c.Key("douban-category-grid"), &b.grid, len(b.feed.Subjects), 152, 252, func(i int) {
-				subject := b.feed.Subjects[i]
-				card := a.videoCard(c, catalog.Video{ID: catalog.ID(subject.ID), Name: subject.Title, Pic: subject.Cover, Remarks: subject.Episodes}, discoveryBadge(douban.Movie, subject), false)
-				if card.Clicked() {
-					a.openTitleWithScore(subject.Title, subject.Cover, nil, subject.Rating)
-				}
-			}).Gap(14).Padding(0, scrollGutter, 0, 0).ScrollbarStyle(appScrollbar).Grow(1).FillWidth().TrackScroll(&b.scroll)
-			grid.HandleInput(func(event ui.InputEvent) bool {
-				if !scrollPastHomeListEnd(event, &b.scroll) || !b.canAutoLoadMore() {
-					return false
-				}
-				a.loadMoreDoubanCategory()
-				return true
-			})
+			grid, needsPage := a.discoveryGrid(
+				c.Key("douban-category-grid"),
+				&b.grid,
+				&b.scroll,
+				douban.Movie,
+				b.feed.Subjects,
+			)
 			if grid.Submitted() && b.selected >= 0 && b.selected < len(b.feed.Subjects) {
 				subject := b.feed.Subjects[b.selected]
 				b.selected = -1
 				a.openTitleWithScore(subject.Title, subject.Cover, nil, subject.Rating)
 			}
-			if scrolledNearHomeListEnd(&b.scroll, &b.lastScrollY) && b.canAutoLoadMore() {
+			if needsPage && !(b.refreshFailed || b.moreFailed) {
 				a.loadMoreDoubanCategory()
 			}
-			// Keep a stable footer whenever another page exists. The footer must
-			// remain in the layout even when the grid can scroll. Otherwise the
-			// button's own height changes scroll.MaxY, which makes the button
-			// repeatedly mount and unmount during hover-triggered repaints.
-			if b.feed.HasMore {
-				ui.Row(c.Key("douban-category-load-more")).FillWidth().Height(34).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
-					if b.loadingMore {
-						ui.Spacer(c)
-						loadingIndicator(c, 12, p.textMuted)
-						ui.Text(c, fmt.Sprintf("正在加载更多…（已显示 %d 条）", len(b.feed.Subjects))).FontSize(13).TextColor(p.textMuted).ContentTransition(ctNumeric)
-						ui.Spacer(c)
-						return
-					}
-					if b.scroll.MaxY > 0 {
-						return
-					}
+			if b.loadingMore {
+				footer := ui.Row(c.Key("douban-category-load-more")).FillWidth().Height(34).Shrink(0)
+				footer.Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.Spacer(c)
-					if glassButton(c, "加载更多").Clicked() {
-						a.loadMoreDoubanCategory()
-					}
+					loadingIndicator(c, 12, p.textMuted)
+					status := fmt.Sprintf("正在加载更多…（已显示 %d 条）", len(b.feed.Subjects))
+					ui.Text(c, status).FontSize(13).TextColor(p.textMuted).ContentTransition(ctNumeric)
 					ui.Spacer(c)
 				})
 			}
 		})
 	})
-}
-
-func (b *doubanCategoryBrowser) canAutoLoadMore() bool {
-	return !b.loading && !b.loadingMore && !b.moreFailed && b.feed.HasMore
 }

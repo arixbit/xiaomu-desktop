@@ -1085,7 +1085,10 @@ func (a *app) detailView(c *ui.Context) {
 	if pic == "" && t.detail != nil && t.detail.Pic != "" {
 		pic = t.detail.Pic
 	}
-	posterSrc := a.poster(c, pic)
+	posterSrc, reused := a.discovery.posters.reuse(pic)
+	if !reused {
+		posterSrc = a.poster(c, pic)
+	}
 
 	ui.Box(c).Fill().Children(func() {
 		if !p.reduceTransparency {

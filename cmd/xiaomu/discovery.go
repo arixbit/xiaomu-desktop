@@ -16,9 +16,9 @@ type discoveryList struct {
 	feed          douban.Feed
 	loading       bool
 	loadingMore   bool
+	refreshFailed bool
 	moreFailed    bool
 	skeletonSince time.Time
-	lastScrollY   float32
 	message       string
 	selected      int
 	grid          ui.GridState
@@ -30,6 +30,7 @@ type discoveryList struct {
 const discoveryAutoLoadMargin = 280
 
 type discoveryBrowser struct {
+	posters     discoveryPosters
 	client      *douban.Client
 	tab         string
 	hot         discoveryList
@@ -98,6 +99,7 @@ func (a *app) initDiscovery() {
 }
 
 func (a *app) stopDiscovery() {
+	a.discovery.posters.endFrame()
 	for _, list := range a.discovery.allLists() {
 		list.gen++
 		if list.cancel != nil {
@@ -126,7 +128,9 @@ func (a *app) loadDiscoveryTab(force bool) {
 	}
 	list.gen++
 	gen := list.gen
-	list.loading, list.loadingMore, list.moreFailed, list.message, list.selected = true, false, false, "", -1
+	list.loading, list.loadingMore = true, false
+	list.refreshFailed, list.moreFailed = false, false
+	list.message, list.selected = "", -1
 	list.skeletonSince = time.Time{}
 	if force {
 		list.scroll.Y = 0
@@ -167,6 +171,7 @@ func (a *app) loadDiscoveryTab(force bool) {
 		update(func() {
 			list.loading, list.cancel = false, nil
 			if err != nil {
+				list.refreshFailed = true
 				if len(list.feed.Subjects) > 0 {
 					list.message = "豆瓣暂时无法更新，正在显示上次的榜单。"
 				} else {
@@ -509,10 +514,88 @@ func discoveryBadge(kind douban.Kind, subject douban.Subject) string {
 	return "暂无评分"
 }
 
+const discoveryCardHeight = 252
+
+// Use the actual first visible row to measure the column count. GridView can
+// change columns after layout, so don't prefetch across a gap in InView.
+func (a *app) discoveryGrid(
+	c *ui.Context,
+	state *ui.GridState,
+	scroll *ui.ScrollState,
+	kind douban.Kind,
+	subjects []douban.Subject,
+) (ui.Element, bool) {
+	state.Key = func(i int) any { return subjects[i].ID }
+	state.Label = func(i int) string { return "查找影片 " + subjects[i].Title }
+	first, next, columns := -1, -1, 0
+	var rowY float32
+	var gap bool
+	render := func(i int) {
+		subject := subjects[i]
+		card := ui.Box(c)
+		visible := card.InView()
+		if visible && (next >= 0 && i != next) {
+			gap = true
+		}
+
+		if visible && !gap {
+			y := card.Bounds().Y
+			if first < 0 {
+				first, rowY = i, y
+			}
+			if y-rowY < discoveryCardHeight/2 {
+				columns++
+			}
+			next = i + 1
+		}
+
+		video := catalog.Video{
+			ID:      catalog.ID(subject.ID),
+			Name:    subject.Title,
+			Remarks: subject.Episodes,
+		}
+		drawVideoCard(
+			c,
+			card,
+			video,
+			discoveryBadge(kind, subject),
+			false,
+			a.discovery.posters.image(c, subject.Cover, visible && !gap),
+		)
+		if card.Clicked() {
+			a.openTitleWithScore(subject.Title, subject.Cover, nil, subject.Rating)
+		}
+	}
+
+	grid := ui.GridView(
+		c,
+		state,
+		len(subjects),
+		152,
+		discoveryCardHeight,
+		render,
+	).Gap(14).Padding(0, scrollGutter, 0, 0).ScrollbarStyle(appScrollbar).Grow(1).FillWidth().TrackScroll(scroll)
+
+	motion := ui.Local(grid, "poster-scroll", func() posterScroll { return posterScroll{} })
+	layoutReady := first >= 0 && !gap
+	// Keep one full row of data beyond the visible cards. Even when fast
+	// scrolling pauses image prefetch, the next page can still be needed.
+	needsPage := layoutReady && next+columns > len(subjects)
+	if motion.paused(c, scroll.Y) || !layoutReady {
+		return grid, needsPage
+	}
+
+	start, end := next, min(next+columns, len(subjects))
+	if motion.up {
+		start, end = max(0, first-columns), first
+	}
+	a.discovery.posters.prefetch(c, subjects[start:end])
+	return grid, needsPage
+}
+
 // discoveryView is a Douban list. Douban names what is popular; choosing a
 // poster looks for the title in the user's own library.
 func (a *app) discoveryView(c *ui.Context) {
-	tab := a.discovery.tab
 	kind := a.discovery.currentKind()
 	list := a.discovery.listFor(kind)
 	p := paletteFor(c)
@@ -545,30 +628,20 @@ func (a *app) discoveryView(c *ui.Context) {
 	}
 	list.skeletonSince = time.Time{}
 	list.grid.Selected = &list.selected
-	list.grid.Key = func(i int) any { return list.feed.Subjects[i].ID }
-	list.grid.Label = func(i int) string { return "查找影片 " + list.feed.Subjects[i].Title }
-	grid := ui.GridView(c.Key("discovery-grid-"+string(kind)), &list.grid, len(list.feed.Subjects), 152, 252, func(i int) {
-		subject := list.feed.Subjects[i]
-		badge := discoveryBadge(kind, subject)
-		card := a.videoCard(c, catalog.Video{ID: catalog.ID(subject.ID), Name: subject.Title, Pic: subject.Cover, Remarks: subject.Episodes}, badge, false)
-		if card.Clicked() {
-			a.openTitleWithScore(subject.Title, subject.Cover, nil, subject.Rating)
-		}
-	}).Gap(14).Padding(0, scrollGutter, 0, 0).ScrollbarStyle(appScrollbar).Grow(1).FillWidth().TrackScroll(&list.scroll)
-	grid.HandleInput(func(event ui.InputEvent) bool {
-		if a.discovery.tab != tab || !scrollPastHomeListEnd(event, &list.scroll) || !list.canAutoLoadMore() {
-			return false
-		}
-		a.loadMoreDiscovery()
-		return true
-	})
+	grid, needsPage := a.discoveryGrid(
+		c.Key("discovery-grid-"+string(kind)),
+		&list.grid,
+		&list.scroll,
+		kind,
+		list.feed.Subjects,
+	)
 	// Arrows move the choice without opening it; a click or Enter opens it.
 	if grid.Submitted() && list.selected >= 0 && list.selected < len(list.feed.Subjects) {
 		subject := list.feed.Subjects[list.selected]
 		list.selected = -1
 		a.openTitleWithScore(subject.Title, subject.Cover, nil, subject.Rating)
 	}
-	if scrolledNearHomeListEnd(&list.scroll, &list.lastScrollY) && list.canAutoLoadMore() {
+	if needsPage && !(list.refreshFailed || list.moreFailed) {
 		a.loadMoreDiscovery()
 	}
 	if list.loadingMore {
@@ -582,24 +655,7 @@ func (a *app) discoveryView(c *ui.Context) {
 			ui.Text(c, status).FontSize(13).FontFeatures("tnum").TextColor(p.textMuted).ContentTransition(ctNumeric)
 			ui.Spacer(c)
 		})
-	} else if list.feed.HasMore() && !list.loading && list.scroll.MaxY <= 0 {
-		// Fallback button only when the viewport is tall enough to fit all
-		// loaded items without a scrollbar.
-		ui.Row(c).Key("discovery-load-more").FillWidth().Gap(12).AlignItems(ui.Center).Padding(2, 0).Children(func() {
-			ui.Spacer(c)
-			if list.feed.Total > 0 {
-				ui.Text(c, fmt.Sprintf("已显示 %d / %d", len(list.feed.Subjects), list.feed.Total)).FontSize(13).TextColor(p.textMuted)
-			}
-			if glassButton(c, "加载更多").Clicked() {
-				a.loadMoreDiscovery()
-			}
-			ui.Spacer(c)
-		})
 	}
-}
-
-func (list *discoveryList) canAutoLoadMore() bool {
-	return !list.loading && !list.loadingMore && !list.moreFailed && list.feed.HasMore()
 }
 
 func scrolledNearHomeListEnd(scroll *ui.ScrollState, lastY *float32) bool {
