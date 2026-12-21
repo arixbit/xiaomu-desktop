@@ -13,15 +13,14 @@
 </p>
 
 <p align="center">
-  <strong>📱 小幕移动版 · Xiaomu Mobile</strong><br>
-  小幕移动版专为触屏设计，在 Android 和 iOS 上都能跨站搜索、选集续播、看弹幕和 IPTV 直播。<br>
-  Designed for touchscreens, Xiaomu Mobile lets you search across sources, choose episodes, resume playback, view danmaku, and stream live IPTV on Android and iOS.
+  <strong>📱 小幕移动版</strong><br>
+  小幕移动版专为触屏设计，在 Android 和 iOS 上都能跨站搜索、选集续播、看弹幕和 IPTV 直播。
 </p>
 
 <p align="center">
-  <a href="https://github.com/arixbit/xiaomu-mobile">移动版仓库 · Mobile Repository</a> ·
-  <a href="https://ai.arixbit.me/xiaomu/#android">下载 Android 版 · Download for Android</a> ·
-  <a href="https://ai.arixbit.me/xiaomu/#ios">下载 iOS 版 · Download for iOS</a>
+  <a href="https://github.com/arixbit/xiaomu-mobile">移动版仓库</a> ·
+  <a href="https://ai.arixbit.me/xiaomu/#android">下载 Android 版</a> ·
+  <a href="https://ai.arixbit.me/xiaomu/#ios">下载 iOS 版</a>
 </p>
 
 <p align="center">
@@ -80,20 +79,16 @@ curl -fsSL https://github.com/arixbit/xiaomu-desktop/releases/latest/download/in
 
 打开小幕即可播放本地视频。需要使用自备片源时，可在「片源管理」导入配置，或在「直播」页导入自己的频道列表。
 
-### 移动版 · Mobile
+### 移动版
 
 小幕移动版沿用桌面版的片源解析、播放代理和弹幕核心，并针对手机和平板优化了触控操作和播放体验。
 
-Xiaomu Mobile shares the desktop app’s source parsing, playback proxy, and danmaku engine, with an interface designed for phones and tablets.
-
-| 平台 · Platform | 安装方式 · Installation | 下载 · Download |
+| 平台 | 安装方式 | 下载 |
 |---|---|---|
-| Android | 直接安装 APK · Install the APK directly | [Android APK](https://ai.arixbit.me/xiaomu/#android) |
-| iOS | 需自行签名安装 · Self-signing required | [iOS IPA](https://ai.arixbit.me/xiaomu/#ios) |
+| Android | 直接安装 APK | [Android APK](https://ai.arixbit.me/xiaomu/#android) |
+| iOS | 需自行签名安装 | [iOS IPA](https://ai.arixbit.me/xiaomu/#ios) |
 
 移动版独立维护和发布，更多功能及使用说明请访问 [xiaomu-mobile](https://github.com/arixbit/xiaomu-mobile)。
-
-Xiaomu Mobile is maintained and released independently. Visit [xiaomu-mobile](https://github.com/arixbit/xiaomu-mobile) for features and documentation.
 
 ## 界面预览
 
