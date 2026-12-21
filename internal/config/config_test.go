@@ -496,3 +496,100 @@ func TestReadCoalescesConcurrentRequestsAndPreservesSurvivorOnCancel(t *testing.
 		t.Fatal("canceling sole waiter did not abort the underlying HTTP request")
 	}
 }
+
+func TestVideoSitesFallback(t *testing.T) {
+	const page = "https://cdn.example/catvod/cfg.json"
+	const video = `{"key":"v","name":"猫站","type":3,"api":"./spider.js","ext":"./cfg.json"}`
+	const top = `"sites":[{"key":"t","name":"顶","type":1,"api":"./provide/vod"}]`
+	cases := []struct {
+		name    string
+		body    string
+		wantKey string
+		wantAPI string
+	}{
+		{"absent top sites", `{"video":{"sites":[` + video + `]}}`, "v", "spider.js"},
+		{"null top sites", `{"sites":null,"video":{"sites":[` + video + `]}}`, "v", "spider.js"},
+		{"empty top sites", `{"sites":[],"video":{"sites":[` + video + `]}}`, "v", "spider.js"},
+		{"top sites win", `{` + top + `,"video":{"sites":[` + video + `]}}`, "t", "provide/vod"},
+		{"legacy video metadata", `{` + top + `,"video":"metadata"}`, "t", "provide/vod"},
+		{"unused video sites", `{` + top + `,"video":{"sites":[{"type":"metadata"}]}}`, "t", "provide/vod"},
+		{"no sites anywhere", `{"video":{"sites":[]}}`, "", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := Load(context.Background(), page, "", func(_ context.Context, u string) (Response, error) {
+				return Response{Status: 200, Body: []byte(tc.body), URL: u}, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantKey == "" {
+				if len(cfg.Sites) != 0 {
+					t.Fatalf("sites %+v", cfg.Sites)
+				}
+				return
+			}
+			if len(cfg.Sites) != 1 || cfg.Sites[0].Key != tc.wantKey || cfg.Sites[0].API != "https://cdn.example/catvod/"+tc.wantAPI {
+				t.Fatalf("sites %+v", cfg.Sites)
+			}
+		})
+	}
+}
+
+func TestVideoMetadataPreservesLives(t *testing.T) {
+	const body = `{"lives":[{"name":"Live","url":"./live.m3u"}],
+		"video":{"sites":["metadata",{"type":"collection","api":"./meta"},{"name":"Album"},
+			{"type":1,"key":"vod","api":"./vod"}]}}`
+	cfg, err := Load(t.Context(), "https://example.com/box/config.json", "", func(_ context.Context, u string) (Response, error) {
+		return Response{Status: 200, Body: []byte(body), URL: u}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Lives) != 1 || cfg.Lives[0].URL != "https://example.com/box/live.m3u" || len(cfg.Sites) != 1 || cfg.Sites[0].Key != "vod" {
+		t.Fatalf("lives=%+v sites=%+v", cfg.Lives, cfg.Sites)
+	}
+}
+
+func TestVideoSitesAndDepot(t *testing.T) {
+	const root = "https://example.com/box/depot.json"
+	const line = "https://example.com/box/line.json"
+	cases := []struct {
+		name     string
+		video    string
+		wantSite string
+		wantLine string
+	}{
+		{"legacy video metadata", `"metadata"`, "line", "线路"},
+		{"legacy video sites metadata", `{"sites":"metadata"}`, "line", "线路"},
+		{"null video sites preserve depot", `{"sites":null}`, "line", "线路"},
+		{"empty video sites preserve depot", `{"sites":[ ]}`, "line", "线路"},
+		{"null site preserves depot", `{"sites":[null]}`, "line", "线路"},
+		{"string sites preserve depot", `{"sites":["metadata"]}`, "line", "线路"},
+		{"metadata object preserves depot", `{"sites":[{"type":"metadata"}]}`, "line", "线路"},
+		{"mixed video sites keep valid site", `{"sites":[null,"metadata",{"type":"metadata"},{"key":"nested","type":1,"api":"./vod"}]}`, "nested", ""},
+		{"nonempty video sites win", `{"sites":[{"key":"nested","type":1,"api":"./vod"}]}`, "nested", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fetch := func(_ context.Context, u string) (Response, error) {
+				switch u {
+				case root:
+					return Response{Status: 200, URL: u, Body: []byte(`{"urls":[{"name":"线路","url":"./line.json"}],"video":` + tc.video + `}`)}, nil
+				case line:
+					return Response{Status: 200, URL: u, Body: []byte(`{"sites":[{"key":"line","type":1,"api":"./vod"}]}`)}, nil
+				default:
+					t.Fatalf("unexpected URL %q", u)
+					return Response{}, nil
+				}
+			}
+			cfg, err := Load(context.Background(), root, "", fetch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(cfg.Sites) != 1 || cfg.Sites[0].Key != tc.wantSite || cfg.Line != tc.wantLine || cfg.FromDepot != (tc.wantLine != "") {
+				t.Fatalf("sites %+v, line %q, from depot %t", cfg.Sites, cfg.Line, cfg.FromDepot)
+			}
+		})
+	}
+}

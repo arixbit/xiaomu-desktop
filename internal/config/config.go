@@ -35,6 +35,7 @@ const (
 	KindJSON     Kind = "json"     // type 1, JSON CMS
 	KindDRPY2    Kind = "drpy2"    // type 3, drpy2 engine plus a rule
 	KindFongMi   Kind = "fongmi"   // type 3, FongMi class spider
+	KindCatVod   Kind = "catvod"   // type 3, CatVodOpen __jsEvalReturn script
 	KindXBPQ     Kind = "xbpq"     // csp_XBPQ text rules interpreted natively
 	KindAList    Kind = "alist"    // csp_Alist / alist.js over standard AList HTTP API
 	KindPanShare Kind = "panshare" // csp_*Share plaintext cloud-drive share lists
@@ -313,6 +314,7 @@ func readDoc(ctx context.Context, pageURL string, fetch Fetcher) (*Config, error
 	var head struct {
 		URLs   []Line          `json:"urls"`
 		Sites  json.RawMessage `json:"sites"`
+		Video  json.RawMessage `json:"video"`
 		Spider string          `json:"spider"`
 		Notice string          `json:"notice"`
 		Lives  json.RawMessage `json:"lives"`
@@ -320,20 +322,24 @@ func readDoc(ctx context.Context, pageURL string, fetch Fetcher) (*Config, error
 	if err := json.Unmarshal(clean, &head); err != nil {
 		return nil, fmt.Errorf("config: parse %s: HTTP %d%s: %w", pageURL, res.Status, contentTypeDetail(res.ContentType), err)
 	}
-	if isDepot(head.URLs, head.Sites) && (len(head.Lives) == 0 || string(head.Lives) == "null") {
+	hasLives := !isEmptyRaw(head.Lives)
+	depot := len(head.URLs) > 0 && isEmptyRaw(head.Sites) && !hasLives
+	sites, err := decodeSites(head.Sites, head.Video, depot || hasLives)
+	if err != nil {
+		return nil, fmt.Errorf("config: parse sites: %w", err)
+	}
+	if depot && len(sites) == 0 {
 		for i := range head.URLs {
 			head.URLs[i].URL = urljoin.Join(base, strings.TrimSpace(head.URLs[i].URL))
 		}
 		return &Config{URL: base, Lines: head.URLs, FromDepot: true}, nil
 	}
-	return buildConfig(base, clean, head.Spider, head.Notice)
+	return buildConfig(base, clean, head.Spider, head.Notice, sites)
 }
 
-func isDepot(urls []Line, sites json.RawMessage) bool {
-	if len(urls) == 0 {
-		return false
-	}
-	s := bytesTrim(sites)
+// isEmptyRaw reports whether a raw JSON field is absent or null.
+func isEmptyRaw(raw json.RawMessage) bool {
+	s := bytesTrim(raw)
 	return len(s) == 0 || string(s) == "null"
 }
 
@@ -358,20 +364,75 @@ func pickLine(lines []Line, name string) (Line, error) {
 	return Line{}, fmt.Errorf("config: line %q not found (%s)", name, strings.Join(names, ", "))
 }
 
-func buildConfig(base string, clean []byte, spider, notice string) (*Config, error) {
+type rawSite struct {
+	Key        string          `json:"key"`
+	Name       string          `json:"name"`
+	Type       int             `json:"type"`
+	API        string          `json:"api"`
+	Ext        json.RawMessage `json:"ext"`
+	Jar        string          `json:"jar"`
+	Searchable json.RawMessage `json:"searchable"`
+}
+
+func decodeSites(top, video json.RawMessage, allowMetadata bool) ([]rawSite, error) {
+	var sites []rawSite
+	if len(top) > 0 {
+		if err := json.Unmarshal(top, &sites); err != nil {
+			return nil, err
+		}
+	}
+	if len(sites) > 0 {
+		return sites, nil
+	}
+	// CatVodOpen uses video.sites as a fallback. Older TVBox configs can
+	// carry other metadata in video, so only read a nested sites array.
+	video = bytesTrim(video)
+	if len(video) == 0 || video[0] != '{' {
+		return nil, nil
+	}
+	var nested struct {
+		Sites json.RawMessage `json:"sites"`
+	}
+	if err := json.Unmarshal(video, &nested); err != nil {
+		return nil, err
+	}
+	raw := bytesTrim(nested.Sites)
+	if len(raw) == 0 || raw[0] != '[' {
+		return nil, nil
+	}
+	if allowMetadata {
+		// Legacy depots and live playlists can mix metadata with site objects.
+		var items []json.RawMessage
+		if err := json.Unmarshal(raw, &items); err != nil {
+			return nil, err
+		}
+		for _, item := range items {
+			var candidate struct {
+				Type int    `json:"type"`
+				API  string `json:"api"`
+			}
+			if err := json.Unmarshal(item, &candidate); err != nil || strings.TrimSpace(candidate.API) == "" {
+				continue
+			}
+			var site rawSite
+			if err := json.Unmarshal(item, &site); err != nil {
+				return nil, fmt.Errorf("video.sites: %w", err)
+			}
+			sites = append(sites, site)
+		}
+		return sites, nil
+	}
+	if err := json.Unmarshal(raw, &sites); err != nil {
+		return nil, fmt.Errorf("video.sites: %w", err)
+	}
+	return sites, nil
+}
+
+func buildConfig(base string, clean []byte, spider, notice string, sites []rawSite) (*Config, error) {
 	var raw struct {
 		Parsers []Parser        `json:"parses"`
 		Flags   []string        `json:"flags"`
 		Lives   json.RawMessage `json:"lives"`
-		Sites   []struct {
-			Key        string          `json:"key"`
-			Name       string          `json:"name"`
-			Type       int             `json:"type"`
-			API        string          `json:"api"`
-			Ext        json.RawMessage `json:"ext"`
-			Jar        string          `json:"jar"`
-			Searchable json.RawMessage `json:"searchable"`
-		} `json:"sites"`
 	}
 	if err := json.Unmarshal(clean, &raw); err != nil {
 		return nil, fmt.Errorf("config: parse sites: %w", err)
@@ -390,7 +451,7 @@ func buildConfig(base string, clean []byte, spider, notice string) (*Config, err
 	if err != nil {
 		return nil, fmt.Errorf("config: 读取直播配置：%w", err)
 	}
-	for _, s := range raw.Sites {
+	for _, s := range sites {
 		api := resolveMaybe(base, s.API)
 		ext := extString(base, s.Ext)
 		jar := resolveSpider(base, s.Jar)

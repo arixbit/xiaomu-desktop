@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -123,6 +124,38 @@ func Open(opt Options) (*Engine, error) {
 		_ = vm.Close()
 		return nil, fmt.Errorf("drpy: prelude: %w", err)
 	}
+	return e, nil
+}
+
+// OpenModule links a site through its probe. Only inspect the entry when
+// QuickJS actually requests a host module. A drpy entry keeps the ordinary
+// module loader, including local overrides and sibling resolution.
+func OpenModule(ctx context.Context, entry, probe string, opt Options, host map[string]string, defaultDrpy bool) (*Engine, error) {
+	e, err := Open(opt)
+	if err != nil {
+		return nil, err
+	}
+	var source string
+	e.vm.SetModuleLoader(func(vm *quickjs.VM, name string) (string, error) {
+		src, err := e.loadModule(vm, name)
+		if name == entry {
+			source = src
+		}
+		return src, err
+	}, func(vm *quickjs.VM, base, name string) (string, error) {
+		if _, ok := host[name]; ok {
+			if !usesDrpyAssets(source, defaultDrpy, host) {
+				maps.Copy(e.modules, host)
+			}
+			host = nil
+		}
+		return e.normalize(vm, base, name)
+	})
+	if err := e.LoadContext(ctx, probe); err != nil {
+		e.Close()
+		return nil, err
+	}
+	e.vm.SetModuleLoader(e.loadModule, e.normalize)
 	return e, nil
 }
 
@@ -711,19 +744,6 @@ func (c *remoteModuleCache) getOrFetch(ctx context.Context, name string, fetch f
 	return content, err
 }
 
-// FetchCachedModule downloads and validates a remote JavaScript module through
-// the shared in-memory module cache (including in-flight coalescing and 404/410
-// negative caching) so callers probing a script before opening a runtime reuse
-// the same cached source instead of downloading it twice.
-func FetchCachedModule(ctx context.Context, rawURL string) (string, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	return sharedModuleCache.getOrFetch(ctx, rawURL, func(ctx context.Context, name string) (string, error) {
-		return fetchRemoteModuleWith(ctx, httpFetch, name)
-	})
-}
-
 func (e *Engine) fetchRemoteModule(name string) (string, error) {
 	if e.useModuleCache {
 		return sharedModuleCache.getOrFetch(e.ctx, name, e.fetchRemoteModuleUncached)
@@ -797,7 +817,7 @@ func asModule(name, src string) string {
 
 func isESModule(src string) bool {
 	for _, mark := range []string{
-		"export{", "export {", "export default", "export function",
+		"export*", "export *", "export{", "export {", "export default", "export function",
 		"export class", "export const", "export let", "export var", "export async",
 	} {
 		if strings.Contains(src, mark) {
