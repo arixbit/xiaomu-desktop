@@ -150,7 +150,11 @@ func inspect(ctx context.Context, client *http.Client, play catalog.Playback, se
 		prefix = buf[:n]
 		text := strings.TrimSpace(string(prefix))
 		isHTML := strings.HasPrefix(text, "<") || strings.Contains(ct, "text/html")
-		isMedia = !isHTML && (strings.HasPrefix(text, "#EXTM3U") || (len(prefix) > 8 && string(prefix[4:8]) == "ftyp"))
+		// Extensionless live endpoints may serve binary streams as octet-stream.
+		flv := len(prefix) >= 9 && string(prefix[:4]) == "FLV\x01"
+		const packet = 188
+		ts := len(prefix) > 2*packet && prefix[0] == 0x47 && prefix[packet] == 0x47 && prefix[2*packet] == 0x47
+		isMedia = !isHTML && (flv || ts || strings.HasPrefix(text, "#EXTM3U") || (len(prefix) > 8 && string(prefix[4:8]) == "ftyp"))
 	}
 	if isMedia {
 		play.URL = resp.Request.URL.String()

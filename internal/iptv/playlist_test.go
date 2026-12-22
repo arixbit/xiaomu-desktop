@@ -111,11 +111,89 @@ func TestLegacyLiveWrapper(t *testing.T) {
 	}
 }
 
+func TestTXTKeepsSPAHashRoutesAndSplitsAlternatives(t *testing.T) {
+	pl, err := ParsePlaylist("https://example.com/channels.txt", []byte(`
+网页,#genre#
+频道甲,https://example.com/tv/#/channel/1
+频道乙,webview://https://example.com/tv/#/channel/2#https://example.com/backup.m3u8
+频道丙,https://example.com/a.m3u8#https://example.com/b.m3u8
+频道丁,./one.m3u8#./backup.m3u8
+频道戊,https://example.com/live.m3u8#t=10
+`))
+	if err != nil || len(pl.Channels) != 5 {
+		t.Fatalf("channels=%+v err=%v", pl.Channels, err)
+	}
+	if got := pl.Channels[0].Streams; len(got) != 1 || got[0].URL != "https://example.com/tv/#/channel/1" {
+		t.Fatalf("SPA route truncated: %+v", got)
+	}
+	if got := pl.Channels[1].Streams; len(got) != 2 || got[0].URL != "webview://https://example.com/tv/#/channel/2" || got[1].URL != "https://example.com/backup.m3u8" {
+		t.Fatalf("webview SPA alternatives=%+v", got)
+	}
+	if got := pl.Channels[2].Streams; len(got) != 2 || got[0].URL != "https://example.com/a.m3u8" || got[1].URL != "https://example.com/b.m3u8" {
+		t.Fatalf("absolute alternatives=%+v", got)
+	}
+	if got := pl.Channels[3].Streams; len(got) != 2 || got[0].URL != "https://example.com/one.m3u8" || got[1].URL != "https://example.com/backup.m3u8" {
+		t.Fatalf("relative alternatives=%+v", got)
+	}
+	if got := pl.Channels[4].Streams; len(got) != 1 || got[0].URL != "https://example.com/live.m3u8#t=10" {
+		t.Fatalf("media fragment truncated: %+v", got)
+	}
+}
+
+func TestPlaylistKeepsWebpageLivePrefixes(t *testing.T) {
+	txt, err := ParsePlaylist("https://example.com/channels.txt", []byte("网页,#genre#\n频道甲,WEBVIEW://https://example.com/watch/#/live|Referer=https%3A%2F%2Fexample.com%2F\n频道乙,video://https://example.com/player\n"))
+	if err != nil || len(txt.Channels) != 2 {
+		t.Fatalf("txt=%+v err=%v", txt.Channels, err)
+	}
+	if txt.Channels[0].Streams[0].URL != "webview://https://example.com/watch/#/live" || txt.Channels[0].Streams[0].Headers["Referer"] != "https://example.com/" {
+		t.Fatalf("txt webview stream=%+v", txt.Channels[0].Streams[0])
+	}
+	if txt.Channels[1].Streams[0].URL != "video://https://example.com/player" {
+		t.Fatalf("txt video stream=%+v", txt.Channels[1].Streams[0])
+	}
+
+	m3u, err := ParsePlaylist("https://example.com/channels.m3u", []byte("#EXTM3U\n#EXTINF:-1,频道甲\nwebview://https://example.com/watch/#/live\n#EXTINF:-1,频道乙\nvideo://https://example.com/player\n"))
+	if err != nil || len(m3u.Channels) != 2 || m3u.Channels[0].Streams[0].URL != "webview://https://example.com/watch/#/live" || m3u.Channels[1].Streams[0].URL != "video://https://example.com/player" {
+		t.Fatalf("m3u=%+v err=%v", m3u.Channels, err)
+	}
+
+	sources, err := ParseSources("https://example.com/config.json", json.RawMessage(`[{"name":"网页","channels":[{"name":"频道甲","urls":["webview://https://example.com/watch/#/live","video://https://example.com/player"]}]}]`))
+	if err != nil || len(sources) != 1 || len(sources[0].Channels) != 1 || len(sources[0].Channels[0].Streams) != 2 {
+		t.Fatalf("lives=%+v err=%v", sources, err)
+	}
+	if sources[0].Channels[0].Streams[0].URL != "webview://https://example.com/watch/#/live" || sources[0].Channels[0].Streams[1].URL != "video://https://example.com/player" {
+		t.Fatalf("lives streams=%+v", sources[0].Channels[0].Streams)
+	}
+
+	target, page := LivePlayTarget("webview://https://example.com/watch/#/live")
+	if !page || target != "https://example.com/watch/#/live" {
+		t.Fatalf("unwrap webview: %q page=%v", target, page)
+	}
+	target, page = LivePlayTarget("video://https://example.com/player")
+	if !page || target != "https://example.com/player" {
+		t.Fatalf("unwrap video: %q page=%v", target, page)
+	}
+	target, page = LivePlayTarget("https://example.com/live.m3u8")
+	if page || target != "https://example.com/live.m3u8" {
+		t.Fatalf("plain url: %q page=%v", target, page)
+	}
+}
+
 func TestM3UWithExporterCommaAndNonHLSExtension(t *testing.T) {
 	body := "#EXTM3U\n#EXT-X-SESSION-DATA:DATA-ID=\"fixture\"\n#EXTINF:-1,tvg-id=\"demo\" group-title=\"其他\",演示频道\nhttps://example.com/live.m3u8\n#EXTINF:-1,第二台\nhttps://example.com/second.m3u8\n"
 	pl, err := ParsePlaylist("https://example.com/channels.m3u", []byte(body))
 	cs := pl.Channels
 	if err != nil || len(cs) != 2 || cs[0].Name != "演示频道" || cs[0].Group != "其他" {
 		t.Fatalf("%+v %v", cs, err)
+	}
+}
+
+func TestTXTAbsoluteMediaWithRootRelativeBackup(t *testing.T) {
+	pl, err := ParsePlaylist("https://example.com/list.txt", []byte("电视,#genre#\n甲,https://example.com/a.m3u8#/backup.m3u8?token=1\n"))
+	if err != nil || len(pl.Channels) != 1 {
+		t.Fatalf("playlist=%+v err=%v", pl, err)
+	}
+	if streams := pl.Channels[0].Streams; len(streams) != 2 || streams[1].URL != "https://example.com/backup.m3u8?token=1" {
+		t.Fatalf("streams=%+v", streams)
 	}
 }

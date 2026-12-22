@@ -59,7 +59,7 @@ CMS 全库搜索和影片详情直接请求对应接口，不依赖分类接口�
 
 看 IPTV 时，点击左侧“直播”→“添加直播源”，导入自己的 M3U、TXT 或含 `lives` 的 TVBox 配置地址。选择来源、分组和频道即可播放；播放页可切频道及备用线路。单独导入的直播地址会保存，不替换已导入的点播配置。“添加片源”也能直接识别直播列表；TVBox 配置自带的直播在“直播”页选择。
 
-当前直播在 `mygo-player`（`libmpv`）后端下原生支持 HTTP/HTTPS（含 HLS 与 HTTP-FLV）、`rtsp://` 与 `rtmp://` 视频流，并保留频道请求头；无 `libmpv` 环境回退系统播放器并仅限 HTTP/HTTPS。UDP/RTP 组播需由用户的 udpxy 等服务转换为 HTTP。支持 XMLTV（含 `.xml.gz`）与 TVBox/DIYP 节目单以及 `append` / `shift` / `flussonic` 回看模板。实时直播失败或 15 秒未启动的频道会自动尝试备用线路，每条只试一次。
+当前直播在 `mygo-player`（`libmpv`）后端下原生支持 HTTP/HTTPS（含 HLS 与 HTTP-FLV）、`rtsp://` 与 `rtmp://` 视频流，并保留频道请求头；无 `libmpv` 环境回退系统播放器并仅限 HTTP/HTTPS。频道表里的 `webview://`、`video://` 以及普通网页播放页会先走网页取流，动态页再交给隔离 WebView 在后台嗅探，不会把网页嵌进播放区。HLS/FLV 等直链仍直接播放。UDP/RTP 组播需由用户的 udpxy 等服务转换为 HTTP。支持 XMLTV（含 `.xml.gz`）与 TVBox/DIYP 节目单以及 `append` / `shift` / `flussonic` 回看模板。实时直播失败或 15 秒未启动的频道会自动尝试备用线路，每条只试一次。
 
 ## 测试
 

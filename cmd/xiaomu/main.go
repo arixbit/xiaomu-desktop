@@ -18,6 +18,7 @@ import (
 	"github.com/arixbit/xiaomu-desktop/internal/danmaku"
 	"github.com/arixbit/xiaomu-desktop/internal/pan"
 	"github.com/arixbit/xiaomu-desktop/internal/proxy"
+	"github.com/arixbit/xiaomu-desktop/internal/resolve"
 )
 
 // app is the window state; only the UI thread changes it. open is nil in the
@@ -38,6 +39,7 @@ type app struct {
 	proxy       *proxy.Proxy
 	open        func(string) (*ui.VideoPlayer, error)
 	openMPV     func(string, mpvplayer.OpenOptions) (mediaPlayer, error)
+	sniff       resolve.Sniffer
 
 	proxySession  string
 	panUI         panUIState

@@ -86,6 +86,8 @@ type liveBrowser struct {
 	playingChannel           int
 	playingStream            int
 	attempts                 int
+	pageURL                  string // original playlist address for resolved HTTP streams
+	canRefresh               bool
 	started                  time.Time
 	skeletonSince            time.Time
 }
@@ -724,9 +726,13 @@ func (a *app) startLiveChannel(index, streamIndex, attempts int) bool {
 		}
 		started := time.Now()
 		var opened bool
+		target, needsResolve, httpOK := liveHTTPTarget(stream.URL)
 		switch {
-		case err == nil && u.Host != "" && (scheme == "http" || scheme == "https"):
-			opened = a.playURL(stream.URL, stream.Headers)
+		case httpOK && needsResolve:
+			a.resolveLivePage(index, streamIndex, attempts, stream.URL, target, stream.Headers, wasLive, open, touched)
+			return true
+		case httpOK:
+			opened = a.playURL(target, stream.Headers)
 		case err == nil && u.Host != "" && (scheme == "rtsp" || scheme == "rtmp") && (mpvBackendSupported() || a.openMPV != nil):
 			opened = a.playDirectMPVURL(stream.URL, stream.Headers)
 		default:
@@ -743,17 +749,7 @@ func (a *app) startLiveChannel(index, streamIndex, attempts int) bool {
 			a.live.started, a.live.attempts = started, attempts
 		}
 		if opened {
-			if wasLive {
-				a.panelOpen, a.panelTouched = open, touched
-			}
-			a.playingLive = true
-			a.live.catchupProgram = nil
-			if a.player != nil {
-				a.player.SetRate(1)
-			}
-			a.recordLastLiveChannel(index, streamIndex)
-			a.ensureChannelDIYPEPG(channel)
-			a.syncNowPlaying()
+			a.finishLiveOpen(index, streamIndex, "", wasLive, open, touched)
 			return true
 		}
 		streamIndex = (streamIndex + 1) % len(channel.Streams)
@@ -1610,11 +1606,30 @@ func (a *app) liveDialog(c *ui.Context) {
 
 // advanceLive tries each alternative once when the player fails or never starts.
 func (a *app) advanceLive(p mediaPlayer) {
-	if !a.playingLive || a.live.catchupProgram != nil || p == nil || a.live.playingChannel < 0 || a.live.playingChannel >= len(a.live.channels) {
+	if !a.playingLive || a.live.catchupProgram != nil || p == nil || a.running(jobPlay) || a.live.playingChannel < 0 || a.live.playingChannel >= len(a.live.channels) {
 		return
 	}
-	if p.Err() == nil && (p.Ready() || time.Since(a.live.started) < 15*time.Second) {
-		return
+	elapsed := time.Since(a.live.started)
+	if p.Err() == nil && (a.live.pageURL == "" || !p.Ended()) {
+		if p.Ready() {
+			// Only rearm after sustained playback, never on a failed open.
+			if a.live.pageURL != "" && elapsed >= 15*time.Second && p.Playing() && !p.Buffering() {
+				a.live.canRefresh = true
+			}
+			return
+		}
+		if elapsed < 15*time.Second {
+			return
+		}
+	}
+	if a.live.canRefresh {
+		a.live.canRefresh = false
+		index, line := a.live.playingChannel, a.live.playingStream
+		if a.liveResolveCurrent(index, line, a.live.pageURL) {
+			// Renew the same line without consuming a backup attempt.
+			a.startLiveChannel(index, line, a.live.attempts-1)
+			return
+		}
 	}
 	count := len(a.live.channels[a.live.playingChannel].Streams)
 	if a.live.attempts >= count {
