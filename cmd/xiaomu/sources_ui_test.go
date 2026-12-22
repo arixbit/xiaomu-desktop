@@ -383,10 +383,24 @@ func TestSourcesMultiProfileSwitcherOrderAndLatencySort(t *testing.T) {
 	tt := ui.NewTester(a.view, 1180, 760)
 	tt.Frame()
 
-	for _, want := range []string{"4 个", "4K 主力源", "综合备用源", "动漫专享", "extra-line.json", "共 4 源"} {
+	for _, want := range []string{"4 个配置 · 点击任意卡片原位切换", "4K 主力源", "综合备用源", "动漫专享", "extra-line.json", "收起站点"} {
 		if !tt.HasText(want) {
 			t.Fatalf("multi-profile switcher missing %q: %v", want, tt.Texts())
 		}
+	}
+
+	// Collapsing and expanding the quiet sites overview works cleanly.
+	if err := tt.Click("收起站点"); err != nil {
+		t.Fatalf("click 收起站点: %v", err)
+	}
+	if tt.HasText("主源慢站") || !tt.HasText("展开站点") {
+		t.Fatalf("sites overview did not collapse cleanly: %v", tt.Texts())
+	}
+	if err := tt.Click("展开站点"); err != nil {
+		t.Fatalf("click 展开站点: %v", err)
+	}
+	if !tt.HasText("主源慢站") || !tt.HasText("主源快站") {
+		t.Fatalf("sites overview did not expand back: %v", tt.Texts())
 	}
 
 	// Latency sort toggle reorders faster site before slower site.

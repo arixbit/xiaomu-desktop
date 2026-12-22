@@ -732,86 +732,48 @@ func mediaItemRemark(it mediaserver.Item) string {
 
 func (a *app) sourcesMediaTab(c *ui.Context) {
 	p := paletteFor(c)
-	twoCol := a.sourcesUseTwoColumns(c)
 	total := a.totalMediaServerCount()
 
-	renderServers := func(fillHeight bool) {
-		card := ui.Column(c).FillWidth().Clip()
-		if fillHeight {
-			card.FillHeight().MinHeight(0)
+	ui.Scroll(c).Key("sources-scroll-media").Grow(1).FillWidth().MinHeight(0).Padding(4, scrollGutter, 24, 0).Gap(14).ScrollbarStyle(appScrollbar).Children(func() {
+		ui.Row(c).FillWidth().Wrap().Gap(10).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+			ui.Row(c).Wrap().Gap(9).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "我的服务器").FontSize(15).Bold()
+				ui.Text(c, "支持 Emby / Jellyfin、SMB、OpenList 与 WebDAV · 地址和登录信息仅保存在本机").
+					FontSize(12).TextColor(p.textFaint)
+			})
+			if total > 0 {
+				ui.Text(c, fmt.Sprintf("%d 个连接", total)).
+					FontSize(12).FontFeatures("tnum").TextColor(p.textFaint).SingleLine()
+			}
+		})
+
+		if total == 0 {
+			emptyBox := ui.Column(c).FillWidth().Padding(36, 20).Gap(10).Center()
+			applyInteractiveSurface(emptyBox, p, 12, false).Children(func() {
+				ui.Text(c, "还没有服务器").FontSize(15.5).Bold()
+				ui.Text(c, "连接你自己的 Emby / Jellyfin、局域网 SMB、OpenList 或 WebDAV 媒体目录。").
+					FontSize(12.5).TextColor(p.textMuted)
+				if primaryButton(c, "添加服务器").Label("空态添加服务器").Clicked() {
+					a.openAddMediaServer("")
+				}
+			})
+			return
 		}
-		applySurface(card, p, 14).Children(func() {
-			ui.Row(c).FillWidth().Padding(14, 18).Gap(10).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "我的服务器").FontSize(15.5).Bold()
-					ui.Text(c, "连接你自己的媒体服务器或共享目录").FontSize(12).TextColor(p.textFaint)
-				})
-				if total > 0 {
-					ui.Text(c, fmt.Sprintf("%d 个连接", total)).
-						Padding(2, 8).Radius(99).FontSize(11).Bold().FontFeatures("tnum").
-						Background(p.surfaceSubtle).Border(1, p.border).TextColor(p.textMuted).SingleLine()
-				}
-			})
-			ui.Box(c).FillWidth().Height(1).Background(p.divider).PassThrough()
 
-			renderBody := func() {
-				if total == 0 {
-					ui.Column(c).FillWidth().Padding(36, 20).Gap(10).Center().Children(func() {
-						ui.Text(c, "还没有服务器").FontSize(15.5).Bold()
-						ui.Text(c, "支持 Emby / Jellyfin、SMB 局域网共享、OpenList 与 WebDAV。").
-							FontSize(12.5).TextColor(p.textMuted)
-						if primaryButton(c, "添加服务器").Label("空态添加服务器").Clicked() {
-							a.openAddMediaServer("")
-						}
-					})
-					return
-				}
-				for _, srv := range a.media.servers {
-					a.mediaServerRow(c, srv)
-				}
-				for _, srv := range a.smbServers() {
-					a.smbSourceRow(c, srv)
-				}
-				for _, srv := range a.openList.servers {
-					a.openListSourceRow(c, srv)
-				}
-				for _, srv := range a.webdav.servers {
-					a.webDAVSourceRow(c, srv)
-				}
+		ui.Column(c).FillWidth().Gap(8).Children(func() {
+			for _, srv := range a.media.servers {
+				a.mediaServerRow(c, srv)
 			}
-
-			if fillHeight {
-				ui.Scroll(c).Key("sources-media-list-scroll").Grow(1).FillWidth().MinHeight(0).Padding(14, 18, 18, 18).Gap(8).ScrollbarStyle(appScrollbar).Children(renderBody)
-			} else {
-				ui.Column(c).FillWidth().Padding(14, 18, 18, 18).Gap(8).Children(renderBody)
+			for _, srv := range a.smbServers() {
+				a.smbSourceRow(c, srv)
+			}
+			for _, srv := range a.openList.servers {
+				a.openListSourceRow(c, srv)
+			}
+			for _, srv := range a.webdav.servers {
+				a.webDAVSourceRow(c, srv)
 			}
 		})
-	}
-
-	renderPrivacyNote := func() {
-		noteCard := ui.Column(c).FillWidth().Padding(15, 16).Gap(8)
-		applySurface(noteCard, p, 14).Children(func() {
-			ui.Text(c, "本地隐私与协议").FontSize(14).Bold()
-			ui.Text(c, "连接你自己的媒体服务器或共享目录。地址和登录信息仅保存在本机，不会上传到任何第三方服务。").
-				FontSize(12).TextColor(p.textMuted)
-			ui.Box(c).FillWidth().Height(1).Background(p.divider).PassThrough()
-			ui.Text(c, "已支持：Emby / Jellyfin · SMB · OpenList · WebDAV").FontSize(11.5).TextColor(p.textFaint)
-		})
-	}
-
-	if twoCol {
-		ui.Row(c).Fill().Padding(0, scrollGutter, 0, 0).Gap(14).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).FillHeight().Children(func() {
-				renderServers(true)
-			})
-			ui.Scroll(c).Key("sources-media-inspector").Width(sourcesInspectorW).FillHeight().Gap(12).ScrollbarStyle(appScrollbar).Children(renderPrivacyNote)
-		})
-		return
-	}
-
-	ui.Scroll(c).Key("sources-scroll-media").Grow(1).FillWidth().MinHeight(0).Padding(0, scrollGutter, 0, 0).Gap(12).ScrollbarStyle(appScrollbar).Children(func() {
-		renderServers(false)
-		renderPrivacyNote()
 	})
 }
 

@@ -11,13 +11,10 @@ import (
 )
 
 const (
-	sourcesTwoColumnAt  float32 = 920
-	sourcesInspectorW   float32 = 324
-	sourcesProfileMaxH  float32 = 304
-	sourcesFilterAll    int     = 0
-	sourcesFilterPan    int     = 1
-	sourcesFilterReg    int     = 2
-	sourcesFilterFailed int     = 3
+	sourcesFilterAll    int = 0
+	sourcesFilterPan    int = 1
+	sourcesFilterReg    int = 2
+	sourcesFilterFailed int = 3
 )
 
 type sourcesSiteStats struct {
@@ -123,33 +120,55 @@ func (a *app) liveSourceSubtitle(index int, src iptv.Source) string {
 	return strings.Join(parts, " · ")
 }
 
-func (a *app) sourcesUseTwoColumns(c *ui.Context) bool {
-	winW, _ := c.Size()
-	return winW >= sourcesTwoColumnAt
-}
-
-func (a *app) sourcesSiteGridColumns(c *ui.Context, twoCol bool) int {
+func (a *app) sourcesContentWidth(c *ui.Context) float32 {
 	winW, _ := c.Size()
 	sidebarW := float32(68)
 	if !a.sidebarCollapsed && winW >= 820 {
 		sidebarW = 196
 	}
-	avail := winW - sidebarW - 72
-	if twoCol {
-		avail -= sourcesInspectorW + 14
-	}
+	return max(float32(320), winW-sidebarW-56)
+}
+
+func (a *app) sourcesProfileGridColumns(c *ui.Context, count int) int {
+	avail := a.sourcesContentWidth(c)
 	switch {
-	case avail >= 560:
+	case avail >= 900 && count >= 3:
 		return 3
-	case avail >= 340:
+	case avail >= 560:
 		return 2
 	default:
 		return 1
 	}
 }
 
-// sourcesView is the Sources page: VOD sites + multi-profile switcher +
-// cloud-drive authorization, live subscriptions, and user media servers.
+func (a *app) sourcesPanGridColumns(c *ui.Context) int {
+	avail := a.sourcesContentWidth(c)
+	switch {
+	case avail >= 780:
+		return 4
+	case avail >= 460:
+		return 2
+	default:
+		return 1
+	}
+}
+
+func (a *app) sourcesSiteGridColumns(c *ui.Context) int {
+	avail := a.sourcesContentWidth(c)
+	switch {
+	case avail >= 960:
+		return 4
+	case avail >= 680:
+		return 3
+	case avail >= 420:
+		return 2
+	default:
+		return 1
+	}
+}
+
+// sourcesView is the Sources page: a flat, canvas-aligned single-column flow
+// matching Xiaomu's Home/Live/History visual language (no floating outer boxes).
 func (a *app) sourcesView(c *ui.Context) {
 	if a.sourcesTab < 0 || a.sourcesTab > 2 {
 		a.sourcesTab = 0
@@ -272,200 +291,47 @@ func (a *app) sourcesView(c *ui.Context) {
 	})
 }
 
+// sourcesVODTab lays out VOD management in user-priority order directly on the
+// gradient canvas: 1. Source Profiles -> 2. Cloud Drive Auth -> 3. Quiet Sites Overview.
 func (a *app) sourcesVODTab(c *ui.Context, stats sourcesSiteStats) {
 	p := paletteFor(c)
-	twoCol := a.sourcesUseTwoColumns(c)
-	cols := a.sourcesSiteGridColumns(c, twoCol)
-
-	renderInspector := func() {
-		a.sourceProfilesPanel(c, false, 0)
-		panCard := ui.Column(c).FillWidth().Padding(15, 16).Gap(10)
-		applySurface(panCard, p, 14).Children(func() {
-			a.panCredentialsSection(c)
-		})
-	}
-
-	if twoCol {
-		ui.Row(c).Fill().Padding(0, scrollGutter, 0, 0).Gap(14).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).FillHeight().Children(func() {
-				a.sourcesSitesPanel(c, stats, cols, true)
-			})
-			ui.Scroll(c).Key("sources-vod-inspector").Width(sourcesInspectorW).FillHeight().Gap(12).ScrollbarStyle(appScrollbar).Children(renderInspector)
-		})
-		return
-	}
-
-	ui.Scroll(c).Key("sources-scroll-vod").Grow(1).FillWidth().MinHeight(0).Padding(0, scrollGutter, 0, 0).Gap(12).ScrollbarStyle(appScrollbar).Children(func() {
-		a.sourcesSitesPanel(c, stats, cols, false)
-		renderInspector()
-	})
-}
-
-func (a *app) sourcesSitesPanel(c *ui.Context, stats sourcesSiteStats, cols int, fillHeight bool) {
 	l := &a.library
-	p := paletteFor(c)
-	card := ui.Column(c).FillWidth().Clip()
-	if fillHeight {
-		card.FillHeight().MinHeight(0)
-	}
-	applySurface(card, p, 14).Children(func() {
-		// Toolbar header
-		ui.Column(c).FillWidth().Padding(14, 18, 0, 18).Gap(10).Children(func() {
-			ui.Row(c).FillWidth().Wrap().Gap(10).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "可用站点").FontSize(15.5).Bold()
-					ui.Text(c, "点击站点直接进入分类浏览").FontSize(12).TextColor(p.textFaint)
-				})
-				if stats.healthy > 1 && a.sourcesSiteFilter != sourcesFilterFailed {
-					sortText := "默认顺序"
-					if a.sourcesSortByLatency {
-						sortText = "延迟从快到慢"
-					}
-					sortBtn := ui.ButtonBase(c.Key("sources-sort-latency")).Padding(4, 9).Radius(7).Cursor(ui.CursorPointer).Label("切换排序")
-					bg := p.surfaceSubtle
-					bd := p.border
-					fg := p.textMuted
-					if a.sourcesSortByLatency {
-						bg = p.accentSoft
-						bd = p.accentBorder
-						fg = p.accentLightText
-					} else if sortBtn.Hovered() {
-						bg = p.surfaceHover
-						bd = p.borderControl
-						fg = p.text
-					}
-					animFg := animateButtonChrome(sortBtn, "sort-btn", bg, bd, fg)
-					applyPressPose(sortBtn)
-					sortBtn.Children(func() {
-						ui.Text(c, sortText).FontSize(11.5).TextColor(animFg).SingleLine().PassThrough()
-					})
-					if sortBtn.Clicked() {
-						a.sourcesSortByLatency = !a.sourcesSortByLatency
-					}
-				}
-			})
+	ui.Scroll(c).Key("sources-scroll-vod").Grow(1).FillWidth().MinHeight(0).
+		Padding(4, scrollGutter, 28, 0).Gap(22).ScrollbarStyle(appScrollbar).Children(func() {
+		// 1. Primary hero: saved VOD configurations with one-click in-place switching.
+		a.sourceProfilesSection(c, false, 0)
 
-			ui.Row(c).FillWidth().Wrap().Gap(18).AlignItems(ui.End).Children(func() {
-				if underlineTab(c, "sources-filter", "sources-filter-all", fmt.Sprintf("全部 (%d)", stats.healthy), a.sourcesSiteFilter == sourcesFilterAll).Label("全部").Clicked() {
-					a.sourcesSiteFilter = sourcesFilterAll
-				}
-				if underlineTab(c, "sources-filter", "sources-filter-pan", fmt.Sprintf("网盘站 (%d)", stats.panVisible), a.sourcesSiteFilter == sourcesFilterPan).Label("网盘站").Clicked() {
-					a.sourcesSiteFilter = sourcesFilterPan
-				}
-				if underlineTab(c, "sources-filter", "sources-filter-regular", fmt.Sprintf("常规站 (%d)", stats.regularVisible), a.sourcesSiteFilter == sourcesFilterReg).Label("常规站").Clicked() {
-					a.sourcesSiteFilter = sourcesFilterReg
-				}
-				if stats.failed > 0 || a.sourcesSiteFilter == sourcesFilterFailed {
-					if underlineTab(c, "sources-filter", "sources-filter-failed", fmt.Sprintf("失效 (%d)", stats.failed), a.sourcesSiteFilter == sourcesFilterFailed).Label("失效").Clicked() {
-						a.sourcesSiteFilter = sourcesFilterFailed
-					}
-				}
+		if a.running(jobConfig) && l.root == nil {
+			ui.Row(c.Key("config-loading-row")).Gap(8).AlignItems(ui.Center).Transition(transInlineBanner).Children(func() {
+				loadingIndicator(c, 13, p.accent)
+				ui.Text(c, "正在加载影视配置…").FontSize(12.5).TextColor(p.textMuted)
 			})
-		})
+		}
+
+		// 2. Secondary hero: cloud-drive original-quality authorization.
 		ui.Box(c).FillWidth().Height(1).Background(p.divider).PassThrough()
+		a.panCredentialsSection(c)
 
-		// Scrollable sites body
-		renderBody := func() {
-			if a.running(jobConfig) && l.root == nil {
-				ui.Row(c.Key("config-loading-row")).Padding(24, 0).Gap(8).Center().Transition(transInlineBanner).Children(func() {
-					loadingIndicator(c, 14, p.accent)
-					ui.Text(c, "正在加载影视配置…").FontSize(13).TextColor(p.textMuted)
-				})
-				return
-			}
-			if l.root == nil && len(l.documents) == 0 {
-				ui.Column(c).FillWidth().Padding(40, 20).Gap(10).Center().Children(func() {
-					ui.Text(c, "还没有导入影视片源").FontSize(15.5).Bold()
-					ui.Text(c, "点击右上角「添加片源」粘贴配置地址，小幕会自动识别并测速所有可用站点。").
-						FontSize(12.5).TextColor(p.textMuted)
-					if primaryButton(c, "添加片源").Label("空态添加片源").Disabled(a.running(jobSourceProfile)).Clicked() {
-						a.openImportDialog()
-					}
-				})
-				return
-			}
-
-			multiLine := len(l.documents) > 1
-			renderedSites := 0
-			for i := range l.documents {
-				renderedSites += a.documentSites(c, &l.documents[i], cols, multiLine)
-			}
-
-			if renderedSites == 0 {
-				var title, sub string
-				switch {
-				case a.sourcesSiteFilter == sourcesFilterFailed:
-					title = "当前没有失效站点"
-					sub = "所有站点均正常响应。"
-				case stats.healthy == 0 && stats.failed > 0:
-					title = "当前没有可用站点"
-					sub = "可切换至「失效」标签查看详情，或点击右上角「重新测速」复检。"
-				case a.sourcesSiteFilter == sourcesFilterPan:
-					title = "当前片源中没有可用的网盘站点"
-					sub = "导入包含夸克 / 阿里云盘 / UC 站点的配置后，会在这里自动分类展示。"
-				case a.sourcesSiteFilter == sourcesFilterReg:
-					title = "当前片源中没有可用的常规站点"
-				default:
-					title = "当前配置暂无可用站点"
-				}
-				ui.Column(c).FillWidth().Padding(36, 16).Gap(6).Center().Children(func() {
-					ui.Text(c, title).FontSize(14).Bold()
-					if sub != "" {
-						ui.Text(c, sub).FontSize(12.5).TextColor(p.textMuted)
-					}
-				})
-			}
-		}
-
-		if fillHeight {
-			ui.Scroll(c).Key("sources-sites-scroll").Grow(1).FillWidth().MinHeight(0).Padding(14, 18, 16, 18).Gap(14).ScrollbarStyle(appScrollbar).Children(renderBody)
-		} else {
-			ui.Column(c).FillWidth().Padding(14, 18, 16, 18).Gap(14).Children(renderBody)
-		}
-
-		// Compact bottom legend & status bar
+		// 3. Quiet overview: sites included in the active VOD configuration.
 		if l.root != nil || len(l.documents) > 0 {
 			ui.Box(c).FillWidth().Height(1).Background(p.divider).PassThrough()
-			ui.Row(c).FillWidth().Padding(9, 18).Wrap().Gap(10).AlignItems(ui.Center).Justify(ui.SpaceBetween).
-				Background(ui.RGBA(0, 0, 0, 0.12)).Children(func() {
-				ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-					siteLegendItem(c, p.success, "<300ms 极快")
-					siteLegendItem(c, ui.Hex("#64c98b"), "正常")
-					siteLegendItem(c, p.warning, "≥1.2s 偏慢")
-				})
-				var parts []string
-				parts = append(parts, fmt.Sprintf("可用 %d 站", stats.healthy))
-				if stats.failed > 0 {
-					parts = append(parts, fmt.Sprintf("%d 个失效站点", stats.failed))
-				}
-				if stats.unsupported > 0 {
-					parts = append(parts, fmt.Sprintf("%d 个暂不兼容站点", stats.unsupported))
-				}
-				ui.Text(c, strings.Join(parts, " · ")).FontSize(11.5).FontFeatures("tnum").TextColor(p.textFaint)
-			})
+			a.sourcesSitesOverviewSection(c, stats)
 		}
-	})
-}
-
-func siteLegendItem(c *ui.Context, dotColor ui.Color, label string) {
-	p := paletteFor(c)
-	ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Size(6, 6).Radius(3).Background(dotColor).PassThrough()
-		ui.Text(c, label).FontSize(11).TextColor(p.textFaint).SingleLine()
 	})
 }
 
 func (a *app) sourcesLiveTab(c *ui.Context, liveChannels int) {
 	p := paletteFor(c)
-	twoCol := a.sourcesUseTwoColumns(c)
+	ui.Scroll(c).Key("sources-scroll-live").Grow(1).FillWidth().MinHeight(0).
+		Padding(4, scrollGutter, 28, 0).Gap(22).ScrollbarStyle(appScrollbar).Children(func() {
+		// 1. Live source configurations (same direct card grid).
+		a.sourceProfilesSection(c, true, liveChannels)
 
-	renderMain := func(fillHeight bool) {
+		// 2. Recognized live sources or friendly empty state.
+		ui.Box(c).FillWidth().Height(1).Background(p.divider).PassThrough()
 		if len(a.live.sources) == 0 {
-			emptyCard := ui.Column(c).FillWidth().Padding(40, 24).Gap(10).Center()
-			if fillHeight {
-				emptyCard.FillHeight()
-			}
-			applySurface(emptyCard, p, 14).Children(func() {
+			emptyBox := ui.Column(c).FillWidth().Padding(36, 20).Gap(10).Center()
+			applyInteractiveSurface(emptyBox, p, 12, false).Children(func() {
 				ui.Text(c, "还没有可用的直播来源").FontSize(16).Bold()
 				ui.Text(c, "添加 M3U / M3U8 或 TXT 频道表地址，即可在「直播」页分组看电视。").
 					FontSize(13).TextColor(p.textMuted)
@@ -476,14 +342,10 @@ func (a *app) sourcesLiveTab(c *ui.Context, liveChannels int) {
 			return
 		}
 
-		card := ui.Column(c).FillWidth().Clip()
-		if fillHeight {
-			card.FillHeight().MinHeight(0)
-		}
-		applySurface(card, p, 14).Children(func() {
-			ui.Row(c).FillWidth().Padding(14, 18).Gap(10).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).FillWidth().Gap(12).Children(func() {
+			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Grow(1).MinWidth(0).Children(func() {
-					ui.Text(c, fmt.Sprintf("已识别的直播来源（%d 个）", len(a.live.sources))).FontSize(15.5).Bold().SingleLine()
+					ui.Text(c, fmt.Sprintf("已识别的直播来源（%d 个）", len(a.live.sources))).FontSize(15).Bold().SingleLine()
 					if liveChannels > 0 {
 						ui.Text(c, fmt.Sprintf("%d 频道", liveChannels)).
 							Padding(2, 8).Radius(99).FontSize(11).Bold().FontFeatures("tnum").
@@ -506,22 +368,19 @@ func (a *app) sourcesLiveTab(c *ui.Context, liveChannels int) {
 					a.switchTab(routeLive)
 				}
 			})
-			ui.Box(c).FillWidth().Height(1).Background(p.divider).PassThrough()
 
-			renderRows := func() {
+			ui.Column(c).FillWidth().Gap(8).Children(func() {
 				for i, src := range a.live.sources {
 					active := i == a.live.selectedSource
 					name := strings.TrimSpace(src.Name)
 					if name == "" {
 						name = fmt.Sprintf("直播来源 %d", i+1)
 					}
-					row := ui.Row(c).Key(fmt.Sprintf("live-src-%d", i)).FillWidth().Padding(11, 14).Gap(12).AlignItems(ui.Center)
-					applyInnerSurface(row, p, 10)
-					rowBorder := p.border
+					row := ui.Row(c).Key(fmt.Sprintf("live-src-%d", i)).FillWidth().Padding(12, 15).Gap(12).AlignItems(ui.Center)
+					applyInteractiveSurface(row, p, 11, row.Hovered())
 					if active {
-						rowBorder = p.accentBorder
+						row.Border(1, p.accentBorder)
 					}
-					row.Border(1, row.AnimateColor("lsrc-bd", rowBorder, animColor))
 					row.Children(func() {
 						dotColor := p.success
 						if active {
@@ -543,54 +402,30 @@ func (a *app) sourcesLiveTab(c *ui.Context, liveChannels int) {
 						}
 					})
 				}
-			}
-
-			if fillHeight {
-				ui.Scroll(c).Key("sources-live-list-scroll").Grow(1).FillWidth().MinHeight(0).Padding(14, 18, 18, 18).Gap(8).ScrollbarStyle(appScrollbar).Children(renderRows)
-			} else {
-				ui.Column(c).FillWidth().Padding(14, 18, 18, 18).Gap(8).Children(renderRows)
-			}
-		})
-	}
-
-	renderInspector := func() {
-		a.sourceProfilesPanel(c, true, liveChannels)
-	}
-
-	if twoCol {
-		ui.Row(c).Fill().Padding(0, scrollGutter, 0, 0).Gap(14).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).FillHeight().Children(func() {
-				renderMain(true)
 			})
-			ui.Scroll(c).Key("sources-live-inspector").Width(sourcesInspectorW).FillHeight().Gap(12).ScrollbarStyle(appScrollbar).Children(renderInspector)
 		})
-		return
-	}
-
-	ui.Scroll(c).Key("sources-scroll-live").Grow(1).FillWidth().MinHeight(0).Padding(0, scrollGutter, 0, 0).Gap(12).ScrollbarStyle(appScrollbar).Children(func() {
-		renderMain(false)
-		renderInspector()
 	})
 }
 
-// sourceProfilesPanel renders the unified multi-source radio switcher for VOD
-// or Live configurations. Items preserve their order when switching so users
-// with 3+ sources can compare and toggle reliably without layout jumps.
-func (a *app) sourceProfilesPanel(c *ui.Context, live bool, liveChannels int) {
+// sourceProfilesSection renders saved VOD or Live configurations directly on
+// the gradient canvas as a flat 2/3-column grid of single-layer cards.
+func (a *app) sourceProfilesSection(c *ui.Context, live bool, liveChannels int) {
 	p := paletteFor(c)
 	profiles, currentURL, currentAssets := a.sourceProfiles.VODProfiles, a.browser.configURL, a.browser.assets
 	title := "片源配置"
-	emptyText := "还没有添加影视配置"
+	emptyHeadline := "还没有添加影视片源"
+	emptyBody := "支持单仓、多仓 JSON 配置地址，可同时保存多个片源随时一键切换。"
 	if live {
 		profiles, currentURL, currentAssets = a.sourceProfiles.LiveProfiles, a.live.url, ""
 		title = "直播源配置"
-		emptyText = "还没有添加"
+		emptyHeadline = "还没有添加"
+		emptyBody = "支持 M3U / M3U8、TXT 频道表；若未单独添加，自动继承影视配置中附带的直播来源。"
 	}
 	if !live && currentURL == "" && a.library.root != nil {
 		currentURL = a.library.root.URL
 	}
 
-	// Build a stable ordered slice that always includes currentURL if active.
+	// Preserve original order so switching profiles never jumps cards around.
 	items := make([]sourceProfile, 0, len(profiles)+1)
 	hasCurrent := false
 	for _, prof := range profiles {
@@ -612,80 +447,82 @@ func (a *app) sourceProfilesPanel(c *ui.Context, live bool, liveChannels int) {
 	busy := a.running(jobSourceProfile) || a.running(jobConfig) || a.running(jobLive)
 	switching := a.running(jobSourceProfile)
 
-	card := ui.Column(c).FillWidth().Padding(15, 16).Gap(11)
-	applySurface(card, p, 14).Children(func() {
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-			ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, title).FontSize(14).Bold().SingleLine()
-				if len(items) > 0 {
-					ui.Text(c, fmt.Sprintf("%d 个", len(items))).
-						Padding(2, 7).Radius(99).FontSize(10.5).Bold().FontFeatures("tnum").
-						Background(p.surfaceSubtle).Border(1, p.border).TextColor(p.textMuted).SingleLine()
+	ui.Column(c).FillWidth().Gap(12).Children(func() {
+		ui.Row(c).FillWidth().Wrap().Gap(10).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+			ui.Row(c).Wrap().Gap(9).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, title).FontSize(15).Bold().SingleLine()
+				switch {
+				case len(items) > 1:
+					ui.Text(c, fmt.Sprintf("%d 个配置 · 点击任意卡片原位切换", len(items))).
+						FontSize(12).FontFeatures("tnum").TextColor(p.textFaint)
+				case len(items) == 1:
+					ui.Text(c, "1 个配置 · 添加备用后可随时一键切换").
+						FontSize(12).FontFeatures("tnum").TextColor(p.textFaint)
+				case live && len(a.live.sources) > 0:
+					ui.Text(c, fmt.Sprintf("来自影视配置 · %d 个直播来源", len(a.live.sources))).
+						FontSize(12).TextColor(p.textMuted)
+				default:
+					ui.Text(c, "导入后即可在首页与搜索中跨站看片").
+						FontSize(12).TextColor(p.textFaint)
 				}
 			})
-			addBtn := ui.ButtonBase(c.Key(fmt.Sprintf("add-backup-%t", live))).Padding(3, 7).Radius(6).Cursor(ui.CursorPointer).
+			addBtn := ui.ButtonBase(c.Key(fmt.Sprintf("add-backup-%t", live))).Padding(4, 9).Radius(7).Cursor(ui.CursorPointer).
 				Label("添加备用").Disabled(busy)
-			addFg := p.accentLightText
 			if addBtn.Hovered() && !busy {
 				addBtn.Background(p.accentSoft)
 			}
 			applyPressPose(addBtn)
 			addBtn.Children(func() {
-				ui.Text(c, "+ 添加备用").FontSize(11.5).Bold().TextColor(addFg).SingleLine().PassThrough()
+				ui.Text(c, "+ 添加备用").FontSize(12).Bold().TextColor(p.accentLightText).SingleLine().PassThrough()
 			})
 			if addBtn.Clicked() {
 				a.openSourceBackupDialog(live)
 			}
 		})
 
-		if live && currentURL == "" && len(a.live.sources) > 0 {
-			inherited := ui.Column(c).FillWidth().Padding(10, 12).Gap(4)
-			applyInnerSurface(inherited, p, 10).Children(func() {
-				ui.Text(c, fmt.Sprintf("来自影视配置 · %d 个直播来源", len(a.live.sources))).FontSize(12.5).Bold()
+		if len(items) == 0 {
+			if live && len(a.live.sources) > 0 {
+				note := "自动继承影视配置中附带的直播来源；如需独立订阅可点击右上角「添加直播源」。"
 				if liveChannels > 0 {
-					ui.Text(c, fmt.Sprintf("当前可用 %d 个频道 · 独立添加直播源后可覆盖或随时切换", liveChannels)).
-						FontSize(11.5).TextColor(p.textMuted)
+					note = fmt.Sprintf("当前继承 %d 个频道 · 如需独立订阅可点击右上角「添加直播源」。", liveChannels)
+				}
+				ui.Text(c, note).FontSize(12).TextColor(p.textFaint)
+				return
+			}
+			emptyBox := ui.Column(c).FillWidth().Padding(28, 20).Gap(10).Center()
+			applyInteractiveSurface(emptyBox, p, 12, false).Children(func() {
+				ui.Text(c, emptyHeadline).FontSize(15).Bold()
+				ui.Text(c, emptyBody).FontSize(12.5).TextColor(p.textMuted)
+				if !live {
+					if primaryButton(c, "添加片源").Label("空态添加片源").Disabled(busy).Clicked() {
+						a.openImportDialog()
+					}
 				}
 			})
+			return
 		}
 
-		if len(items) == 0 {
-			if !(live && len(a.live.sources) > 0) {
-				emptyBox := ui.Column(c).FillWidth().Padding(14, 12).Gap(6).Center()
-				applyInnerSurface(emptyBox, p, 10).Children(func() {
-					ui.Text(c, emptyText).FontSize(12.5).TextColor(p.textMuted)
-				})
-			}
-		} else {
-			listBox := ui.Column(c).FillWidth().Clip()
-			applyInnerSurface(listBox, p, 11).Children(func() {
-				ui.Scroll(c).Key(fmt.Sprintf("profile-scroll-%t", live)).FillWidth().MaxHeight(sourcesProfileMaxH).ScrollbarStyle(appScrollbar).Children(func() {
-					for idx, prof := range items {
-						if idx > 0 {
-							ui.Box(c).FillWidth().Height(1).Background(p.divider).PassThrough()
-						}
+		cols := a.sourcesProfileGridColumns(c, len(items))
+		ui.Column(c).FillWidth().Gap(10).Children(func() {
+			for start := 0; start < len(items); start += cols {
+				end := min(start+cols, len(items))
+				ui.Row(c).Key(fmt.Sprintf("prof-row-%t-%d", live, start)).FillWidth().Gap(10).Children(func() {
+					for i := start; i < end; i++ {
+						prof := items[i]
 						isActive := prof.URL == currentURL
 						isSwitching := switching && a.sourcesSwitchingURL == prof.URL
 						if isActive {
-							a.renderActiveProfileRow(c, live, prof, busy)
+							a.renderActiveProfileCard(c, live, prof, busy)
 						} else {
-							a.renderInactiveProfileRow(c, live, prof, busy, isSwitching)
+							a.renderInactiveProfileCard(c, live, prof, busy, isSwitching)
 						}
 					}
-				})
-				if len(items) > 1 {
-					ui.Box(c).FillWidth().Height(1).Background(p.divider).PassThrough()
-					hint := "点击任意配置一键切换"
-					if len(items) > 4 {
-						hint = "点击任意配置切换 · 列表可滚动"
+					for pad := end - start; pad < cols; pad++ {
+						ui.Box(c).Grow(1).MinWidth(0).PassThrough()
 					}
-					ui.Row(c).FillWidth().Padding(6, 12).Background(ui.RGBA(0, 0, 0, 0.14)).Justify(ui.SpaceBetween).Children(func() {
-						ui.Text(c, hint).FontSize(11).TextColor(p.textFaint)
-						ui.Text(c, fmt.Sprintf("共 %d 源", len(items))).FontSize(11).FontFeatures("tnum").TextColor(p.textFaint)
-					})
-				}
-			})
-		}
+				})
+			}
+		})
 
 		if live {
 			ui.Text(c, "支持 M3U / M3U8、TXT 频道表；若未单独添加，自动继承影视配置中附带的直播来源。").
@@ -694,107 +531,117 @@ func (a *app) sourceProfilesPanel(c *ui.Context, live bool, liveChannels int) {
 	})
 }
 
-func (a *app) renderActiveProfileRow(c *ui.Context, live bool, prof sourceProfile, busy bool) {
+func (a *app) renderActiveProfileCard(c *ui.Context, live bool, prof sourceProfile, busy bool) {
 	p := paletteFor(c)
 	key := fmt.Sprintf("profile-active-%t-%s", live, prof.URL)
-	ui.Row(c.Key(key)).FillWidth().Background(ui.RGBA(255, 90, 64, 0.085)).Children(func() {
-		// Left coral accent rail marking the active configuration.
-		ui.Box(c).Width(3).FillHeight().Margin(8, 0, 8, 2).Radius(2).Background(p.accent).PassThrough()
-		ui.Column(c).Grow(1).MinWidth(0).Padding(10, 12, 9, 10).Gap(7).Children(func() {
+	card := ui.Row(c.Key(key)).Grow(1).MinWidth(0).Clip()
+	applyInteractiveSurface(card, p, 12, false)
+	card.Background(ui.RGBA(255, 90, 64, 0.085)).Border(1, p.accentBorder)
+	card.Children(func() {
+		// Rounded coral rail matching the active sidebar item.
+		ui.Box(c).Width(3).FillHeight().Margin(10, 0, 10, 2).Radius(2).Background(p.accent).PassThrough()
+		ui.Column(c).Grow(1).MinWidth(0).Padding(12, 14, 10, 11).Gap(9).Children(func() {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				// Filled coral radio dot.
-				ui.Box(c).Size(13, 13).Radius(7).Background(p.accent).Center().PassThrough().Children(func() {
+				ui.Box(c).Size(14, 14).Radius(7).Background(p.accent).Center().PassThrough().Children(func() {
 					ui.Box(c).Size(5, 5).Radius(3).Background(p.accentText).PassThrough()
 				})
-				ui.Text(c, sourceProfileDisplayName(prof)).FontSize(12.5).Bold().SingleLine().Grow(1).MinWidth(0)
+				ui.Text(c, sourceProfileDisplayName(prof)).FontSize(13.5).Bold().SingleLine().Grow(1).MinWidth(0)
 				specMicroBadge(c, "使用中", true)
 			})
-			ui.Column(c).FillWidth().Padding(0, 0, 0, 21).Gap(3).Children(func() {
-				ui.Text(c, prof.URL).FontSize(11.5).TextColor(p.textMuted).Selectable()
+			ui.Column(c).FillWidth().Padding(0, 0, 0, 22).Gap(3).Children(func() {
+				ui.Text(c, prof.URL).FontSize(11.5).TextColor(p.textMuted).SingleLine().Selectable()
 				if !live && prof.Assets != "" {
-					ui.Text(c, "脚本依赖目录："+prof.Assets).FontSize(11).TextColor(p.textFaint)
+					ui.Text(c, "脚本依赖目录："+prof.Assets).FontSize(11).TextColor(p.textFaint).SingleLine()
 				}
 			})
 			ui.Box(c).FillWidth().Height(1).Background(ui.RGBA(255, 255, 255, 0.06)).PassThrough()
-			ui.Row(c).FillWidth().Padding(0, 0, 0, 21).Gap(6).AlignItems(ui.Center).Justify(ui.End).Children(func() {
-				if !live && a.library.root != nil {
-					refreshLabel := "刷新配置"
-					if a.running(jobConfig) {
-						refreshLabel = "刷新中…"
-					}
-					if ghostButton(c, refreshLabel).Padding(4, 9).FontSize(11.5).Disabled(busy).Clicked() {
-						a.refreshConfig(prof.URL)
-					}
-				}
-				if !a.running(jobSourceProfile) {
-					if live {
-						if a.armedDangerButtonCompact(c, "remove-live", "移除直播源", "确认移除？") {
-							a.removeLive()
+			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+				ui.Text(c, "当前生效配置").FontSize(11.5).TextColor(p.textFaint).SingleLine()
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					if !live && a.library.root != nil {
+						refreshLabel := "刷新配置"
+						if a.running(jobConfig) {
+							refreshLabel = "刷新中…"
 						}
-					} else if a.library.root != nil {
-						if a.armedDangerButtonCompact(c, "remove-config", "移除片源", "确认移除？") {
-							a.removeConfig()
+						if ghostButton(c, refreshLabel).Padding(4, 9).FontSize(11.5).Disabled(busy).Clicked() {
+							a.refreshConfig(prof.URL)
 						}
 					}
-				}
+					if !a.running(jobSourceProfile) {
+						if live {
+							if a.armedDangerButtonCompact(c, "remove-live", "移除直播源", "确认移除？") {
+								a.removeLive()
+							}
+						} else if a.library.root != nil {
+							if a.armedDangerButtonCompact(c, "remove-config", "移除片源", "确认移除？") {
+								a.removeConfig()
+							}
+						}
+					}
+				})
 			})
 		})
 	})
 }
 
-func (a *app) renderInactiveProfileRow(c *ui.Context, live bool, prof sourceProfile, busy, isSwitching bool) {
+func (a *app) renderInactiveProfileCard(c *ui.Context, live bool, prof sourceProfile, busy, isSwitching bool) {
 	p := paletteFor(c)
 	key := fmt.Sprintf("source-backup-%t-%s", live, prof.URL)
-	rowBg := ui.Transparent
+	card := ui.Column(c.Key(key)).Grow(1).MinWidth(0).Clip()
+	hovered := card.Hovered() && !busy
+	applyInteractiveSurface(card, p, 12, hovered)
 	if isSwitching {
-		rowBg = ui.RGBA(255, 90, 64, 0.06)
+		card.Border(1, p.accentBorder)
 	}
-
-	ui.Row(c.Key(key)).FillWidth().Padding(0, 8, 0, 0).Gap(4).AlignItems(ui.Center).Background(rowBg).Children(func() {
-		// Primary click target covers radio ring + title + URL (sibling to remove button).
-		btn := ui.ButtonBase(c.Key("enable")).Grow(1).MinWidth(0).Padding(9, 8, 9, 13).Gap(8).
-			AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("启用 " + prof.URL).Disabled(busy)
-		hovered := btn.Hovered() && !busy
-		if hovered {
-			btn.Background(ui.RGBA(255, 255, 255, 0.055))
-		}
+	card.Children(func() {
+		// Upper body is the primary one-click switch button (sibling to remove footer).
+		btn := ui.ButtonBase(c.Key("enable")).FillWidth().Padding(12, 14, 10, 14).Gap(9).
+			AlignItems(ui.Start).Cursor(ui.CursorPointer).Label("启用 " + prof.URL).Disabled(busy)
 		applyPressPose(btn)
 		btn.Children(func() {
 			if isSwitching {
-				loadingIndicator(c, 13, p.accent)
+				ui.Box(c).Padding(2, 0, 0, 0).PassThrough().Children(func() {
+					loadingIndicator(c, 13, p.accent)
+				})
 			} else {
-				ringBorder := ui.RGBA(255, 255, 255, 0.24)
-				if hovered {
+				ringBorder := ui.RGBA(255, 255, 255, 0.25)
+				if hovered || btn.Hovered() {
 					ringBorder = p.accentLightText
 				}
-				ui.Box(c).Size(13, 13).Radius(7).Border(1.5, ringBorder).PassThrough()
+				ui.Box(c).Margin(2, 0, 0, 0).Size(14, 14).Radius(7).Border(1.5, ringBorder).PassThrough()
 			}
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).PassThrough().Children(func() {
-				ui.Text(c, sourceProfileDisplayName(prof)).FontSize(12.5).TextColor(p.text).SingleLine().PassThrough()
-				ui.Text(c, shortDisplayURL(prof.URL)).FontSize(11).TextColor(p.textFaint).SingleLine().PassThrough()
+			ui.Column(c).Grow(1).MinWidth(0).Gap(3).PassThrough().Children(func() {
+				ui.Text(c, sourceProfileDisplayName(prof)).FontSize(13.5).Bold().TextColor(p.text).SingleLine().PassThrough()
+				ui.Text(c, shortDisplayURL(prof.URL)).FontSize(11.5).TextColor(p.textFaint).SingleLine().PassThrough()
 				if !live && prof.Assets != "" {
-					ui.Text(c, "脚本目录："+prof.Assets).FontSize(10.5).TextColor(p.textFaint).SingleLine().PassThrough()
+					ui.Text(c, "脚本目录："+prof.Assets).FontSize(11).TextColor(p.textFaint).SingleLine().PassThrough()
 				}
 			})
-			if isSwitching {
-				ui.Text(c, "切换中…").FontSize(11).TextColor(p.accentLightText).SingleLine().PassThrough()
-			} else if hovered {
-				ui.Text(c, "切换").Padding(2, 6).Radius(5).FontSize(10.5).Bold().
-					Background(p.accentSoft).TextColor(p.accentLightText).SingleLine().PassThrough()
-			}
 		})
 		if btn.Clicked() {
 			a.clearArmed()
 			a.activateSourceProfile(live, prof)
 		}
 
-		if !busy && a.armedDangerButtonStyled(c, key, "移除备用", "确认移除？", "", 4, 8, 11) {
-			if err := a.removeSourceProfile(live, prof.URL); err != nil {
-				a.setBackgroundError("移除备用源失败：" + err.Error())
-			} else {
-				a.setNotice("已移除备用源")
+		ui.Box(c).FillWidth().Height(1).Background(ui.RGBA(255, 255, 255, 0.06)).PassThrough()
+		ui.Row(c).FillWidth().Padding(6, 12, 8, 14).Gap(8).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+			statusText := "点击切换为此源"
+			statusColor := p.textFaint
+			if isSwitching {
+				statusText = "切换中…"
+				statusColor = p.accentLightText
+			} else if hovered || btn.Hovered() {
+				statusColor = p.accentLightText
 			}
-		}
+			ui.Text(c, statusText).FontSize(11.5).TextColor(statusColor).SingleLine()
+			if !busy && a.armedDangerButtonStyled(c, key, "移除备用", "确认移除？", "", 3, 9, 11.5) {
+				if err := a.removeSourceProfile(live, prof.URL); err != nil {
+					a.setBackgroundError("移除备用源失败：" + err.Error())
+				} else {
+					a.setNotice("已移除备用源")
+				}
+			}
+		})
 	})
 }
 
@@ -808,7 +655,140 @@ func (a *app) enterLiveSource(index int) {
 	a.switchTab(routeLive)
 }
 
-// documentSites renders one line's sites in an aligned multi-column tile grid.
+// sourcesSitesOverviewSection renders the sites included in the active VOD
+// configuration as a calm, low-contrast reference section below configs & pan auth.
+func (a *app) sourcesSitesOverviewSection(c *ui.Context, stats sourcesSiteStats) {
+	l := &a.library
+	p := paletteFor(c)
+	cols := a.sourcesSiteGridColumns(c)
+
+	ui.Column(c).FillWidth().Gap(10).Children(func() {
+		ui.Row(c).FillWidth().Wrap().Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+			ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "可用站点").Padding(0, 0, 4, 0).FontSize(14).Bold().TextColor(p.textMuted).SingleLine()
+				ui.Row(c).Gap(14).AlignItems(ui.End).Children(func() {
+					if underlineTab(c, "sources-filter", "sources-filter-all", fmt.Sprintf("全部 (%d)", stats.healthy), a.sourcesSiteFilter == sourcesFilterAll).Label("全部").Clicked() {
+						a.sourcesSiteFilter = sourcesFilterAll
+						a.sourcesSitesCollapsed = false
+					}
+					if underlineTab(c, "sources-filter", "sources-filter-pan", fmt.Sprintf("网盘站 (%d)", stats.panVisible), a.sourcesSiteFilter == sourcesFilterPan).Label("网盘站").Clicked() {
+						a.sourcesSiteFilter = sourcesFilterPan
+						a.sourcesSitesCollapsed = false
+					}
+					if underlineTab(c, "sources-filter", "sources-filter-regular", fmt.Sprintf("常规站 (%d)", stats.regularVisible), a.sourcesSiteFilter == sourcesFilterReg).Label("常规站").Clicked() {
+						a.sourcesSiteFilter = sourcesFilterReg
+						a.sourcesSitesCollapsed = false
+					}
+					if stats.failed > 0 || a.sourcesSiteFilter == sourcesFilterFailed {
+						if underlineTab(c, "sources-filter", "sources-filter-failed", fmt.Sprintf("失效 (%d)", stats.failed), a.sourcesSiteFilter == sourcesFilterFailed).Label("失效").Clicked() {
+							a.sourcesSiteFilter = sourcesFilterFailed
+							a.sourcesSitesCollapsed = false
+						}
+					}
+				})
+			})
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				if !a.sourcesSitesCollapsed && stats.healthy > 1 && a.sourcesSiteFilter != sourcesFilterFailed {
+					sortText := "默认顺序"
+					if a.sourcesSortByLatency {
+						sortText = "延迟从快到慢"
+					}
+					sortBtn := ui.ButtonBase(c.Key("sources-sort-latency")).Padding(4, 8).Radius(7).Cursor(ui.CursorPointer).Label("切换排序")
+					fg := p.textFaint
+					if a.sourcesSortByLatency {
+						fg = p.accentLightText
+						sortBtn.Background(p.accentSoft)
+					} else if sortBtn.Hovered() {
+						fg = p.text
+						sortBtn.Background(p.surfaceHover)
+					}
+					applyPressPose(sortBtn)
+					sortBtn.Children(func() {
+						ui.Text(c, sortText).FontSize(11.5).TextColor(fg).SingleLine().PassThrough()
+					})
+					if sortBtn.Clicked() {
+						a.sourcesSortByLatency = !a.sourcesSortByLatency
+					}
+				}
+				collapseText := "收起站点"
+				if a.sourcesSitesCollapsed {
+					collapseText = "展开站点"
+				}
+				cBtn := ui.ButtonBase(c.Key("sources-sites-collapse")).Padding(4, 8).Radius(7).Cursor(ui.CursorPointer).Label(collapseText)
+				cFg := p.textFaint
+				if cBtn.Hovered() {
+					cFg = p.text
+					cBtn.Background(p.surfaceHover)
+				}
+				applyPressPose(cBtn)
+				cBtn.Children(func() {
+					ui.Text(c, collapseText).FontSize(11.5).TextColor(cFg).SingleLine().PassThrough()
+				})
+				if cBtn.Clicked() {
+					a.sourcesSitesCollapsed = !a.sourcesSitesCollapsed
+				}
+			})
+		})
+
+		if a.sourcesSitesCollapsed {
+			return
+		}
+
+		multiLine := len(l.documents) > 1
+		renderedSites := 0
+		ui.Column(c).FillWidth().Gap(14).Children(func() {
+			for i := range l.documents {
+				renderedSites += a.documentSites(c, &l.documents[i], cols, multiLine)
+			}
+		})
+
+		if renderedSites == 0 {
+			var msg string
+			switch {
+			case a.sourcesSiteFilter == sourcesFilterFailed:
+				msg = "当前没有失效站点。"
+			case stats.healthy == 0 && stats.failed > 0:
+				msg = "当前没有可用站点，可切换「失效」查看详情，或点击右上角「重新测速」复检。"
+			case a.sourcesSiteFilter == sourcesFilterPan:
+				msg = "当前片源中没有可用的网盘站点。"
+			case a.sourcesSiteFilter == sourcesFilterReg:
+				msg = "当前片源中没有可用的常规站点。"
+			default:
+				msg = "当前配置暂无可用站点。"
+			}
+			ui.Text(c, msg).FontSize(12.5).TextColor(p.textFaint)
+		}
+
+		// Quiet canvas footnote — no heavy footer bar.
+		ui.Row(c).FillWidth().Padding(4, 0, 0, 0).Wrap().Gap(10).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+			ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+				siteLegendItem(c, p.success, "<300ms 极快")
+				siteLegendItem(c, ui.Hex("#64c98b"), "正常")
+				siteLegendItem(c, p.warning, "≥1.2s 偏慢")
+			})
+			var parts []string
+			parts = append(parts, fmt.Sprintf("可用 %d 站", stats.healthy))
+			if stats.failed > 0 {
+				parts = append(parts, fmt.Sprintf("%d 个失效站点", stats.failed))
+			}
+			if stats.unsupported > 0 {
+				parts = append(parts, fmt.Sprintf("%d 个暂不兼容站点", stats.unsupported))
+			}
+			parts = append(parts, "首页与搜索自动聚合，点击站点可浏览分类")
+			ui.Text(c, strings.Join(parts, " · ")).FontSize(11.5).FontFeatures("tnum").TextColor(p.textFaint)
+		})
+	})
+}
+
+func siteLegendItem(c *ui.Context, dotColor ui.Color, label string) {
+	p := paletteFor(c)
+	ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+		ui.Box(c).Size(6, 6).Radius(3).Background(dotColor).PassThrough()
+		ui.Text(c, label).FontSize(11).TextColor(p.textFaint).SingleLine()
+	})
+}
+
+// documentSites renders one line's sites in a quiet, borderless-until-hover grid.
 func (a *app) documentSites(c *ui.Context, document *libraryDocument, cols int, multiLine bool) int {
 	p := paletteFor(c)
 	name := document.line
@@ -862,10 +842,10 @@ func (a *app) documentSites(c *ui.Context, document *libraryDocument, cols int, 
 		if cols < 1 {
 			cols = 1
 		}
-		ui.Column(c).FillWidth().Gap(8).Children(func() {
+		ui.Column(c).FillWidth().Gap(7).Children(func() {
 			for start := 0; start < len(visible); start += cols {
 				end := min(start+cols, len(visible))
-				ui.Row(c).Key(fmt.Sprintf("site-row-%s-%d", document.doc.URL, start)).FillWidth().Gap(8).Children(func() {
+				ui.Row(c).Key(fmt.Sprintf("site-row-%s-%d", document.doc.URL, start)).FillWidth().Gap(9).Children(func() {
 					for i := start; i < end; i++ {
 						entry := visible[i]
 						key := entry.Key()
@@ -880,7 +860,7 @@ func (a *app) documentSites(c *ui.Context, document *libraryDocument, cols int, 
 							tier = latencyTier(d.Milliseconds())
 						}
 						tileKey := fmt.Sprintf("site-%d-%s", i, entry.Site.Key)
-						if sourceSiteTile(c, tileKey, entry.Site.Name, isPan, latencyText, tier, failed).Clicked() {
+						if sourceQuietSiteTile(c, tileKey, entry.Site.Name, isPan, latencyText, tier, failed).Clicked() {
 							a.openSite(entry)
 						}
 					}
@@ -892,17 +872,15 @@ func (a *app) documentSites(c *ui.Context, document *libraryDocument, cols int, 
 		})
 	}
 
-	// Single-line configs render the grid directly without a redundant disclosure wrapper.
 	if !multiLine {
 		renderGrid()
 		return len(visible)
 	}
 
 	label := fmt.Sprintf("%s · %d 个站点", name, len(visible))
-	// When an explicit filter is active, reveal matching sites across collapsed lines.
 	if a.sourcesSiteFilter != sourcesFilterAll {
-		ui.Column(c).Key(document.doc.URL + "-filtered").FillWidth().Gap(8).Children(func() {
-			ui.Text(c, label).FontSize(12).Bold().TextColor(p.textMuted)
+		ui.Column(c).Key(document.doc.URL + "-filtered").FillWidth().Gap(7).Children(func() {
+			ui.Text(c, label).FontSize(12).TextColor(p.textFaint)
 			renderGrid()
 		})
 		return len(visible)
@@ -913,25 +891,23 @@ func (a *app) documentSites(c *ui.Context, document *libraryDocument, cols int, 
 	return len(visible)
 }
 
-// sourceSiteTile renders one equal-width site card inside the aligned grid:
-// left health dot + truncated site name + optional pan badge + right-aligned
-// tabular latency.
-func sourceSiteTile(c *ui.Context, key, name string, isPan bool, latencyText string, tier int, failed bool) ui.Element {
+// sourceQuietSiteTile renders one calm, low-contrast site item so the sites
+// overview stays informative without visually competing with source configs.
+func sourceQuietSiteTile(c *ui.Context, key, name string, isPan bool, latencyText string, tier int, failed bool) ui.Element {
 	p := paletteFor(c)
-	btn := ui.ButtonBase(c.Key(key)).Grow(1).MinWidth(0).Height(42).Padding(0, 11).Gap(8).Radius(10).
+	btn := ui.ButtonBase(c.Key(key)).Grow(1).MinWidth(0).Height(35).Padding(0, 10).Gap(7).Radius(8).
 		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(name)
-	bg := p.surfaceInner
-	border := p.border
+	bg := ui.RGBA(255, 255, 255, 0.036)
+	border := ui.Transparent
 	dot := ui.Hex("#64c98b")
-	nameColor := p.text
+	nameColor := ui.RGBA(236, 240, 248, 0.86)
 	switch {
 	case failed:
-		bg = ui.RGBA(239, 68, 68, 0.09)
-		border = ui.RGBA(248, 113, 113, 0.28)
+		bg = ui.RGBA(239, 68, 68, 0.08)
 		dot = p.danger
 		nameColor = p.dangerLightText
 		if btn.Hovered() {
-			bg = ui.RGBA(239, 68, 68, 0.16)
+			bg = ui.RGBA(239, 68, 68, 0.15)
 			border = p.dangerBorder
 		}
 	default:
@@ -944,24 +920,24 @@ func sourceSiteTile(c *ui.Context, key, name string, isPan bool, latencyText str
 			dot = p.textFaint
 		}
 		if btn.Hovered() {
-			bg = p.surfaceHover
-			border = p.borderControl
+			bg = ui.RGBA(255, 255, 255, 0.085)
+			border = p.border
+			nameColor = p.text
 		}
 	}
-	animName := animateButtonChrome(btn, "site-tile", bg, border, nameColor)
-	animDot := btn.AnimateColor("site-tile-dot", dot, animColor)
+	animName := animateButtonChrome(btn, "site-quiet", bg, border, nameColor)
+	animDot := btn.AnimateColor("site-quiet-dot", dot, animColor)
 	btn.Children(func() {
-		ui.Box(c).Size(7, 7).Radius(4).Background(animDot).PassThrough()
-		ui.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).PassThrough().Children(func() {
-			ui.Text(c, name).FontSize(12.5).Bold().TextColor(animName).SingleLine().PassThrough()
+		ui.Box(c).Size(6, 6).Radius(3).Background(animDot).PassThrough()
+		ui.Row(c).Grow(1).MinWidth(0).Gap(5).AlignItems(ui.Center).PassThrough().Children(func() {
+			ui.Text(c, name).FontSize(12).TextColor(animName).SingleLine().PassThrough()
 			if isPan {
 				ui.Text(c, "网盘").Padding(1, 5).Radius(4).FontSize(9.5).Bold().
-					Background(p.accentSoft).Border(1, ui.RGBA(255, 90, 64, 0.32)).
-					TextColor(p.accentLightText).SingleLine().PassThrough()
+					Background(p.accentSoft).TextColor(p.accentLightText).SingleLine().PassThrough()
 			}
 		})
 		if latencyText != "" {
-			lc := p.textMuted
+			lc := p.textFaint
 			switch {
 			case failed:
 				lc = p.dangerLightText
@@ -971,7 +947,7 @@ func sourceSiteTile(c *ui.Context, key, name string, isPan bool, latencyText str
 				lc = p.warning
 			}
 			ui.Text(c, latencyText).FontSize(11).FontFeatures("tnum").
-				TextColor(btn.AnimateColor("site-tile-lat", lc, animColor)).
+				TextColor(btn.AnimateColor("site-quiet-lat", lc, animColor)).
 				SingleLine().ContentTransition(ctNumeric).PassThrough()
 		}
 	})

@@ -100,10 +100,11 @@ type app struct {
 	homeResumeIdx     int
 	homeResumeDir     int
 	homeResumeCheck   string
-	sourcesTab           int
-	sourcesSiteFilter    int
-	sourcesSortByLatency bool
-	sourcesSwitchingURL  string
+	sourcesTab            int
+	sourcesSiteFilter     int
+	sourcesSortByLatency  bool
+	sourcesSitesCollapsed bool
+	sourcesSwitchingURL   string
 	speedTest         sourceSpeedTest
 	sourceMemory      sourceMemoryStore
 	sourceAttempt     sourcePlaybackAttempt
