@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -165,7 +167,7 @@ func TestLiveImportPlaybackAndChannelControls(t *testing.T) {
 		t.Fatalf("did not return to the live page: %v", tt.Texts())
 	}
 	click("体育")
-	if tt.HasText("演示频道") || !tt.HasText("体育频道") {
+	if _, ok := tt.Find("播放 演示频道"); ok || !tt.HasText("体育频道") {
 		t.Fatalf("group filter: %v", tt.Texts())
 	}
 	requestsMu.Lock()
@@ -332,7 +334,7 @@ func TestLiveSupportsRTSPAndRTMPWithMPVHeaders(t *testing.T) {
 	}
 }
 
-func TestLiveHeaderConditionalSearchAndTwoColumnCards(t *testing.T) {
+func TestLiveHeaderConditionalSearchAndResponsiveColumns(t *testing.T) {
 	a := &app{nav: []routeKind{routeLive}}
 	defer a.close()
 	a.live.sources = []iptv.Source{
@@ -356,8 +358,19 @@ func TestLiveHeaderConditionalSearchAndTwoColumnCards(t *testing.T) {
 	if !tt.HasText("综合 · 2 条线路") || !tt.HasText("体育 · 1 条线路") {
 		t.Fatalf("channel card meta missing: %v", tt.Texts())
 	}
-	if a.live.channelListCols != 2 {
-		t.Fatalf("1120x760 live list cols = %d, want 2", a.live.channelListCols)
+	// Full-width canvas without a second group sidebar fits 3 monitor tiles at 1120px.
+	if a.live.channelListCols != 3 {
+		t.Fatalf("1120x760 live tile cols = %d, want 3", a.live.channelListCols)
+	}
+	// Switching to compact list mode switches to 2 columns at 1120px.
+	if err := tt.Click("紧凑导视列表"); err != nil {
+		t.Fatalf("list mode toggle missing: %v", err)
+	}
+	if !a.live.channelListMode || a.live.channelListCols != 2 {
+		t.Fatalf("1120x760 live list mode=%v cols=%d, want true/2", a.live.channelListMode, a.live.channelListCols)
+	}
+	if err := tt.Click("影院磁贴视图"); err != nil {
+		t.Fatalf("tile mode toggle missing: %v", err)
 	}
 	// Star button toggles favorite using icon button while keeping accessibility labels.
 	if err := tt.Click("收藏 体育高清"); err != nil {
@@ -375,10 +388,14 @@ func TestLiveHeaderConditionalSearchAndTwoColumnCards(t *testing.T) {
 	if _, ok := tt.Find("收藏频道"); ok {
 		t.Fatalf("favorites group should disappear when no favorites remain")
 	}
-	// Narrow window falls back to 1 column cleanly.
-	ttNarrow := ui.NewTester(a.view, 860, 640)
+	// Narrow window falls back cleanly (2 cols at 860px, 1 col at 520px).
+	ttMid := ui.NewTester(a.view, 860, 640)
+	if !ttMid.HasText("新闻综合") || a.live.channelListCols != 2 {
+		t.Fatalf("mid window live tile cols = %d, want 2", a.live.channelListCols)
+	}
+	ttNarrow := ui.NewTester(a.view, 520, 640)
 	if !ttNarrow.HasText("新闻综合") || a.live.channelListCols != 1 {
-		t.Fatalf("narrow window live list cols = %d, want 1", a.live.channelListCols)
+		t.Fatalf("narrow window live tile cols = %d, want 1", a.live.channelListCols)
 	}
 	// Adding >20 channels reveals the local channel search box.
 	more := make([]iptv.Channel, 21)
@@ -393,5 +410,75 @@ func TestLiveHeaderConditionalSearchAndTwoColumnCards(t *testing.T) {
 	tt.Frame()
 	if _, ok := tt.Find("频道搜索"); !ok {
 		t.Fatalf("channel search field did not appear for 21 channels: %v", tt.Texts())
+	}
+}
+
+func TestLiveRedesignGroupsCleaningOverflowTrayAndBroadcastStage(t *testing.T) {
+	a := &app{nav: []routeKind{routeLive}}
+	defer a.close()
+	a.open = func(string) (*ui.VideoPlayer, error) { return ui.NewVideoPlayer(&stillVideo{}) }
+	a.live.sources = []iptv.Source{{Name: "默认频道表"}}
+	a.live.selectedSource = 0
+	a.live.channels = []iptv.Channel{
+		{Name: "2026-12-22 10:00:00", Group: "🕒更新时间", Streams: []iptv.Stream{{URL: "https://example.com/meta.m3u8"}}},
+		{Name: "CCTV-1 综合", Group: "📺央视频道", Streams: []iptv.Stream{{URL: "https://example.com/c1.m3u8"}, {URL: "https://example.com/c1b.m3u8"}}},
+		{Name: "浙江卫视", Group: "🛰卫视频道", Streams: []iptv.Stream{{URL: "https://example.com/zj.m3u8"}, {URL: "https://example.com/zjb.m3u8"}}},
+		{Name: "CHC 影迷", Group: "💰央视付费", Streams: []iptv.Stream{{URL: "https://example.com/chc.m3u8"}}},
+		{Name: "翡翠台", Group: "☘️港澳台", Streams: []iptv.Stream{{URL: "https://example.com/tvb.m3u8"}}},
+		{Name: "广东珠江", Group: "☘️广东频道", Streams: []iptv.Stream{{URL: "https://example.com/gd.m3u8"}}},
+		{Name: "杭州综合", Group: "☘️浙江频道", Streams: []iptv.Stream{{URL: "https://example.com/hz.m3u8"}}},
+	}
+	a.live.state.toggleFavorite("CCTV-1 综合")
+	a.live.state.last = &liveLastChannel{ChannelName: "浙江卫视", Group: "🛰卫视频道"}
+
+	// Global library search must stay hidden on routeLive to prevent duplicate search boxes.
+	if a.showsLibrarySearch() {
+		t.Fatal("showsLibrarySearch should be false on routeLive")
+	}
+
+	tt := ui.NewTester(a.view, 1280, 820)
+	tt.Advance(240 * time.Millisecond)
+	if dumpDir := os.Getenv("XIAOMU_UX_VERIFY_DIR"); dumpDir != "" {
+		saveTestPNG(t, filepath.Join(dumpDir, "live-redesign-native.png"), tt.Image())
+	}
+	// Decorative emojis stripped and metadata-only group demoted from primary rail.
+	if !tt.HasText("央视频道") || !tt.HasText("卫视频道") || tt.HasText("☘️广东频道") {
+		t.Fatalf("group names not cleaned properly: %v", tt.Texts())
+	}
+	if _, ok := tt.Find("播放 未命名频道"); ok {
+		t.Fatalf("metadata-only group channel should be hidden from default All view: %v", tt.Texts())
+	}
+	// Broadcast Bento stage renders both Spotlight and Favorite Preset Bank.
+	if !tt.HasText("上次观看 · 浙江卫视") || !tt.HasText("常看快捷台") {
+		t.Fatalf("broadcast bento stage missing spotlight or preset bank: %v", tt.Texts())
+	}
+	// Selecting inline stream route 2 on spotlight and clicking resume plays stream index 1.
+	if err := tt.Click("选择线路 2"); err != nil {
+		t.Fatalf("spotlight route selector missing: %v", err)
+	}
+	if err := tt.Click("恢复上次频道"); err != nil {
+		t.Fatalf("spotlight resume click failed: %v", err)
+	}
+	if !a.playingLive || a.live.playingChannel != 2 || a.live.playingStream != 1 {
+		t.Fatalf("spotlight route playback mismatch: live=%v ch=%d stream=%d", a.playingLive, a.live.playingChannel, a.live.playingStream)
+	}
+	a.leavePlayer()
+	tt.Frame()
+
+	// Opening overflow regional tray reveals cleaned regional groups and filters on click.
+	if err := tt.Click("地方与更多分组"); err != nil {
+		t.Fatalf("overflow groups trigger missing: %v", err)
+	}
+	if !tt.HasText("广东频道") || !tt.HasText("浙江频道") {
+		t.Fatalf("overflow regional tray missing cleaned groups: %v", tt.Texts())
+	}
+	if err := tt.Click("广东频道"); err != nil {
+		t.Fatalf("click regional group failed: %v", err)
+	}
+	if a.live.group != "☘️广东频道" || a.live.regionOpen || !tt.HasText("广东珠江") {
+		t.Fatalf("selecting regional group did not filter or close tray: group=%q open=%v texts=%v", a.live.group, a.live.regionOpen, tt.Texts())
+	}
+	if _, ok := tt.Find("播放 杭州综合"); ok {
+		t.Fatalf("non-matching regional channel remained visible after filter: %v", tt.Texts())
 	}
 }

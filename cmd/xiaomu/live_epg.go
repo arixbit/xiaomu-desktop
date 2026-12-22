@@ -170,6 +170,8 @@ func (a *app) recordLastLiveChannel(index, streamIndex int) {
 		StreamIndex: streamIndex,
 		Updated:     a.liveNow(),
 	}
+	a.live.spotlightCustom = false
+	a.live.spotlightStreamSet = false
 	a.saveLiveState()
 }
 
@@ -254,7 +256,72 @@ func (a *app) resumeLastLiveChannel() {
 	a.setNotice("当前直播源中未找到上次观看的频道：" + last.ChannelName)
 }
 
-// --- Channel Logo Rendering ---
+// --- Channel Logo & Studio Tone Rendering ---
+
+type liveRGB struct{ r, g, b uint8 }
+
+var liveStudioTones = [...]liveRGB{
+	{45, 118, 255}, // cobalt blue
+	{220, 56, 68},  // broadcast crimson
+	{240, 146, 36}, // warm amber
+	{22, 174, 112}, // emerald green
+	{16, 162, 196}, // studio cyan
+	{144, 78, 244}, // cinema violet
+	{232, 54, 108}, // coral rose
+	{234, 102, 36}, // sunset orange
+	{88, 92, 238},  // indigo
+	{20, 168, 154}, // teal
+}
+
+func liveChannelTone(name string) liveRGB {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	switch {
+	case strings.Contains(lower, "体育") || strings.Contains(lower, "cctv5") || strings.Contains(lower, "cctv-5") || strings.Contains(lower, "翡翠"):
+		return liveStudioTones[3]
+	case strings.Contains(lower, "电影") || strings.Contains(lower, "影迷") || strings.Contains(lower, "chc") || strings.Contains(lower, "cctv6") || strings.Contains(lower, "cctv-6"):
+		return liveStudioTones[5]
+	case strings.Contains(lower, "湖南") || strings.Contains(lower, "财经") || strings.Contains(lower, "凤凰中文"):
+		return liveStudioTones[2]
+	case strings.Contains(lower, "浙江") || strings.Contains(lower, "湖北") || strings.Contains(lower, "山东") || strings.Contains(lower, "东南"):
+		return liveStudioTones[0]
+	case strings.Contains(lower, "河南") || strings.Contains(lower, "纪录") || strings.Contains(lower, "深圳"):
+		return liveStudioTones[4]
+	case strings.Contains(lower, "东方") || strings.Contains(lower, "综艺"):
+		return liveStudioTones[6]
+	case strings.Contains(lower, "cctv1") || strings.Contains(lower, "cctv-1") || strings.Contains(lower, "新闻") || strings.Contains(lower, "北京") || strings.Contains(lower, "广东") || strings.Contains(lower, "江苏"):
+		return liveStudioTones[1]
+	}
+	var h uint32 = 2166136261
+	for i := 0; i < len(lower); i++ {
+		h ^= uint32(lower[i])
+		h *= 16777619
+	}
+	return liveStudioTones[int(h)%len(liveStudioTones)]
+}
+
+func liveToneColor(t liveRGB, alpha float32) ui.Color {
+	return ui.RGBA(t.r, t.g, t.b, alpha)
+}
+
+func liveCardAmbientGradient(t liveRGB, alpha float32, reduceTransparency bool) ui.LinearGradient {
+	if reduceTransparency {
+		return ui.LinearGradient{
+			Angle: 135,
+			Stops: []ui.GradientStop{
+				{Color: ui.RGBA(t.r, t.g, t.b, alpha*0.45), At: 0},
+				{Color: ui.Hex("#141824"), At: 0.65},
+			},
+		}
+	}
+	return ui.LinearGradient{
+		Angle: 135,
+		Stops: []ui.GradientStop{
+			{Color: ui.RGBA(t.r, t.g, t.b, alpha), At: 0},
+			{Color: ui.RGBA(11, 15, 28, 0.56), At: 0.68},
+			{Color: ui.RGBA(10, 14, 26, 0.64), At: 1},
+		},
+	}
+}
 
 func channelMonogram(name string) string {
 	s := strings.TrimSpace(name)
@@ -294,19 +361,34 @@ func channelMonogram(name string) string {
 }
 
 func (a *app) renderChannelLogo(c *ui.Context, ch iptv.Channel, size float32) {
-	bg := ui.RGBA(255, 255, 255, 0.10)
-	fg := ui.RGBA(240, 244, 255, 0.85)
-	box := ui.Box(c).Size(size, size).Radius(8).Clip().Background(bg).Center()
-	box.Children(func() {
-		if src := a.poster(c, ch.Logo); src != nil {
+	a.renderChannelEmblem(c, ch, size, size, 9)
+}
+
+func (a *app) renderChannelEmblem(c *ui.Context, ch iptv.Channel, width, height, radius float32) {
+	tone := liveChannelTone(ch.Name)
+	box := ui.Box(c).Size(width, height).Radius(radius).Clip().Center().PassThrough()
+	if src := a.poster(c, ch.Logo); src != nil {
+		box.Background(ui.RGBA(255, 255, 255, 0.13)).Border(1, ui.RGBA(255, 255, 255, 0.16))
+		box.Children(func() {
 			ui.Image(c, src).Fill().Fit(ui.Contain).Padding(3)
-			return
-		}
+		})
+		return
+	}
+	box.LinearGradient(ui.LinearGradient{
+		Angle: 135,
+		Stops: []ui.GradientStop{
+			{Color: liveToneColor(tone, 0.86), At: 0},
+			{Color: liveToneColor(tone, 0.34), At: 1},
+		},
+	}).Border(1, ui.RGBA(255, 255, 255, 0.18))
+	box.Children(func() {
 		fontSize := float32(11)
-		if size < 30 {
-			fontSize = 9
+		if height >= 46 {
+			fontSize = 14
+		} else if height < 28 {
+			fontSize = 9.5
 		}
-		ui.Text(c, channelMonogram(ch.Name)).FontSize(fontSize).Bold().TextColor(fg).SingleLine()
+		ui.Text(c, channelMonogram(ch.Name)).FontSize(fontSize).Bold().TextColor(ui.RGBA(255, 255, 255, 0.96)).SingleLine().PassThrough()
 	})
 }
 
@@ -570,42 +652,634 @@ func (a *app) panelChannelEPG(c *ui.Context, pad float32) {
 	})
 }
 
-func (a *app) liveLastResumeBar(c *ui.Context, channel int) {
-	if (a.live.group != "" && a.live.group != liveGroupFavorites) || strings.TrimSpace(a.live.query) != "" {
+func (a *app) livePresetChannels(limit int) []int {
+	if len(a.live.state.favorites) == 0 || len(a.live.channels) == 0 || limit <= 0 {
+		return nil
+	}
+	out := make([]int, 0, min(limit, len(a.live.state.favorites)))
+	seen := make(map[int]bool, limit)
+	for _, favKey := range a.live.state.favorites {
+		idx := a.findLiveChannelByName(favKey)
+		if idx >= 0 && !seen[idx] {
+			seen[idx] = true
+			out = append(out, idx)
+			if len(out) >= limit {
+				break
+			}
+		}
+	}
+	return out
+}
+
+func (a *app) liveEPGProgress(prog *iptv.Program) float64 {
+	if prog == nil || prog.Start.IsZero() || !prog.End.After(prog.Start) {
+		return 0
+	}
+	total := prog.End.Sub(prog.Start).Seconds()
+	if total <= 0 {
+		return 0
+	}
+	elapsed := a.liveNow().Sub(prog.Start).Seconds()
+	frac := elapsed / total
+	if frac < 0 {
+		return 0
+	}
+	if frac > 1 {
+		return 1
+	}
+	return frac
+}
+
+// liveBroadcastStage renders the v2 Cinema Broadcast Bento Stage:
+//   - Left (~58%): On-Air Spotlight for the last-watched (or zapped) channel,
+//     with per-channel studio ambient lighting, inline stream route pills,
+//     EPG progress bar, and instant resume/favorite/zap actions.
+//   - Right (~42%): 2x2 Favorite Preset Monitor Bank for 1-click tune-in.
+func (a *app) liveBroadcastStage(c *ui.Context, contentWidth float32, resumeSource, resumeChannel int) {
+	if strings.TrimSpace(a.live.query) != "" {
 		return
 	}
-	last := a.live.state.last
-	p := paletteFor(c)
-	sub := last.Group
-	if channel >= 0 {
-		if cur, _ := a.channelEPGCurrent(a.live.channels[channel]); cur != nil {
-			sub = "正在播出：" + cur.Title
-		}
+	hasResume := resumeSource >= 0 || resumeChannel >= 0
+	presets := a.livePresetChannels(4)
+	if !hasResume && len(presets) == 0 {
+		return
 	}
-	bar := ui.Row(c).Key("live-last-resume").FillWidth().Margin(0, scrollGutter, 0, 0).Padding(10, 14).Gap(10).AlignItems(ui.Center).
-		Transition(transInlineReveal)
-	applySurface(bar, p, 11).Children(func() {
-		ui.Box(c.Key("live-resume-dot")).Size(7, 7).Radius(4).Background(p.accent).PassThrough()
-		ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "上次观看 · "+last.ChannelName).FontSize(13).Bold().TextColor(p.text).SingleLine()
-			if sub != "" {
-				ui.Text(c, "·  "+sub).FontSize(12.5).TextColor(p.textMuted).SingleLine().Grow(1).MinWidth(0)
+
+	// Only favorites exist (no valid last-watched channel yet): render a sleek
+	// single-row preset strip so starred channels remain 1 click away.
+	if !hasResume {
+		a.liveFavoriteStrip(c, presets)
+		return
+	}
+
+	showBento := len(presets) > 0 && contentWidth >= 760
+	ui.Column(c.Key("live-stage-stack")).FillWidth().Padding(0, scrollGutter, 0, 0).Gap(10).Children(func() {
+		row := ui.Row(c.Key("live-stage")).FillWidth().Gap(12).AlignItems(ui.Stretch).
+			Transition(transInlineReveal)
+		row.Children(func() {
+			spotBox := ui.Box(c.Key("live-spot-wrap")).MinWidth(0)
+			if showBento {
+				spotBox.Grow(1.36)
+			} else {
+				spotBox.Grow(1)
+			}
+			spotBox.Children(func() {
+				a.liveSpotlightCard(c, resumeSource, resumeChannel)
+			})
+			if showBento {
+				ui.Box(c.Key("live-preset-wrap")).Grow(1).MinWidth(0).Children(func() {
+					a.livePresetBank(c, presets)
+				})
 			}
 		})
-		resumeBtn := ui.ButtonBase(c.Key("live-last-resume-btn")).Height(32).Padding(0, 14).Gap(6).Radius(9).
-			AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("恢复上次频道")
-		bg := p.accent
-		if resumeBtn.Hovered() {
-			bg = p.accentHover
-		}
-		resumeBtn.Background(resumeBtn.AnimateColor("lres-bg", bg, animColor))
-		applyPressPose(resumeBtn)
-		resumeBtn.Children(func() {
-			ui.Icon(c, iconPlay).Size(11, 11).TextColor(p.accentText).PassThrough()
-			ui.Text(c, "继续观看").FontSize(12.5).Bold().TextColor(p.accentText).SingleLine().PassThrough()
-		})
-		if resumeBtn.Clicked() {
-			a.resumeLastLiveChannel()
+		if a.live.epgPreviewOpen && a.activeEPGURL() != "" {
+			a.liveSpotlightEPGDrawer(c, resumeChannel)
 		}
 	})
+}
+
+func (a *app) spotlightTarget(resumeChannel int) (chIdx int, ch iptv.Channel, hasFullCh, zapped bool) {
+	live := &a.live
+	zapped = live.spotlightCustom && live.spotlightChannel >= 0 && live.spotlightChannel < len(live.channels)
+	chIdx = resumeChannel
+	if zapped {
+		chIdx = live.spotlightChannel
+	}
+	if chIdx >= 0 && chIdx < len(live.channels) {
+		return chIdx, live.channels[chIdx], true, zapped
+	}
+	if live.state.last != nil {
+		last := live.state.last
+		return -1, iptv.Channel{Name: last.ChannelName, Group: last.Group, Logo: last.Logo}, false, false
+	}
+	return -1, iptv.Channel{}, false, false
+}
+
+func (a *app) spotlightActiveRoute(ch iptv.Channel, hasFullCh, zapped bool) int {
+	if !hasFullCh || len(ch.Streams) == 0 {
+		return 0
+	}
+	live := &a.live
+	activeRoute := 0
+	if live.spotlightStreamSet {
+		activeRoute = live.spotlightStream
+	} else if !zapped && live.state.last != nil {
+		activeRoute = live.state.last.StreamIndex
+	}
+	if activeRoute < 0 || activeRoute >= len(ch.Streams) {
+		return 0
+	}
+	return activeRoute
+}
+
+func (a *app) liveSpotlightCard(c *ui.Context, resumeSource, resumeChannel int) {
+	live := &a.live
+	p := paletteFor(c)
+
+	chIdx, ch, hasFullCh, zapped := a.spotlightTarget(resumeChannel)
+	if !hasFullCh && ch.Name == "" {
+		return
+	}
+	displayName := liveChannelDisplayName(ch.Name)
+	cleanGroup := cleanLiveGroupName(ch.Group)
+	streamCount := len(ch.Streams)
+	var curEPG, nextEPG *iptv.Program
+	if hasFullCh {
+		curEPG, nextEPG = a.channelEPGCurrent(ch)
+	}
+	activeRoute := a.spotlightActiveRoute(ch, hasFullCh, zapped)
+
+	tone := liveChannelTone(ch.Name)
+	fav := live.state.isFavorite(ch.Name)
+	badgeText := "上次观看 · " + displayName
+	if zapped {
+		badgeText = "调谐预览 · " + displayName
+	}
+
+	card := ui.Column(c.Key("live-last-resume")).FillWidth().MinHeight(196).Padding(18, 20, 16, 20).Gap(14).
+		Radius(18).Clip().
+		LinearGradient(liveCardAmbientGradient(tone, 0.28, p.reduceTransparency)).
+		Border(1, ui.RGBA(255, 255, 255, 0.12)).
+		Shadow(0, 16, 36, 0, ui.RGBA(0, 0, 0, 0.34))
+
+	card.Children(func() {
+		// Decorative subtle monogram watermark on the right side.
+		ui.Text(c, channelMonogram(ch.Name)).Absolute().Right(26).Top(48).
+			FontSize(64).Bold().TextColor(ui.RGBA(255, 255, 255, 0.045)).SingleLine().PassThrough()
+
+		// Row 1: On-Air badge + inline route selector pills.
+		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+			badge := ui.Row(c.Key("live-resume-badge")).Height(24).Padding(0, 10, 0, 8).Gap(6).Radius(12).
+				AlignItems(ui.Center).Background(p.accentSoft).Border(1, p.accentBorder)
+			badge.Children(func() {
+				ui.Icon(c, iconAudioWave).Size(12, 12).TextColor(p.accent).PassThrough()
+				ui.Text(c, badgeText).FontSize(11).Bold().TextColor(p.accentLightText).SingleLine().PassThrough()
+			})
+			ui.Spacer(c)
+			if hasFullCh && streamCount > 1 {
+				shown := min(streamCount, 4)
+				pills := ui.Row(c.Key("live-spot-routes")).Padding(2).Gap(2).Radius(12).
+					Background(ui.RGBA(0, 0, 0, 0.24)).Border(1, ui.RGBA(255, 255, 255, 0.08)).AlignItems(ui.Center)
+				pills.Children(func() {
+					for i := 0; i < shown; i++ {
+						selected := i == activeRoute
+						rBtn := ui.ButtonBase(c.Key(fmt.Sprintf("spot-rt-%d", i))).Height(20).Padding(0, 8).Radius(10).
+							Center().Cursor(ui.CursorPointer).Label(fmt.Sprintf("选择线路 %d", i+1))
+						bg := ui.Transparent
+						fg := p.textFaint
+						if selected {
+							bg = ui.RGBA(255, 255, 255, 0.15)
+							fg = p.text
+						} else if rBtn.Hovered() {
+							bg = ui.RGBA(255, 255, 255, 0.08)
+							fg = p.text
+						}
+						rBtn.Background(rBtn.AnimateColor("srt-bg", bg, animColor))
+						animFg := rBtn.AnimateColor("srt-fg", fg, animColor)
+						rBtn.Children(func() {
+							t := ui.Text(c, fmt.Sprintf("线路%d", i+1)).FontSize(10.5).FontFeatures("tnum").TextColor(animFg).SingleLine().PassThrough()
+							if selected {
+								t.Bold()
+							}
+						})
+						if rBtn.Clicked() {
+							live.spotlightStream = i
+							live.spotlightStreamSet = true
+						}
+					}
+					if streamCount > shown {
+						ui.Text(c, fmt.Sprintf("+%d", streamCount-shown)).Padding(0, 6).FontSize(10).FontFeatures("tnum").
+							TextColor(p.textFaint).SingleLine().PassThrough()
+					}
+				})
+			}
+		})
+
+		// Row 2: Large Logo + Channel Title + Live Program / Signal Info.
+		ui.Row(c).FillWidth().Gap(14).AlignItems(ui.Center).Children(func() {
+			a.renderChannelEmblem(c, ch, 52, 52, 14)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+				ui.Text(c, displayName).FontSize(22).Bold().TextColor(p.text).SingleLine()
+				if curEPG != nil {
+					ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Box(c).Size(6, 6).Radius(3).Background(p.success).PassThrough()
+						ui.Text(c, "正在播出："+curEPG.Title).FontSize(12.5).TextColor(p.textMuted).SingleLine().Grow(1).MinWidth(0)
+					})
+					if frac := a.liveEPGProgress(curEPG); frac > 0 {
+						ui.Row(c).FillWidth().MaxWidth(420).Gap(8).AlignItems(ui.Center).Children(func() {
+							ui.Progress(c, frac).Width(132).Height(3).Label("节目播出进度").PassThrough()
+							metaLine := curEPG.TimeRange()
+							if nextEPG != nil && strings.TrimSpace(nextEPG.Title) != "" {
+								metaLine += "  ·  随后 " + nextEPG.Title
+							}
+							ui.Text(c, metaLine).FontSize(10.5).FontFeatures("tnum").TextColor(p.textFaint).SingleLine().Grow(1).MinWidth(0)
+						})
+					} else if nextEPG != nil && strings.TrimSpace(nextEPG.Title) != "" {
+						ui.Text(c, "随后播出："+nextEPG.Title).FontSize(11).TextColor(p.textFaint).SingleLine()
+					}
+				} else {
+					sub := "支持故障自动切源"
+					switch {
+					case cleanGroup != "" && streamCount > 0:
+						sub = fmt.Sprintf("%s · %d 条可用线路 · 自动切源", cleanGroup, streamCount)
+					case streamCount > 0:
+						sub = fmt.Sprintf("%d 条可用线路 · 支持故障自动切源", streamCount)
+					case cleanGroup != "":
+						sub = cleanGroup
+					}
+					ui.Text(c, sub).FontSize(12.5).TextColor(p.textMuted).SingleLine()
+				}
+			})
+		})
+
+		// Row 3: Primary Resume CTA + Favorite Toggle + Quick Channel Zap (< >).
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			resumeLabel := "恢复上次频道"
+			btnText := "继续观看"
+			if zapped {
+				resumeLabel = "播放焦点频道 " + displayName
+				btnText = "立即播放"
+			}
+			resumeBtn := ui.ButtonBase(c.Key("live-last-resume-btn")).Height(34).Padding(0, 16).Gap(7).Radius(17).
+				AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(resumeLabel)
+			bg := p.accent
+			if resumeBtn.Hovered() {
+				bg = p.accentHover
+			}
+			resumeBtn.Background(resumeBtn.AnimateColor("lres-bg", bg, animColor)).
+				Shadow(0, 6, 18, 0, ui.RGBA(255, 90, 64, 0.30))
+			applyPressPose(resumeBtn)
+			resumeBtn.Children(func() {
+				ui.Icon(c, iconPlay).Size(11, 11).TextColor(p.accentText).PassThrough()
+				ui.Text(c, btnText).FontSize(12.5).Bold().TextColor(p.accentText).SingleLine().PassThrough()
+			})
+			if resumeBtn.Clicked() {
+				if hasFullCh {
+					a.playLiveChannel(chIdx, activeRoute)
+				} else if resumeSource >= 0 {
+					a.resumeLastLiveChannel()
+				}
+			}
+
+			if hasFullCh {
+				favBtn := ui.ButtonBase(c.Key("live-spot-fav")).Height(34).Padding(0, 13).Gap(6).Radius(17).
+					AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("焦点频道收藏切换")
+				fBg, fBd, fFg := p.controlBg, p.borderControl, p.textMuted
+				fIcon := iconStarOutline
+				fText := "加入常看"
+				if fav {
+					fBg, fBd, fFg = p.goldSoft, p.goldBorder, p.gold
+					fIcon = iconStarFilled
+					fText = "已收藏"
+				} else if favBtn.Hovered() {
+					fBg, fFg = p.controlHover, p.text
+				}
+				animFg := animateButtonChrome(favBtn, "sfav", fBg, fBd, fFg)
+				applyPressPose(favBtn)
+				favBtn.Children(func() {
+					ui.Icon(c, fIcon).Size(13, 13).TextColor(animFg).ContentTransition(ctIcon).PassThrough()
+					ui.Text(c, fText).FontSize(12).TextColor(animFg).SingleLine().PassThrough()
+				})
+				if favBtn.Clicked() {
+					a.toggleLiveChannelFavorite(ch)
+				}
+			}
+
+			if hasFullCh && a.activeEPGURL() != "" {
+				epgBtn := ui.ButtonBase(c.Key("live-spot-epg")).Height(34).Padding(0, 12).Gap(5).Radius(17).
+					AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("今日节目单")
+				eBg, eBd, eFg := p.controlBg, p.borderControl, p.textMuted
+				if live.epgPreviewOpen {
+					eBg, eBd, eFg = p.accentSoft, p.accentBorder, p.accentLightText
+				} else if epgBtn.Hovered() {
+					eBg, eFg = p.controlHover, p.text
+				}
+				animEFg := animateButtonChrome(epgBtn, "sepg", eBg, eBd, eFg)
+				applyPressPose(epgBtn)
+				epgBtn.Children(func() {
+					ui.Text(c, "节目单").FontSize(12).TextColor(animEFg).SingleLine().PassThrough()
+					chev := ui.Icon(c.Key("sepg-chev"), iconChevronDown).Size(12, 12).TextColor(animEFg).PassThrough()
+					if live.epgPreviewOpen {
+						chev.AnimatePose(ui.Pose{Rotate: 180}, animSnap)
+					} else {
+						chev.AnimatePose(ui.Pose{}, animSnap)
+					}
+				})
+				if epgBtn.Clicked() {
+					live.epgPreviewOpen = !live.epgPreviewOpen
+					if live.epgPreviewOpen {
+						a.ensureChannelDIYPEPG(ch)
+					}
+				}
+			}
+
+			ui.Spacer(c)
+
+			if len(live.channels) > 1 {
+				zapStep := func(delta int) {
+					base := chIdx
+					if base < 0 {
+						base = 0
+					}
+					next := (base + delta + len(live.channels)) % len(live.channels)
+					live.spotlightChannel = next
+					live.spotlightCustom = true
+					live.spotlightStream = 0
+					live.spotlightStreamSet = false
+					a.ensureChannelDIYPEPG(live.channels[next])
+				}
+				for _, z := range []struct {
+					key   string
+					label string
+					icon  *ui.SVG
+					delta int
+				}{
+					{"live-zap-prev", "预览上一频道", iconChevronLeft, -1},
+					{"live-zap-next", "预览下一频道", iconChevronRight, 1},
+				} {
+					zb := ui.ButtonBase(c.Key(z.key)).Size(30, 30).Radius(15).Center().
+						Cursor(ui.CursorPointer).Label(z.label).Tooltip(z.label)
+					zBg, zBd, zFg := p.surfaceSubtle, p.border, p.textMuted
+					if zb.Hovered() {
+						zBg, zBd, zFg = p.controlHover, p.borderControl, p.text
+					}
+					animFg := animateButtonChrome(zb, z.key, zBg, zBd, zFg)
+					applyPressPose(zb)
+					zb.Children(func() {
+						ui.Icon(c, z.icon).Size(13, 13).TextColor(animFg).PassThrough()
+					})
+					if zb.Clicked() {
+						zapStep(z.delta)
+					}
+				}
+			}
+		})
+	})
+}
+
+// liveSpotlightEPGDrawer renders a sleek collapsible horizontal today's program
+// timeline directly below the Broadcast Bento Stage, supporting instant live
+// tune-in and direct catchup replay for ended broadcasts.
+func (a *app) liveSpotlightEPGDrawer(c *ui.Context, resumeChannel int) {
+	live := &a.live
+	chIdx, ch, hasFullCh, zapped := a.spotlightTarget(resumeChannel)
+	if !hasFullCh {
+		return
+	}
+	p := paletteFor(c)
+	displayName := liveChannelDisplayName(ch.Name)
+	activeRoute := a.spotlightActiveRoute(ch, hasFullCh, zapped)
+	progs := a.channelEPGPrograms(ch)
+	now := a.liveNow()
+
+	drawer := ui.Column(c.Key("live-epg-drawer")).FillWidth().Padding(13, 16, 14, 16).Gap(10).Radius(16).
+		Background(ui.RGBA(10, 14, 26, 0.62)).Border(1, p.borderControl).
+		Shadow(0, 12, 30, 0, ui.RGBA(0, 0, 0, 0.30)).Transition(transInlineReveal)
+	drawer.Children(func() {
+		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
+				ui.Box(c).Size(6, 6).Radius(3).Background(p.accent).PassThrough()
+				ui.Text(c, "今日节目单 · "+displayName).FontSize(12.5).Bold().TextColor(p.text).SingleLine()
+			})
+			if len(progs) > 0 {
+				ui.Text(c, fmt.Sprintf("%d 档节目", len(progs))).FontSize(11).FontFeatures("tnum").
+					TextColor(p.textFaint).SingleLine()
+			}
+			ui.Spacer(c)
+			closeBtn := ui.ButtonBase(c.Key("live-epg-close")).Size(24, 24).Radius(12).Center().
+				Cursor(ui.CursorPointer).Label("收起节目单").Tooltip("收起节目单")
+			cBg, cFg := ui.Transparent, p.textFaint
+			if closeBtn.Hovered() {
+				cBg, cFg = p.surfaceHover, p.text
+			}
+			animCFg := animateButtonChrome(closeBtn, "lepgx", cBg, ui.Transparent, cFg)
+			closeBtn.Children(func() {
+				ui.Icon(c, iconClose).Size(12, 12).TextColor(animCFg).PassThrough()
+			})
+			if closeBtn.Clicked() {
+				live.epgPreviewOpen = false
+			}
+		})
+
+		if len(progs) == 0 {
+			msg := "暂无该频道今日节目单"
+			msgColor := p.textMuted
+			if a.running(jobEPG) {
+				msg = "正在加载今日节目单…"
+			} else if live.epgErr != "" {
+				msg = "节目单加载失败：" + live.epgErr
+				msgColor = p.warning
+			}
+			ui.Text(c, msg).FontSize(12).TextColor(msgColor).Padding(4, 0)
+			return
+		}
+
+		// Identify the first upcoming program so it gets a subtle "即将播出" cue.
+		nextIdx := -1
+		for i, prog := range progs {
+			if !prog.LiveAt(now) && !prog.EndedAt(now) && prog.Start.After(now) {
+				nextIdx = i
+				break
+			}
+		}
+
+		ui.ScrollHorizontal(c.Key("live-epg-strip")).FillWidth().Gap(8).Scrollbars(false).Children(func() {
+			for i, prog := range progs {
+				isLive := prog.LiveAt(now)
+				isEnded := prog.EndedAt(now)
+				canReplay := isEnded && iptv.SupportsCatchup(ch)
+				if canReplay {
+					_, canReplay = iptv.CatchupURL(ch, activeRoute, prog, now)
+				}
+
+				cardBg := ui.RGBA(255, 255, 255, 0.04)
+				cardBd := p.border
+				if isLive {
+					cardBg = p.accentSoft
+					cardBd = p.accentBorder
+				} else if isEnded {
+					cardBg = ui.RGBA(255, 255, 255, 0.025)
+				}
+
+				card := ui.Column(c.Key(fmt.Sprintf("lepg-item-%d", i))).Width(182).Height(74).
+					Padding(10, 12, 9, 12).Justify(ui.SpaceBetween).Radius(12).Clip().
+					Background(cardBg).Border(1, cardBd)
+				if isLive {
+					card.Cursor(ui.CursorPointer).Label("立即观看 " + prog.Title)
+				}
+				card.Children(func() {
+					ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+						timeColor := p.textFaint
+						if isLive {
+							timeColor = p.accentLightText
+						}
+						ui.Text(c, prog.TimeRange()).FontSize(10.5).FontFeatures("tnum").TextColor(timeColor).SingleLine()
+						ui.Spacer(c)
+						switch {
+						case isLive:
+							ui.Row(c).Gap(4).AlignItems(ui.Center).PassThrough().Children(func() {
+								ui.Box(c).Size(5, 5).Radius(3).Background(p.success).PassThrough()
+								ui.Text(c, "播出中").FontSize(10).Bold().TextColor(p.successText).SingleLine().PassThrough()
+							})
+						case canReplay:
+							rBtn := ui.ButtonBase(c.Key(fmt.Sprintf("lepg-replay-%d", i))).Height(20).Padding(0, 8).Radius(10).
+								Center().Cursor(ui.CursorPointer).Label("回看 " + prog.Title)
+							rBg, rBd, rFg := p.accentSoft, p.accentBorder, p.accentLightText
+							if rBtn.Hovered() {
+								rBg, rBd, rFg = p.accent, p.accent, p.accentText
+							}
+							animRFg := animateButtonChrome(rBtn, "lepg-rp", rBg, rBd, rFg)
+							applyPressPose(rBtn)
+							rBtn.Children(func() {
+								ui.Text(c, "回看").FontSize(10).Bold().TextColor(animRFg).SingleLine().PassThrough()
+							})
+							if rBtn.Clicked() {
+								a.playCatchupProgram(chIdx, activeRoute, prog)
+							}
+						case i == nextIdx:
+							ui.Text(c, "即将播出").FontSize(10).TextColor(p.textFaint).SingleLine()
+						}
+					})
+
+					titleColor := p.text
+					if isEnded {
+						titleColor = p.textMuted
+					}
+					t := ui.Text(c, prog.Title).FontSize(12.5).TextColor(titleColor).SingleLine()
+					if isLive {
+						t.Bold()
+					}
+
+					if isLive {
+						if frac := a.liveEPGProgress(&prog); frac > 0 {
+							ui.Progress(c, frac).FillWidth().Height(2.5).Label("当前节目进度").PassThrough()
+						}
+					}
+				})
+				if isLive && card.Clicked() {
+					a.playLiveChannel(chIdx, activeRoute)
+				}
+			}
+		})
+	})
+}
+
+func (a *app) livePresetBank(c *ui.Context, presets []int) {
+	p := paletteFor(c)
+	deck := ui.Column(c.Key("live-preset-bank")).Fill().Padding(13, 14).Gap(9).Radius(18).
+		Background(ui.RGBA(10, 14, 26, 0.44)).Border(1, p.border).
+		Shadow(0, 12, 28, 0, ui.RGBA(0, 0, 0, 0.24))
+	deck.Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, iconStarFilled).Size(12, 12).TextColor(p.gold).PassThrough()
+				ui.Text(c, "常看快捷台").FontSize(12).Bold().TextColor(p.textMuted).SingleLine()
+			})
+			ui.Spacer(c)
+			allBtn := ui.ButtonBase(c.Key("live-preset-all")).Padding(2, 6).Radius(6).
+				Cursor(ui.CursorPointer).Label("查看全部收藏")
+			fg := p.textFaint
+			if allBtn.Hovered() {
+				fg = p.accentLightText
+			}
+			animFg := allBtn.AnimateColor("lpall-fg", fg, animColor)
+			allBtn.Children(func() {
+				ui.Text(c, fmt.Sprintf("全部收藏 (%d)", a.live.favoriteCount())).FontSize(11).FontFeatures("tnum").
+					TextColor(animFg).SingleLine().PassThrough()
+			})
+			if allBtn.Clicked() {
+				a.live.group = liveGroupFavorites
+				a.live.regionOpen = false
+				a.live.channelList, a.live.panelChannelList = ui.ListState{}, ui.ListState{}
+			}
+		})
+		ui.Column(c).Grow(1).FillWidth().Gap(8).Children(func() {
+			for rowIdx := 0; rowIdx < 2; rowIdx++ {
+				ui.Row(c).Grow(1).FillWidth().Gap(8).Children(func() {
+					for colIdx := 0; colIdx < 2; colIdx++ {
+						slot := rowIdx*2 + colIdx
+						if slot < len(presets) {
+							a.livePresetTile(c, presets[slot])
+						} else {
+							ui.Column(c.Key(fmt.Sprintf("live-preset-empty-%d", slot))).Grow(1).MinWidth(0).FillHeight().
+								Radius(12).Center().Gap(3).
+								Background(ui.RGBA(255, 255, 255, 0.02)).Border(1, ui.RGBA(255, 255, 255, 0.06)).Children(func() {
+								ui.Icon(c, iconStarOutline).Size(12, 12).TextColor(p.textFaint).PassThrough()
+								ui.Text(c, "点星加入快捷台").FontSize(10.5).TextColor(p.textFaint).SingleLine()
+							})
+						}
+					}
+				})
+			}
+		})
+	})
+}
+
+func (a *app) liveFavoriteStrip(c *ui.Context, presets []int) {
+	p := paletteFor(c)
+	wrap := ui.Column(c.Key("live-fav-strip")).FillWidth().Padding(0, scrollGutter, 0, 0).Gap(8).
+		Transition(transInlineReveal)
+	wrap.Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, iconStarFilled).Size(12, 12).TextColor(p.gold).PassThrough()
+				ui.Text(c, "常看快捷台").FontSize(12).Bold().TextColor(p.textMuted).SingleLine()
+			})
+			ui.Spacer(c)
+		})
+		ui.Row(c).FillWidth().Height(74).Gap(10).Children(func() {
+			for slot := 0; slot < 4; slot++ {
+				if slot < len(presets) {
+					a.livePresetTile(c, presets[slot])
+				} else {
+					ui.Box(c).Grow(1).MinWidth(0)
+				}
+			}
+		})
+	})
+}
+
+func (a *app) livePresetTile(c *ui.Context, index int) {
+	ch := a.live.channels[index]
+	displayName := liveChannelDisplayName(ch.Name)
+	p := paletteFor(c)
+	tone := liveChannelTone(ch.Name)
+	sub := liveChannelMeta(ch, "")
+	if cur, _ := a.channelEPGCurrent(ch); cur != nil {
+		sub = cur.Title
+	}
+
+	tile := ui.ButtonBase(c.Key(fmt.Sprintf("live-preset-%d", index))).Grow(1).MinWidth(0).FillHeight().
+		Padding(7, 10, 8, 10).Radius(12).Clip().Cursor(ui.CursorPointer).Label("快捷播放 " + displayName)
+	bdTarget := p.border
+	glowAlpha := float32(0.22)
+	if tile.Hovered() {
+		bdTarget = ui.RGBA(255, 255, 255, 0.22)
+		glowAlpha = 0.30
+	}
+	tile.LinearGradient(liveCardAmbientGradient(tone, glowAlpha, p.reduceTransparency)).
+		Border(1, tile.AnimateColor("lpt-bd", bdTarget, animColor))
+	applyPressPose(tile)
+	tile.Children(func() {
+		ui.Column(c).Fill().Justify(ui.SpaceBetween).Gap(2).PassThrough().Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).PassThrough().Children(func() {
+				a.renderChannelEmblem(c, ch, 38, 22, 6)
+				ui.Spacer(c)
+				if tile.Hovered() {
+					ui.Box(c).Size(18, 18).Radius(9).Background(p.accent).Center().PassThrough().Children(func() {
+						ui.Icon(c, iconPlay).Size(8, 8).TextColor(p.accentText).PassThrough()
+					})
+				}
+			})
+			ui.Column(c).FillWidth().Gap(1).PassThrough().Children(func() {
+				ui.Text(c, displayName).FontSize(12.5).Bold().TextColor(p.text).SingleLine().PassThrough()
+				if sub != "" {
+					ui.Text(c, sub).FontSize(10.5).TextColor(p.textMuted).SingleLine().PassThrough()
+				}
+			})
+		})
+	})
+	if tile.Clicked() {
+		a.playLiveChannel(index, 0)
+	}
 }
