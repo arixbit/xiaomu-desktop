@@ -3,10 +3,13 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/arixbit/xiaomu-desktop/internal/config"
 	"github.com/arixbit/xiaomu-desktop/internal/iptv"
@@ -14,8 +17,35 @@ import (
 )
 
 type sourceProfile struct {
+	Name   string `json:"name,omitempty"`
 	URL    string `json:"url"`
 	Assets string `json:"assets,omitempty"`
+}
+
+func sourceProfileDisplayName(p sourceProfile) string {
+	if name := strings.TrimSpace(p.Name); name != "" {
+		return name
+	}
+	raw := strings.TrimSpace(p.URL)
+	if raw == "" {
+		return "未命名配置"
+	}
+	if u, err := url.Parse(raw); err == nil {
+		if base := strings.TrimSpace(path.Base(strings.TrimSuffix(u.Path, "/"))); base != "" && base != "." && base != "/" {
+			return base
+		}
+		if host := strings.TrimSpace(u.Host); host != "" {
+			return host
+		}
+	}
+	return shortDisplayURL(raw)
+}
+
+func shortDisplayURL(raw string) string {
+	s := strings.TrimSpace(raw)
+	s = strings.TrimPrefix(s, "https://")
+	s = strings.TrimPrefix(s, "http://")
+	return s
 }
 
 // savedSource keeps the active addresses and the user's saved profiles in the
@@ -32,8 +62,12 @@ func upsertSourceProfile(profiles []sourceProfile, profile sourceProfile) []sour
 	if profile.URL == "" {
 		return profiles
 	}
+	profile.Name = strings.TrimSpace(profile.Name)
 	for i, existing := range profiles {
 		if existing.URL == profile.URL {
+			if profile.Name == "" && existing.Name != "" {
+				profile.Name = existing.Name
+			}
 			if existing == profile {
 				return profiles
 			}
@@ -360,6 +394,7 @@ func (a *app) updateSourceProfiles(update func(*savedSource) error) error {
 
 func (a *app) saveSourceProfile(live bool, profile sourceProfile) error {
 	profile.URL = cleanUserURL(profile.URL)
+	profile.Name = strings.TrimSpace(profile.Name)
 	if profile.URL == "" {
 		return fmt.Errorf("请先粘贴配置地址")
 	}
@@ -368,7 +403,7 @@ func (a *app) saveSourceProfile(live bool, profile sourceProfile) error {
 	}
 	return a.updateSourceProfiles(func(saved *savedSource) error {
 		profiles, active := saved.profiles(live)
-		if profile.URL == active.URL && profile != active {
+		if profile.URL == active.URL && profile.Assets != active.Assets {
 			return fmt.Errorf("该配置正在使用")
 		}
 		*profiles = upsertSourceProfile(*profiles, profile)
@@ -411,7 +446,11 @@ func (a *app) persistSourceSelection(live bool, profile sourceProfile) error {
 }
 
 func (a *app) saveImportedSource(raw string) error {
-	if err := a.persistSourceSelection(false, sourceProfile{URL: raw, Assets: a.browser.assets}); err != nil || !a.persist {
+	return a.saveImportedSourceWithName(raw, "")
+}
+
+func (a *app) saveImportedSourceWithName(raw, name string) error {
+	if err := a.persistSourceSelection(false, sourceProfile{Name: strings.TrimSpace(name), URL: raw, Assets: a.browser.assets}); err != nil || !a.persist {
 		return err
 	}
 	if raw != "" {
@@ -425,7 +464,11 @@ func (a *app) saveImportedSource(raw string) error {
 }
 
 func (a *app) saveLiveSource(raw string) error {
-	if err := a.persistSourceSelection(true, sourceProfile{URL: raw}); err != nil || !a.persist {
+	return a.saveLiveSourceWithName(raw, "")
+}
+
+func (a *app) saveLiveSourceWithName(raw, name string) error {
+	if err := a.persistSourceSelection(true, sourceProfile{Name: strings.TrimSpace(name), URL: raw}); err != nil || !a.persist {
 		return err
 	}
 	if raw != "" {

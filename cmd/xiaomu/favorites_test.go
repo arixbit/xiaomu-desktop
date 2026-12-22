@@ -70,8 +70,11 @@ func TestFavoritesUIRestartAndSourceChanges(t *testing.T) {
 	if err := bt.Click("追剧详情 示例片"); err != nil {
 		t.Fatal(err)
 	}
-	if b.title == nil || b.title.detail == nil || b.route() != routeDetail || searches.Load() != 0 {
-		t.Fatal("saved site was not reopened directly")
+	if b.title == nil || b.title.detail == nil || b.route() != routeDetail || b.title.item.Video.ID != "7" {
+		t.Fatalf("saved site was not reopened directly as default: title=%+v route=%v", b.title, b.route())
+	}
+	if searches.Load() == 0 {
+		t.Fatal("opening favorite detail did not fetch all library sources in the background")
 	}
 	if !bt.HasText("已追剧 · 取消") {
 		t.Fatal("restart lost favorite membership")

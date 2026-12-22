@@ -732,16 +732,35 @@ func mediaItemRemark(it mediaserver.Item) string {
 
 func (a *app) sourcesMediaTab(c *ui.Context) {
 	p := paletteFor(c)
-	ui.Scroll(c).Key("sources-scroll-media").Grow(1).FillWidth().MinHeight(0).Padding(0, scrollGutter, 0, 0).Gap(12).ScrollbarStyle(appScrollbar).Children(func() {
-		card := ui.Column(c).FillWidth().Padding(16, 18).Gap(12)
-		applySurface(card, p, 13).Children(func() {
-			ui.Text(c, "我的服务器").FontSize(15.5).Bold()
-			ui.Text(c, "连接你自己的媒体服务器或共享目录。地址和登录信息仅保存在本机。").
-				FontSize(12.5).TextColor(p.textMuted)
-			if len(a.media.servers) == 0 && len(a.smbServers()) == 0 && len(a.webdav.servers) == 0 && len(a.openList.servers) == 0 {
-				ui.Text(c, "还没有服务器。").
-					FontSize(13).TextColor(p.textFaint)
+	total := a.totalMediaServerCount()
+
+	ui.Scroll(c).Key("sources-scroll-media").Grow(1).FillWidth().MinHeight(0).Padding(4, scrollGutter, 24, 0).Gap(14).ScrollbarStyle(appScrollbar).Children(func() {
+		ui.Row(c).FillWidth().Wrap().Gap(10).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+			ui.Row(c).Wrap().Gap(9).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "我的服务器").FontSize(15).Bold()
+				ui.Text(c, "支持 Emby / Jellyfin、SMB、OpenList 与 WebDAV · 地址和登录信息仅保存在本机").
+					FontSize(12).TextColor(p.textFaint)
+			})
+			if total > 0 {
+				ui.Text(c, fmt.Sprintf("%d 个连接", total)).
+					FontSize(12).FontFeatures("tnum").TextColor(p.textFaint).SingleLine()
 			}
+		})
+
+		if total == 0 {
+			emptyBox := ui.Column(c).FillWidth().Padding(36, 20).Gap(10).Center()
+			applyInteractiveSurface(emptyBox, p, 12, false).Children(func() {
+				ui.Text(c, "还没有服务器").FontSize(15.5).Bold()
+				ui.Text(c, "连接你自己的 Emby / Jellyfin、局域网 SMB、OpenList 或 WebDAV 媒体目录。").
+					FontSize(12.5).TextColor(p.textMuted)
+				if primaryButton(c, "添加服务器").Label("空态添加服务器").Clicked() {
+					a.openAddMediaServer("")
+				}
+			})
+			return
+		}
+
+		ui.Column(c).FillWidth().Gap(8).Children(func() {
 			for _, srv := range a.media.servers {
 				a.mediaServerRow(c, srv)
 			}

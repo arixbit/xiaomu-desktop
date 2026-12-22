@@ -445,7 +445,9 @@ func (a *app) shell(c *ui.Context) {
 					pageHost.Children(func() {
 						route := a.route()
 						page := ui.Box(c.Key(route)).Fill().Transition(rt)
-						if route != routeDetail {
+						if route == routeLive {
+							page.Padding(4+tb.height+4, 8, 8, 8)
+						} else if route != routeDetail {
 							page.Padding(4+tb.height+14, 8, 8, 8)
 						}
 						page.Children(func() {
@@ -920,7 +922,7 @@ type toolbarMetrics struct {
 }
 
 func (a *app) showsLibrarySearch() bool {
-	return a.route() != routePrivateSeries && (a.library.root != nil || a.hasPrivateLibrary())
+	return a.route() != routePrivateSeries && a.route() != routeLive && (a.library.root != nil || a.hasPrivateLibrary())
 }
 
 func (a *app) toolbarLayout(c *ui.Context) toolbarMetrics {

@@ -188,10 +188,14 @@ func TestDetailSourceCardShowsLatency(t *testing.T) {
 	tt := ui.NewTester(a.view, 1120, 760)
 	tt.SetTitleBar(dragBar)
 	tt.Frame()
+	if err := tt.Click("切换片源"); err != nil {
+		t.Fatalf("expanding source drawer failed: %v", err)
+	}
+	tt.Frame()
 	if !tt.HasText("2.3s") || !tt.HasText("850ms") {
 		t.Fatalf("latency labels missing: %v", tt.Texts())
 	}
-	// The horizontal source strip shows the fastest source first on the left,
+	// The expanded source grid shows the fastest source first on the left,
 	// so seed 1 sits before seed 0 even though seed 0 was listed first.
 	first, ok := tt.Find("来源 " + seeds[1].Entry.Label())
 	if !ok {

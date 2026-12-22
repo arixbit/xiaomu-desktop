@@ -269,6 +269,9 @@ func TestSameTitleMergesAndFallsBackToNextSource(t *testing.T) {
 	if a.title == nil || a.title.detail == nil || a.title.item.Entry.Site.Key != "b" {
 		t.Fatalf("title did not settle on the source that reads: status=%s title=%+v", a.status, a.title)
 	}
+	if err := tt.Click("切换片源"); err != nil {
+		t.Fatalf("%v; texts %v", err, tt.Texts())
+	}
 	if err := tt.Click("来源 来源甲"); err != nil {
 		t.Fatalf("%v; texts %v", err, tt.Texts())
 	}

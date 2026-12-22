@@ -73,8 +73,10 @@ func TestSourcesS2TopTabsAndEmbeddedPanSection(t *testing.T) {
 		"直播源（3 频道）",
 		"重新测速",
 		"更换片源",
-		"当前影视配置",
+		"片源配置",
+		"使用中",
 		"网盘原画授权",
+		"1/4 已登录",
 		"夸克网盘",
 		"阿里云盘",
 		"UC网盘",
@@ -84,6 +86,7 @@ func TestSourcesS2TopTabsAndEmbeddedPanSection(t *testing.T) {
 		"全部 (4)",
 		"网盘站 (2)",
 		"常规站 (2)",
+		"失效 (1)",
 		"星河影库",
 		"142ms",
 		"640ms",
@@ -95,7 +98,7 @@ func TestSourcesS2TopTabsAndEmbeddedPanSection(t *testing.T) {
 	}
 	// Embedded pan section must not duplicate the old "已识别的网盘站点" list,
 	// and Live tab cards must stay hidden while on Tab 0.
-	for _, forbidden := range []string{"已识别的网盘站点", "当前直播源配置", "已识别的直播来源"} {
+	for _, forbidden := range []string{"已识别的网盘站点", "直播源配置", "已识别的直播来源"} {
 		if tt.HasText(forbidden) {
 			t.Fatalf("VOD tab unexpectedly rendered %q: %v", forbidden, tt.Texts())
 		}
@@ -111,7 +114,7 @@ func TestSourcesS2TopTabsAndEmbeddedPanSection(t *testing.T) {
 	for _, want := range []string{
 		"刷新直播",
 		"更换直播源",
-		"当前直播源配置",
+		"直播源配置",
 		"3 频道",
 		"https://example.com/iptv/channels.m3u",
 		"已识别的直播来源（2 个）",
@@ -125,7 +128,7 @@ func TestSourcesS2TopTabsAndEmbeddedPanSection(t *testing.T) {
 			t.Fatalf("Live tab missing %q: %v", want, tt.Texts())
 		}
 	}
-	for _, forbidden := range []string{"当前影视配置", "可用站点", "更换片源", "重新测速"} {
+	for _, forbidden := range []string{"片源配置", "可用站点", "更换片源", "重新测速"} {
 		if tt.HasText(forbidden) {
 			t.Fatalf("Live tab unexpectedly rendered VOD element %q: %v", forbidden, tt.Texts())
 		}
@@ -135,7 +138,7 @@ func TestSourcesS2TopTabsAndEmbeddedPanSection(t *testing.T) {
 	if err := tt.Click("影视点播"); err != nil {
 		t.Fatalf("click 影视点播 tab: %v (texts=%v)", err, tt.Texts())
 	}
-	if a.sourcesTab != 0 || !tt.HasText("当前影视配置") || !tt.HasText("可用站点") {
+	if a.sourcesTab != 0 || !tt.HasText("片源配置") || !tt.HasText("可用站点") {
 		t.Fatalf("did not switch back to VOD tab: tab=%d texts=%v", a.sourcesTab, tt.Texts())
 	}
 }
@@ -318,21 +321,132 @@ func TestSourcesS2PanSectionCollapsesWhenNoPanSitesAndNoCreds(t *testing.T) {
 	tt := ui.NewTester(a.view, 1120, 760)
 	tt.Frame()
 
-	// Compact collapsible row shown by default; 4-slot pan tiles stay collapsed.
-	if !tt.HasText("网盘原画授权（播放网盘影片时自动按需授权）") {
-		t.Fatalf("collapsed pan disclosure missing: %v", tt.Texts())
+	// Compact collapsed header shown by default; 4-slot pan rows stay collapsed.
+	if !tt.HasText("网盘原画授权") || !tt.HasText("未登录") || !tt.HasText("展开") {
+		t.Fatalf("collapsed pan panel header missing: %v", tt.Texts())
 	}
 	if tt.HasText("夸克网盘") {
 		t.Fatalf("pan account slots should stay collapsed when no pan sites and no creds: %v", tt.Texts())
 	}
 
-	// Expanding reveals all 4 pan provider tiles.
-	if err := tt.Click("网盘原画授权（播放网盘影片时自动按需授权）"); err != nil {
+	// Expanding reveals all 4 pan provider rows.
+	if err := tt.Click("展开网盘原画授权"); err != nil {
 		t.Fatalf("expand pan disclosure: %v (texts=%v)", err, tt.Texts())
 	}
 	for _, want := range []string{"夸克网盘", "阿里云盘", "UC网盘", "百度网盘", "登录"} {
 		if !tt.HasText(want) {
 			t.Fatalf("expanded pan section missing %q: %v", want, tt.Texts())
+		}
+	}
+}
+
+func TestSourcesMultiProfileSwitcherOrderAndLatencySort(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/p1.json":
+			fmt.Fprint(w, `{"sites":[{"key":"s1","name":"主源慢站","type":1,"api":"./s1"},{"key":"s2","name":"主源快站","type":1,"api":"./s2"}]}`)
+		case "/p3.json":
+			fmt.Fprint(w, `{"sites":[{"key":"a1","name":"动漫专线站","type":1,"api":"./a1"}]}`)
+		case "/a1":
+			fmt.Fprint(w, `{"class":[{"type_id":1,"type_name":"番剧"}],"pagecount":1,"list":[{"vod_id":"1","vod_name":"演示番剧"}]}`)
+		default:
+			fmt.Fprint(w, `{"pagecount":1,"list":[]}`)
+		}
+	}))
+	defer srv.Close()
+
+	doc1 := &config.Config{
+		URL: srv.URL + "/p1.json",
+		Sites: []config.Site{
+			{Key: "s1", Name: "主源慢站", Type: 1, API: srv.URL + "/s1", Kind: config.KindJSON},
+			{Key: "s2", Name: "主源快站", Type: 1, API: srv.URL + "/s2", Kind: config.KindJSON},
+		},
+	}
+
+	a := &app{nav: []routeKind{routeSources}}
+	defer a.close()
+	a.browser.configURL = doc1.URL
+	a.library.root = doc1
+	a.library.documents = []libraryDocument{{doc: doc1, line: "默认线路", open: true}}
+	_ = a.latency.record(library.Entry{Site: doc1.Sites[0], Config: doc1, Line: "默认线路"}.Key(), 1400*time.Millisecond)
+	_ = a.latency.record(library.Entry{Site: doc1.Sites[1], Config: doc1, Line: "默认线路"}.Key(), 180*time.Millisecond)
+
+	p1 := sourceProfile{Name: "4K 主力源", URL: doc1.URL}
+	p2 := sourceProfile{Name: "综合备用源", URL: srv.URL + "/p2.json"}
+	p3 := sourceProfile{Name: "动漫专享", URL: srv.URL + "/p3.json"}
+	p4 := sourceProfile{URL: srv.URL + "/extra-line.json"}
+	a.sourceProfiles = savedSource{
+		URL:         p1.URL,
+		VODProfiles: []sourceProfile{p1, p2, p3, p4},
+	}
+
+	tt := ui.NewTester(a.view, 1180, 760)
+	tt.Frame()
+
+	for _, want := range []string{"4 个配置 · 点击任意卡片原位切换", "4K 主力源", "综合备用源", "动漫专享", "extra-line.json", "收起站点"} {
+		if !tt.HasText(want) {
+			t.Fatalf("multi-profile switcher missing %q: %v", want, tt.Texts())
+		}
+	}
+
+	// Collapsing and expanding the quiet sites overview works cleanly.
+	if err := tt.Click("收起站点"); err != nil {
+		t.Fatalf("click 收起站点: %v", err)
+	}
+	if tt.HasText("主源慢站") || !tt.HasText("展开站点") {
+		t.Fatalf("sites overview did not collapse cleanly: %v", tt.Texts())
+	}
+	if err := tt.Click("展开站点"); err != nil {
+		t.Fatalf("click 展开站点: %v", err)
+	}
+	if !tt.HasText("主源慢站") || !tt.HasText("主源快站") {
+		t.Fatalf("sites overview did not expand back: %v", tt.Texts())
+	}
+
+	// Latency sort toggle reorders faster site before slower site.
+	indexOf := func(texts []string, needle string) int {
+		for i, s := range texts {
+			if s == needle {
+				return i
+			}
+		}
+		return -1
+	}
+	before := tt.Texts()
+	if indexOf(before, "主源慢站") >= indexOf(before, "主源快站") {
+		t.Fatalf("expected default order before sort: %v", before)
+	}
+	if err := tt.Click("切换排序"); err != nil {
+		t.Fatalf("click 切换排序: %v", err)
+	}
+	after := tt.Texts()
+	if indexOf(after, "主源快站") >= indexOf(after, "主源慢站") {
+		t.Fatalf("expected faster site first after latency sort: %v", after)
+	}
+
+	// Switching to profile #3 updates left sites while preserving profile order.
+	if err := tt.Click("启用 " + p3.URL); err != nil {
+		t.Fatalf("click profile 3: %v (texts=%v)", err, tt.Texts())
+	}
+	if a.browser.configURL != p3.URL {
+		t.Fatalf("active configURL = %q, want %q", a.browser.configURL, p3.URL)
+	}
+	if !tt.HasText("动漫专线站") {
+		t.Fatalf("switched profile sites not rendered: %v", tt.Texts())
+	}
+	if len(a.sourceProfiles.VODProfiles) != 4 ||
+		a.sourceProfiles.VODProfiles[0].URL != p1.URL ||
+		a.sourceProfiles.VODProfiles[2].URL != p3.URL ||
+		a.sourceProfiles.VODProfiles[2].Name != "动漫专享" {
+		t.Fatalf("profile order or custom name did not stay stable: %+v", a.sourceProfiles.VODProfiles)
+	}
+
+	// Narrow window (<920px) stacks cleanly without losing any section.
+	narrow := ui.NewTester(a.view, 780, 760)
+	narrow.Frame()
+	for _, want := range []string{"可用站点", "动漫专线站", "片源配置", "网盘原画授权"} {
+		if !narrow.HasText(want) {
+			t.Fatalf("narrow layout missing %q: %v", want, narrow.Texts())
 		}
 	}
 }

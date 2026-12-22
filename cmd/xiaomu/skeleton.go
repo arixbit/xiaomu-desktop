@@ -260,28 +260,15 @@ func detailHeroSynopsisSkeleton(c *ui.Context, pal appPalette) {
 }
 
 func detailSourceChipsSkeleton(c *ui.Context, pal appPalette) {
-	ui.Box(c.Key("detail-sources-skel")).FillWidth().Height(44).Label("正在查找来源…").
+	ui.Box(c.Key("detail-sources-skel")).Width(156).Height(34).Shrink(0).Label("正在查找来源…").
 		Transition(transSkeleton).PassThrough().
 		Draw(func(p *ui.Painter, r ui.Rect) {
-			if r.W <= 0 {
+			if r.W <= 0 || r.H <= 0 {
 				return
 			}
 			sh := skeletonShadesFor(pal, skeletonPulse(p))
-			widths := [3]float32{104, 122, 92}
-			x := r.X
-			for _, w := range widths {
-				if x+w > r.X+r.W {
-					if x == r.X {
-						w = r.W
-					} else {
-						break
-					}
-				}
-				chip := ui.Rect{X: x, Y: r.Y, W: w, H: 32}
-				p.Fill(chip, sh.block, 9)
-				p.Stroke(chip, sh.border, 9, 1)
-				x += w + 8
-			}
+			p.Fill(r, sh.block, 9)
+			p.Stroke(r, sh.border, 9, 1)
 		})
 }
 
@@ -291,12 +278,12 @@ func detailPlaybackSkeleton(c *ui.Context, cols int) {
 		cols = 5
 	}
 	const (
-		tabRowH float32 = 26
-		rowGap  float32 = 14
-		epH     float32 = 38
-		epGap   float32 = 8
+		headH   float32 = 22
+		rowGap  float32 = 13
+		epH     float32 = 40
+		epGap   float32 = 9
 		epRows          = 2
-		totalH          = tabRowH + rowGap + epRows*epH + (epRows-1)*epGap
+		totalH          = headH + rowGap + epRows*epH + (epRows-1)*epGap
 	)
 	ui.Box(c.Key("detail-playback-skel")).FillWidth().Height(totalH).Label("正在加载选集…").
 		Transition(transSkeleton).PassThrough().
@@ -305,12 +292,11 @@ func detailPlaybackSkeleton(c *ui.Context, cols int) {
 				return
 			}
 			sh := skeletonShadesFor(pal, skeletonPulse(p))
-			// Play-line tab placeholders + active underline cue.
-			tab1W := min(float32(64), r.W)
-			drawSkeletonRect(p, ui.Rect{X: r.X, Y: r.Y + 4, W: tab1W, H: 13}, sh.blockStrong, pal, 4)
-			p.Fill(ui.Rect{X: r.X, Y: r.Y + tabRowH - 2.5, W: tab1W, H: 2.5}, sh.blockStrong, 1.5)
-			if r.W >= tab1W+18+76 {
-				drawSkeletonRect(p, ui.Rect{X: r.X + tab1W + 18, Y: r.Y + 4, W: 76, H: 13}, sh.block, pal, 4)
+			// Episodes heading + count placeholders.
+			headW := min(float32(42), r.W)
+			drawSkeletonRect(p, ui.Rect{X: r.X, Y: r.Y + 4, W: headW, H: 14}, sh.blockStrong, pal, 4)
+			if r.W >= headW+10+56 {
+				drawSkeletonRect(p, ui.Rect{X: r.X + headW + 10, Y: r.Y + 5, W: 56, H: 12}, sh.block, pal, 4)
 			}
 
 			// Episode grid placeholders matching detailEpisodeButton geometry.
@@ -318,14 +304,14 @@ func detailPlaybackSkeleton(c *ui.Context, cols int) {
 			if cellW <= 0 {
 				return
 			}
-			gridTop := r.Y + tabRowH + rowGap
+			gridTop := r.Y + headH + rowGap
 			for row := range epRows {
 				y := gridTop + float32(row)*(epH+epGap)
 				for col := range cols {
 					x := r.X + float32(col)*(cellW+epGap)
 					cell := ui.Rect{X: x, Y: y, W: cellW, H: epH}
-					p.Fill(cell, sh.block, 8)
-					p.Stroke(cell, sh.border, 8, 1)
+					p.Fill(cell, sh.block, 9)
+					p.Stroke(cell, sh.border, 9, 1)
 				}
 			}
 		})
@@ -361,7 +347,7 @@ func horizontalTabsSkeleton(c *ui.Context, key string, widths []float32) {
 }
 
 // liveChannelListSkeleton renders a paint-only placeholder matching liveView's
-// 164px group sidebar + responsive 1/2-column 72px channel card list.
+// horizontal editorial index rail + responsive 1-4 column broadcast monitor tiles.
 func liveChannelListSkeleton(c *ui.Context, key, label string) ui.Element {
 	pal := paletteFor(c)
 	return ui.Box(c.Key(key)).Grow(1).FillWidth().MinHeight(0).Clip().
@@ -373,92 +359,75 @@ func liveChannelListSkeleton(c *ui.Context, key, label string) ui.Element {
 			sh := skeletonShadesFor(pal, skeletonPulse(p))
 
 			const (
-				sideW    float32 = 164
-				sidePadR float32 = 10
-				splitGap float32 = 16
-				grpH     float32 = 36
-				grpGap   float32 = 3
-				cardH    float32 = 72
+				railH    float32 = 30
+				railGap  float32 = 14
+				cardH    float32 = 104
 				cardGap  float32 = 10
-				maxRows          = 14
+				maxRows          = 10
 			)
 
-			listX := r.X
 			listW := max(float32(0), r.W-scrollGutter)
-			if r.W >= 420 {
-				groupW := sideW - sidePadR
-				grpRows := min(10, max(1, int(math.Ceil(float64(r.H+grpGap)/float64(grpH+grpGap)))))
-				grpWidths := [5]float32{0.62, 0.48, 0.56, 0.44, 0.52}
-				for i := range grpRows {
-					y := r.Y + float32(i)*(grpH+grpGap)
-					if y >= r.Y+r.H {
-						break
-					}
-					rowRect := ui.Rect{X: r.X, Y: y, W: groupW, H: grpH}
-					if i == 0 {
-						p.Fill(rowRect, sh.block, 9)
-						p.Stroke(rowRect, sh.border, 9, 1)
-					} else {
-						p.Fill(rowRect, sh.cardGlow, 9)
-					}
-					labelW := max(float32(24), (groupW-44)*grpWidths[i%len(grpWidths)])
-					fill := sh.block
-					if i == 0 {
-						fill = sh.blockStrong
-					}
-					drawSkeletonRect(p, ui.Rect{X: r.X + 12, Y: y + (grpH-12)/2, W: labelW, H: 12}, fill, pal, 4)
-					drawSkeletonRect(p, ui.Rect{X: r.X + groupW - 28, Y: y + (grpH-10)/2, W: 18, H: 10}, sh.block, pal, 4)
-				}
-				listX = r.X + sideW + splitGap
-				listW = max(float32(0), r.W-sideW-splitGap-scrollGutter)
-			}
 			if listW <= 0 {
 				return
 			}
 
-			cols := 1
-			if listW+scrollGutter >= liveChannelTwoColumnsAt {
-				cols = 2
+			// Horizontal editorial index rail placeholder.
+			tabWidths := [5]float32{46, 62, 62, 58, 66}
+			tx := r.X
+			for i, tw := range tabWidths {
+				if tx+tw > r.X+listW {
+					break
+				}
+				fill := sh.block
+				if i == 0 {
+					fill = sh.blockStrong
+				}
+				drawSkeletonRect(p, ui.Rect{X: tx, Y: r.Y + 6, W: tw, H: 13}, fill, pal, 4)
+				if i == 0 {
+					p.Fill(ui.Rect{X: tx, Y: r.Y + railH - 3, W: tw, H: 2.5}, sh.blockStrong, 1.5)
+				}
+				tx += tw + 18
 			}
+			p.Fill(ui.Rect{X: r.X, Y: r.Y + railH, W: listW, H: 1}, sh.border, 0)
+
+			gridY := r.Y + railH + railGap
+			gridH := r.Y + r.H - gridY
+			if gridH <= 0 {
+				return
+			}
+			cols := liveChannelColumns(listW+scrollGutter, false)
 			cardW := (listW - float32(cols-1)*cardGap) / float32(cols)
 			if cardW <= 0 {
 				return
 			}
-			rows := min(maxRows, max(1, int(math.Ceil(float64(r.H+cardGap)/float64(cardH+cardGap)))))
+			rows := min(maxRows, max(1, int(math.Ceil(float64(gridH+cardGap)/float64(cardH+cardGap)))))
 			nameFracs := [4]float32{0.58, 0.46, 0.64, 0.52}
-			metaFracs := [4]float32{0.42, 0.50, 0.36, 0.44}
+			metaFracs := [4]float32{0.38, 0.44, 0.34, 0.40}
 
 			for row := range rows {
-				y := r.Y + float32(row)*(cardH+cardGap)
+				y := gridY + float32(row)*(cardH+cardGap)
 				if y >= r.Y+r.H {
 					break
 				}
 				for col := range cols {
-					x := listX + float32(col)*(cardW+cardGap)
+					x := r.X + float32(col)*(cardW+cardGap)
 					card := ui.Rect{X: x, Y: y, W: cardW, H: cardH}
-					p.Fill(card, sh.cardBg, 11)
-					p.Fill(card, sh.cardGlow, 11)
-					p.Stroke(card, sh.border, 11, 1)
+					p.Fill(card, sh.cardBg, 14)
+					p.Fill(card, sh.cardGlow, 14)
+					p.Stroke(card, sh.border, 14, 1)
 
-					// Channel logo placeholder (38x38)
-					logo := ui.Rect{X: x + 12, Y: y + (cardH-38)/2, W: 38, H: 38}
-					drawSkeletonRect(p, logo, sh.block, pal, 8)
-
-					// Favorite star button placeholder (30x30)
-					starX := x + cardW - 12 - 30
-					if starX > logo.X+logo.W+24 {
-						star := ui.Rect{X: starX, Y: y + (cardH-30)/2, W: 30, H: 30}
-						drawSkeletonRect(p, star, sh.block, pal, 8)
+					// Top-left emblem placeholder (40x30) + top-right star dot.
+					drawSkeletonRect(p, ui.Rect{X: x + 13, Y: y + 12, W: 40, H: 30}, sh.block, pal, 8)
+					if cardW >= 120 {
+						drawSkeletonRect(p, ui.Rect{X: x + cardW - 34, Y: y + 14, W: 20, H: 20}, sh.block, pal, 10)
 					}
 
-					// Channel name + EPG/meta lines
-					textX := logo.X + logo.W + 10
-					textMaxW := max(float32(0), starX-10-textX)
-					if textMaxW >= 32 {
+					// Bottom channel title + metadata lines.
+					textMaxW := max(float32(0), cardW-26)
+					if textMaxW >= 40 {
 						idx := (row*cols + col) % len(nameFracs)
-						drawSkeletonRect(p, ui.Rect{X: textX, Y: y + 17, W: textMaxW * nameFracs[idx], H: 13}, sh.blockStrong, pal, 4)
-						drawSkeletonRect(p, ui.Rect{X: textX, Y: y + 36, W: textMaxW * metaFracs[idx], H: 10}, sh.block, pal, 4)
-						drawSkeletonRect(p, ui.Rect{X: textX, Y: y + 51, W: textMaxW * 0.28, H: 9}, sh.block, pal, 4)
+						drawSkeletonRect(p, ui.Rect{X: x + 13, Y: y + cardH - 38, W: textMaxW * nameFracs[idx], H: 14}, sh.blockStrong, pal, 4)
+						drawSkeletonRect(p, ui.Rect{X: x + 13, Y: y + cardH - 19, W: textMaxW * metaFracs[idx], H: 10}, sh.block, pal, 4)
 					}
 				}
 			}

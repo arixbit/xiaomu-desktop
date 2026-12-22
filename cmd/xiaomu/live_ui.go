@@ -9,13 +9,21 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/arixbit/xiaomu-desktop/internal/config"
 	"github.com/arixbit/xiaomu-desktop/internal/iptv"
 	"github.com/egoist/mygo/ui"
 )
 
-const liveChannelTwoColumnsAt = 660
+const (
+	liveChannelTwoColumnsAt   = 440
+	liveChannelThreeColumnsAt = 660
+	liveChannelFourColumnsAt  = 920
+	liveListTwoColumnsAt      = 660
+	liveCoreGroupLimit        = 4
+)
 
 type liveFilterCache struct {
 	ptr        *iptv.Channel
@@ -32,6 +40,7 @@ type liveBrowser struct {
 	importOpen, restore      bool
 	importWasOpen            bool
 	importBackup             bool
+	importName               string
 	importErr                string
 	importJobGen             uint64
 	sources                  []iptv.Source
@@ -64,6 +73,14 @@ type liveBrowser struct {
 	filteredQueryCache       liveFilterCache
 	channelList              ui.ListState
 	channelListCols          int
+	channelListMode          bool // false = 影院磁贴墙, true = 紧凑导视列表
+	regionOpen               bool
+	regionFilter             string
+	spotlightChannel         int
+	spotlightCustom          bool
+	spotlightStream          int
+	spotlightStreamSet       bool
+	epgPreviewOpen           bool
 	panelChannelList         ui.ListState
 	resetLists               bool
 	playingChannel           int
@@ -142,19 +159,41 @@ func (l *liveBrowser) filteredChannels(withQuery bool) []int {
 	if cache.valid && cache.ptr == ptr && cache.length == n && cache.group == l.group && cache.query == query && cache.favVersion == favVer {
 		return cache.indices
 	}
+	var metaGroups map[string]bool
+	if query == "" && l.group == "" {
+		_, _, meta := l.partitionGroups()
+		if len(meta) > 0 {
+			metaGroups = make(map[string]bool, len(meta))
+			for _, mg := range meta {
+				metaGroups[mg] = true
+			}
+		}
+	}
 	indices := make([]int, 0, n)
 	for i, channel := range l.channels {
-		if l.group == liveGroupFavorites {
+		if query != "" {
+			if !strings.Contains(strings.ToLower(channel.Name), query) &&
+				!strings.Contains(strings.ToLower(cleanLiveGroupName(channel.Group)), query) {
+				continue
+			}
+		} else if l.group == liveGroupFavorites {
 			if !l.state.isFavorite(channel.Name) {
 				continue
 			}
-		} else if l.group != "" && channel.Group != l.group {
-			continue
-		}
-		if query != "" && !strings.Contains(strings.ToLower(channel.Name), query) {
+		} else if l.group != "" {
+			if channel.Group != l.group {
+				continue
+			}
+		} else if metaGroups[channel.Group] {
 			continue
 		}
 		indices = append(indices, i)
+	}
+	// If skipping metadata groups emptied the list, fall back to showing all channels.
+	if len(indices) == 0 && len(metaGroups) > 0 && query == "" && l.group == "" {
+		for i := range l.channels {
+			indices = append(indices, i)
+		}
 	}
 	// Float favorited/pinned channels to the top while preserving relative order.
 	if len(l.state.favSet) > 0 && len(indices) > 1 {
@@ -180,6 +219,94 @@ func (l *liveBrowser) filteredChannels(withQuery bool) []int {
 		valid:      true,
 	}
 	return indices
+}
+
+// cleanLiveGroupName strips leading decorative emojis and punctuation often
+// prepended in raw IPTV lists (e.g. "☘️广东频道", "📺央视频道", "🕒更新时间").
+func cleanLiveGroupName(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	rest := s
+	for len(rest) > 0 {
+		r, size := utf8.DecodeRuneInString(rest)
+		if unicode.IsSpace(r) || unicode.IsSymbol(r) || r == '\uFE0F' || r == '\uFE0E' || r == '\u200D' ||
+			r == '·' || r == '•' || r == '-' || r == '|' || r == ':' || r == '：' {
+			rest = rest[size:]
+			continue
+		}
+		break
+	}
+	rest = strings.TrimSpace(rest)
+	if rest == "" {
+		return s
+	}
+	return rest
+}
+
+func (l *liveBrowser) isMetadataGroup(group string) bool {
+	clean := cleanLiveGroupName(group)
+	for _, kw := range []string{"更新时间", "更新日期", "维护说明", "频道说明", "源公告"} {
+		if strings.Contains(clean, kw) {
+			return true
+		}
+	}
+	cnt := l.groupCount(group)
+	if cnt <= 0 || cnt > 2 {
+		return false
+	}
+	for _, ch := range l.channels {
+		if ch.Group != group {
+			continue
+		}
+		if liveChannelDisplayName(ch.Name) != "未命名频道" {
+			return false
+		}
+	}
+	return true
+}
+
+// partitionGroups splits raw playlist groups into inline core tabs, overflow
+// regional/extra groups (shown in the expandable matrix tray), and demoted
+// source-metadata groups (like "更新时间").
+func (l *liveBrowser) partitionGroups() (core, overflow, meta []string) {
+	all := l.groups()
+	if len(all) == 0 {
+		return nil, nil, nil
+	}
+	normal := make([]string, 0, len(all))
+	for _, g := range all {
+		if l.isMetadataGroup(g) {
+			meta = append(meta, g)
+		} else {
+			normal = append(normal, g)
+		}
+	}
+	if len(normal) == 0 {
+		return meta, nil, nil
+	}
+	// Only fold into the overflow tray when there are at least 2 extra groups,
+	// avoiding an awkward "更多 (1)" dropdown on compact playlists.
+	if len(normal) <= liveCoreGroupLimit+1 {
+		return normal, nil, meta
+	}
+	return normal[:liveCoreGroupLimit], normal[liveCoreGroupLimit:], meta
+}
+
+func (l *liveBrowser) visibleChannelTotal() int {
+	_, _, meta := l.partitionGroups()
+	if len(meta) == 0 {
+		return len(l.channels)
+	}
+	metaCount := 0
+	for _, mg := range meta {
+		metaCount += l.groupCount(mg)
+	}
+	if metaCount >= len(l.channels) {
+		return len(l.channels)
+	}
+	return len(l.channels) - metaCount
 }
 
 func liveSourceCacheKey(source iptv.Source) string {
@@ -307,6 +434,8 @@ func (a *app) setActiveLiveEPGCache(key, epgURL string) {
 func (a *app) applyLivePlaylist(index int, channels []iptv.Channel, epgURL string) {
 	a.live.channels, a.live.selectedSource = channels, index
 	a.live.group, a.live.query = "", ""
+	a.live.regionOpen, a.live.regionFilter = false, ""
+	a.live.spotlightCustom, a.live.spotlightStreamSet, a.live.epgPreviewOpen = false, false, false
 	a.live.skeletonSince = time.Time{}
 	a.live.channelList, a.live.panelChannelList = ui.ListState{}, ui.ListState{}
 	if epgURL == "" && index >= 0 && index < len(a.live.sources) {
@@ -328,6 +457,8 @@ func (a *app) setLiveSources(sources []iptv.Source) {
 	a.live.epgErr = ""
 	a.live.diypLoadingKey = ""
 	a.live.group, a.live.query = "", ""
+	a.live.regionOpen, a.live.regionFilter = false, ""
+	a.live.spotlightCustom, a.live.spotlightStreamSet, a.live.epgPreviewOpen = false, false, false
 	a.live.channelList, a.live.panelChannelList = ui.ListState{}, ui.ListState{}
 }
 
@@ -351,6 +482,7 @@ func (a *app) refreshLive(raw string) {
 func (a *app) openLiveDialog() {
 	a.live.importBackup = false
 	a.live.input = a.live.url
+	a.live.importName = a.profileNameForURL(true, a.live.url)
 	a.live.importErr = ""
 	a.live.importJobGen = 0
 	a.live.importOpen = true
@@ -361,8 +493,9 @@ func (a *app) loadLiveImport(raw string, switchToLive bool) {
 }
 
 func (a *app) loadLiveImportFromDialog(raw string) {
+	name := strings.TrimSpace(a.live.importName)
 	if a.live.importBackup {
-		if err := a.saveSourceProfile(true, sourceProfile{URL: raw}); err != nil {
+		if err := a.saveSourceProfile(true, sourceProfile{Name: name, URL: raw}); err != nil {
 			a.live.importErr = err.Error()
 			return
 		}
@@ -397,7 +530,11 @@ func (a *app) loadLiveImportMode(raw string, switchToLive, fromDialog bool) {
 			if fromDialog {
 				a.live.importJobGen = 0
 			}
-			a.applyLiveImport(raw, doc.Lives, switchToLive)
+			savedName := ""
+			if fromDialog {
+				savedName = a.live.importName
+			}
+			a.applyLiveImportWithName(raw, savedName, doc.Lives, switchToLive)
 		}}, nil
 	}, func(err error) {
 		if fromDialog {
@@ -420,6 +557,10 @@ func (a *app) loadLiveImportMode(raw string, switchToLive, fromDialog bool) {
 // applyLiveImport makes a channel list the live source. A list imported on its
 // own takes priority over the lives of the film library.
 func (a *app) applyLiveImport(raw string, sources []iptv.Source, switchToLive bool) {
+	a.applyLiveImportWithName(raw, "", sources, switchToLive)
+}
+
+func (a *app) applyLiveImportWithName(raw, name string, sources []iptv.Source, switchToLive bool) {
 	a.setLiveImport(raw, sources)
 	if switchToLive {
 		a.switchTab(routeLive)
@@ -427,7 +568,7 @@ func (a *app) applyLiveImport(raw string, sources []iptv.Source, switchToLive bo
 		a.setNotice("直播源已刷新")
 	}
 	if a.persist {
-		if err := a.saveLiveSource(raw); err != nil {
+		if err := a.saveLiveSourceWithName(raw, name); err != nil {
 			msg := "保存直播地址失败：" + err.Error()
 			if !switchToLive {
 				a.setBackgroundError(msg)
@@ -620,54 +761,54 @@ func (a *app) startLiveChannel(index, streamIndex, attempts int) bool {
 	return false
 }
 
-// liveGroupRow renders a live channel group item in the left sidebar, matching
-// the player channel panel's coral selection styling.
-func liveGroupRow(c *ui.Context, key, label, a11yLabel string, count int, selected bool, icon *ui.SVG, iconColor ui.Color) ui.Element {
+// liveIndexTab renders a borderless editorial underline tab with a subtle
+// numeric count and spring-gliding coral indicator.
+func liveIndexTab(c *ui.Context, key, label, a11yLabel string, count int, selected bool, icon *ui.SVG, iconColor ui.Color) ui.Element {
 	p := paletteFor(c)
 	if a11yLabel == "" {
 		a11yLabel = label
 	}
-	row := ui.Row(c.Key(key)).FillWidth().Height(36).Padding(0, 10, 0, 12).Gap(7).Radius(9).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(a11yLabel)
-	targetBg := ui.Transparent
-	targetBorder := ui.Transparent
-	targetFg := p.textMuted
-	countColor := p.textFaint
+	btn := ui.ButtonBase(c.Key(key)).Padding(4, 2, 0, 2).Cursor(ui.CursorPointer).Label(a11yLabel)
+	fgTarget := p.textMuted
+	cntTarget := p.textFaint
 	if selected {
-		targetBg = p.accentSoft
-		targetBorder = p.accentBorder
-		targetFg = p.text
-		countColor = p.accentLightText
-	} else if row.Hovered() {
-		targetBg = p.surfaceHover
-		targetFg = p.text
+		fgTarget = p.text
+		cntTarget = p.accentLightText
+	} else if btn.Hovered() {
+		fgTarget = p.text
+		cntTarget = p.textMuted
 	}
-	fg := animateButtonChrome(row, "lgrp", targetBg, targetBorder, targetFg)
-	animCount := row.AnimateColor("lgrp-cnt", countColor, animColor)
-	applyPressPose(row)
-	row.Children(func() {
-		if selected {
-			ui.Box(c.Key("lgrp-ind-" + key)).Absolute().Left(4).Top(8).Bottom(8).Width(3).Radius(2).
-				Background(p.accent).Transition(transMatchIndicator(liveGroupIndicatorMatch{}, true)).PassThrough()
-		}
-		if icon != nil {
-			ui.Icon(c, icon).Size(12, 12).TextColor(iconColor).PassThrough()
-		}
-		text := ui.Text(c, label).FontSize(13).SingleLine().TextColor(fg).Grow(1).MinWidth(0).PassThrough()
-		if selected {
-			text.Bold()
-		}
-		if count >= 0 {
-			ui.Text(c, fmt.Sprintf("%d", count)).FontSize(11.5).FontFeatures("tnum").TextColor(animCount).
-				SingleLine().ContentTransition(ctNumeric).PassThrough()
-		}
+	fg := btn.AnimateColor("lit-fg", fgTarget, animColor)
+	animCnt := btn.AnimateColor("lit-cnt", cntTarget, animColor)
+	btn.Children(func() {
+		ui.Column(c).Gap(7).AlignItems(ui.Center).PassThrough().Children(func() {
+			ui.Row(c).Gap(5).AlignItems(ui.Center).PassThrough().Children(func() {
+				if icon != nil {
+					ui.Icon(c, icon).Size(12, 12).TextColor(iconColor).PassThrough()
+				}
+				t := ui.Text(c, label).FontSize(13.5).TextColor(fg).SingleLine().PassThrough()
+				if selected {
+					t.Bold()
+				}
+				if count >= 0 {
+					ui.Text(c, fmt.Sprintf("%d", count)).FontSize(10.5).FontFeatures("tnum").
+						TextColor(animCnt).SingleLine().ContentTransition(ctNumeric).PassThrough()
+				}
+			})
+			ui.Box(c).FillWidth().Height(2.5).PassThrough().Children(func() {
+				if selected {
+					ui.Box(c.Key("lit-bar-" + key)).Fill().Radius(1.5).Background(p.accent).
+						Transition(transMatchIndicator(liveGroupIndicatorMatch{}, false)).PassThrough()
+				}
+			})
+		})
 	})
-	return row
+	return applyPressPose(btn)
 }
 
 func liveChannelMeta(channel iptv.Channel, selectedGroup string) string {
-	group := strings.TrimSpace(channel.Group)
-	if group != "" && group == strings.TrimSpace(selectedGroup) {
+	group := cleanLiveGroupName(channel.Group)
+	if group != "" && (group == cleanLiveGroupName(selectedGroup) || strings.TrimSpace(channel.Group) == strings.TrimSpace(selectedGroup)) {
 		group = ""
 	}
 	streamCount := len(channel.Streams)
@@ -691,75 +832,215 @@ func liveChannelDisplayName(name string) string {
 	return name
 }
 
-func (a *app) liveChannelCard(c *ui.Context, index int, isLast bool) {
+func liveChannelColumns(listWidth float32, listMode bool) int {
+	if listMode {
+		if listWidth >= liveListTwoColumnsAt {
+			return 2
+		}
+		return 1
+	}
+	switch {
+	case listWidth >= liveChannelFourColumnsAt:
+		return 4
+	case listWidth >= liveChannelThreeColumnsAt:
+		return 3
+	case listWidth >= liveChannelTwoColumnsAt:
+		return 2
+	default:
+		return 1
+	}
+}
+
+// liveChannelFavoriteButton renders a low-noise borderless star toggle.
+func (a *app) liveChannelFavoriteButton(c *ui.Context, index int, channel iptv.Channel, displayName string, parentHovered bool) {
+	p := paletteFor(c)
+	fav := a.live.state.isFavorite(channel.Name)
+	starIcon := iconStarOutline
+	starLabel := "收藏 " + displayName
+	starBg := ui.Transparent
+	starFg := ui.RGBA(168, 176, 198, 0.36)
+	if parentHovered {
+		starFg = p.textMuted
+	}
+	if fav {
+		starIcon = iconStarFilled
+		starLabel = "取消收藏 " + channel.Name
+		starFg = p.gold
+	}
+	starBtn := ui.ButtonBase(c.Key(fmt.Sprintf("live-fav-%d", index))).Size(28, 28).Radius(14).Center().
+		Cursor(ui.CursorPointer).Label(starLabel).Tooltip(starLabel)
+	if starBtn.Hovered() {
+		if fav {
+			starBg = p.goldSoft
+		} else {
+			starBg = p.surfaceHover
+			starFg = p.text
+		}
+	}
+	animStarFg := animateButtonChrome(starBtn, "lfav", starBg, ui.Transparent, starFg)
+	applyPressPose(starBtn)
+	starBtn.Children(func() {
+		ui.Icon(c, starIcon).Size(14, 14).TextColor(animStarFg).ContentTransition(ctIcon).PassThrough()
+	})
+	if starBtn.Clicked() {
+		a.toggleLiveChannelFavorite(channel)
+	}
+}
+
+// liveChannelTile renders a luminous broadcast monitor tile with per-channel
+// ambient tinting, real station logo (or studio monogram), and borderless star.
+func (a *app) liveChannelTile(c *ui.Context, index int, isLast bool) {
 	live := &a.live
 	channel := live.channels[index]
 	displayName := liveChannelDisplayName(channel.Name)
 	p := paletteFor(c)
-	fav := live.state.isFavorite(channel.Name)
+	tone := liveChannelTone(channel.Name)
+	curEPG, _ := a.channelEPGCurrent(channel)
 
-	card := ui.Row(c).Key(fmt.Sprintf("live-channel-%d", index)).Grow(1).MinWidth(0).Height(72).
-		Padding(10, 12).Gap(10).AlignItems(ui.Center)
-	applyInteractiveSurface(card, p, 11, card.Hovered())
-	if isLast {
-		card.Border(1, card.AnimateColor("lcard-last-bd", p.accentBorder, animColor))
+	tileH := float32(104)
+	if curEPG != nil {
+		tileH = 110
 	}
+	card := ui.Box(c).Key(fmt.Sprintf("live-channel-%d", index)).Grow(1).MinWidth(0).Height(tileH).Radius(14).Clip()
+	hovered := card.Hovered()
+	glowAlpha := float32(0.20)
+	borderTarget := p.border
+	shadow := ui.RGBA(0, 0, 0, 0.22)
+	if hovered {
+		glowAlpha = 0.28
+		borderTarget = ui.RGBA(255, 255, 255, 0.20)
+		shadow = ui.RGBA(0, 0, 0, 0.34)
+	}
+	if isLast {
+		borderTarget = p.accentBorder
+	}
+	card.LinearGradient(liveCardAmbientGradient(tone, glowAlpha, p.reduceTransparency)).
+		Border(1, card.AnimateColor("ltile-bd", borderTarget, animColor)).
+		Shadow(0, 8, 22, 0, shadow)
+
 	card.Children(func() {
-		mainArea := ui.Row(c).Grow(1).MinWidth(0).FillHeight().Gap(10).AlignItems(ui.Center).
+		if isLast {
+			ui.Box(c).Absolute().Left(14).Right(14).Bottom(0).Height(2).Radius(1).
+				Background(p.accent).PassThrough()
+		}
+		mainArea := ui.Column(c).Fill().Padding(12, 13, 11, 13).Justify(ui.SpaceBetween).
 			Cursor(ui.CursorPointer).Label("播放 " + displayName)
 		applyPressPose(mainArea)
 		mainArea.Children(func() {
-			a.renderChannelLogo(c, channel, 38)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				nameText := ui.Text(c, displayName).FontSize(13.5).Bold().TextColor(p.text).SingleLine()
-				if displayName != channel.Name {
-					nameText.Tooltip(channel.Name)
+			// Top row: station logo/emblem on left (right corner reserved for star button).
+			ui.Row(c).FillWidth().Padding(0, 34, 0, 0).Gap(8).AlignItems(ui.Center).PassThrough().Children(func() {
+				a.renderChannelEmblem(c, channel, 40, 30, 8)
+				ui.Spacer(c)
+				if curEPG != nil && len(channel.Streams) > 0 {
+					ui.Text(c, fmt.Sprintf("%d 源", len(channel.Streams))).Padding(2, 6).Radius(6).
+						FontSize(10).FontFeatures("tnum").TextColor(p.textFaint).
+						Background(ui.RGBA(255, 255, 255, 0.05)).SingleLine().PassThrough()
 				}
-				if cur, _ := a.channelEPGCurrent(channel); cur != nil {
-					dotColor := p.success
-					if isLast {
-						dotColor = p.accent
-					}
-					ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() {
-						ui.Box(c).Size(5, 5).Radius(3).Background(dotColor).PassThrough()
-						ui.Text(c, "正在播出："+cur.Title).FontSize(11.5).TextColor(p.textMuted).SingleLine().Grow(1).MinWidth(0)
+			})
+
+			// Bottom row: channel title + EPG/meta + hover coral play cue.
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.End).PassThrough().Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Gap(3).PassThrough().Children(func() {
+					ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).PassThrough().Children(func() {
+						nameText := ui.Text(c, displayName).FontSize(14).Bold().TextColor(p.text).SingleLine().PassThrough()
+						if displayName != channel.Name {
+							nameText.Tooltip(channel.Name)
+						}
+						if isLast {
+							ui.Box(c).Size(6, 6).Radius(3).Background(p.accent).PassThrough()
+						}
 					})
-				}
-				if meta := liveChannelMeta(channel, live.group); meta != "" {
-					ui.Text(c, meta).FontSize(10.5).TextColor(p.textFaint).SingleLine()
+					if curEPG != nil {
+						dotColor := p.success
+						if isLast {
+							dotColor = p.accent
+						}
+						ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).PassThrough().Children(func() {
+							ui.Box(c).Size(5, 5).Radius(3).Background(dotColor).PassThrough()
+							ui.Text(c, "正在播出："+curEPG.Title).FontSize(11.5).TextColor(p.textMuted).SingleLine().Grow(1).MinWidth(0).PassThrough()
+						})
+					} else if meta := liveChannelMeta(channel, live.group); meta != "" {
+						ui.Text(c, meta).FontSize(11).TextColor(p.textFaint).SingleLine().PassThrough()
+					}
+				})
+				if hovered {
+					ui.Box(c).Size(26, 26).Radius(13).Background(p.accent).Center().
+						Shadow(0, 4, 12, 0, ui.RGBA(255, 90, 64, 0.42)).PassThrough().Children(func() {
+						ui.Icon(c, iconPlay).Size(10, 10).TextColor(p.accentText).PassThrough()
+					})
 				}
 			})
 		})
 		if mainArea.Clicked() {
 			a.playLiveChannel(index, 0)
 		}
-		starIcon := iconStarOutline
-		starLabel := "收藏 " + displayName
-		starBg := p.surfaceSubtle
-		starBorder := p.border
-		starFg := p.textMuted
-		if fav {
-			starIcon = iconStarFilled
-			starLabel = "取消收藏 " + channel.Name
-			starBg = p.goldSoft
-			starBorder = p.goldBorder
-			starFg = p.gold
-		}
-		starBtn := ui.ButtonBase(c.Key(fmt.Sprintf("live-fav-%d", index))).Size(30, 30).Radius(8).Center().
-			Cursor(ui.CursorPointer).Label(starLabel).Tooltip(starLabel)
-		if !fav && starBtn.Hovered() {
-			starBg = p.surfaceHover
-			starBorder = p.borderControl
-			starFg = p.text
-		}
-		animStarFg := animateButtonChrome(starBtn, "lfav", starBg, starBorder, starFg)
-		applyPressPose(starBtn)
-		starBtn.Children(func() {
-			ui.Icon(c, starIcon).Size(14, 14).TextColor(animStarFg).ContentTransition(ctIcon).PassThrough()
+
+		// Floating top-right borderless favorite star button.
+		ui.Box(c).Absolute().Top(10).Right(10).Children(func() {
+			a.liveChannelFavoriteButton(c, index, channel, displayName, hovered)
 		})
-		if starBtn.Clicked() {
-			a.toggleLiveChannelFavorite(channel)
+	})
+}
+
+// liveChannelListRow renders a compact, borderless editorial channel guide row.
+func (a *app) liveChannelListRow(c *ui.Context, pos, index int, isLast bool) {
+	live := &a.live
+	channel := live.channels[index]
+	displayName := liveChannelDisplayName(channel.Name)
+	p := paletteFor(c)
+	curEPG, _ := a.channelEPGCurrent(channel)
+
+	row := ui.Row(c).Key(fmt.Sprintf("live-channel-%d", index)).Grow(1).MinWidth(0).Height(54).
+		Padding(0, 10).Gap(10).Radius(11).AlignItems(ui.Center)
+	hovered := row.Hovered()
+	bgTarget := ui.Transparent
+	bdTarget := ui.RGBA(255, 255, 255, 0.05)
+	if isLast {
+		bgTarget = ui.RGBA(255, 90, 64, 0.09)
+		bdTarget = p.accentBorder
+	} else if hovered {
+		bgTarget = p.surfaceHover
+		bdTarget = p.border
+	}
+	row.Background(row.AnimateColor("lrow-bg", bgTarget, animColor)).
+		Border(1, row.AnimateColor("lrow-bd", bdTarget, animColor))
+
+	row.Children(func() {
+		mainArea := ui.Row(c).Grow(1).MinWidth(0).FillHeight().Gap(10).AlignItems(ui.Center).
+			Cursor(ui.CursorPointer).Label("播放 " + displayName)
+		applyPressPose(mainArea)
+		mainArea.Children(func() {
+			ui.Text(c, fmt.Sprintf("%02d", pos+1)).Width(22).FontSize(11).FontFeatures("tnum").
+				TextColor(p.textFaint).SingleLine().PassThrough()
+			a.renderChannelEmblem(c, channel, 34, 24, 6)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).PassThrough().Children(func() {
+				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).PassThrough().Children(func() {
+					nameText := ui.Text(c, displayName).FontSize(13.5).Bold().TextColor(p.text).SingleLine().PassThrough()
+					if displayName != channel.Name {
+						nameText.Tooltip(channel.Name)
+					}
+					if isLast {
+						ui.Box(c).Size(6, 6).Radius(3).Background(p.accent).PassThrough()
+					}
+				})
+				if curEPG != nil {
+					ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).PassThrough().Children(func() {
+						ui.Box(c).Size(5, 5).Radius(3).Background(p.success).PassThrough()
+						ui.Text(c, "正在播出："+curEPG.Title).FontSize(11).TextColor(p.textMuted).SingleLine().Grow(1).MinWidth(0).PassThrough()
+					})
+				} else if meta := liveChannelMeta(channel, live.group); meta != "" {
+					ui.Text(c, meta).FontSize(11).TextColor(p.textFaint).SingleLine().PassThrough()
+				}
+			})
+			if curEPG != nil && len(channel.Streams) > 0 {
+				ui.Text(c, fmt.Sprintf("%d 源", len(channel.Streams))).FontSize(11).FontFeatures("tnum").
+					TextColor(p.textFaint).SingleLine().PassThrough()
+			}
+		})
+		if mainArea.Clicked() {
+			a.playLiveChannel(index, 0)
 		}
+		a.liveChannelFavoriteButton(c, index, channel, displayName, hovered)
 	})
 }
 
@@ -771,9 +1052,372 @@ func (a *app) liveLoadingPlaceholder(c *ui.Context) {
 	}
 }
 
-func (a *app) liveView(c *ui.Context) {
+func (a *app) liveHeader(c *ui.Context, showSources, showSearch, showCount, showLoading bool) {
 	live := &a.live
 	p := paletteFor(c)
+	ui.Row(c.Key("live-header")).FillWidth().Height(36).Padding(0, scrollGutter, 0, 0).Gap(12).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, "电视直播").FontSize(20).Bold().TextColor(p.text).SingleLine()
+
+		if showSources {
+			ui.ScrollHorizontal(c).Grow(1).MinWidth(0).Gap(16).Scrollbars(false).Children(func() {
+				for i, source := range live.sources {
+					if underlineTab(c, "live-source", fmt.Sprintf("live-source-%d", i), source.Name, i == live.selectedSource).Clicked() {
+						a.loadLiveSource(i)
+					}
+				}
+			})
+		} else {
+			if len(live.sources) == 1 && len(live.channels) > 0 {
+				srcName := strings.TrimSpace(live.sources[0].Name)
+				if srcName == "" {
+					srcName = "默认频道表"
+				}
+				chip := ui.ButtonBase(c.Key("live-source-pill")).Height(26).Padding(0, 10).Gap(6).Radius(13).
+					AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("管理当前直播源").Tooltip("点击更换直播源")
+				bg, bd, fg := p.surfaceSubtle, p.border, p.textMuted
+				if chip.Hovered() {
+					bg, bd, fg = p.surfaceHover, p.borderControl, p.text
+				}
+				animFg := animateButtonChrome(chip, "lsrcp", bg, bd, fg)
+				applyPressPose(chip)
+				chip.Children(func() {
+					ui.Box(c).Size(6, 6).Radius(3).Background(p.success).PassThrough()
+					ui.Text(c, fmt.Sprintf("%s · %d 台", srcName, live.visibleChannelTotal())).FontSize(11.5).FontFeatures("tnum").
+						TextColor(animFg).SingleLine().ContentTransition(ctNumeric).PassThrough()
+				})
+				if chip.Clicked() {
+					a.openLiveDialog()
+				}
+			}
+			ui.Spacer(c)
+		}
+
+		if showSearch {
+			sf := ui.SearchField(c, &live.query).Label("频道搜索").Placeholder("搜索频道或分组…").Width(244).Radius(17)
+			sfBorder := p.borderControl
+			if sf.Hovered() {
+				sfBorder = ui.RGBA(255, 255, 255, 0.22)
+			}
+			sf.Border(1, sf.AnimateColor("live-sf-bd", sfBorder, animColor))
+			if p.reduceTransparency {
+				sf.Background(p.surface)
+			} else {
+				sf.Material(p.searchMat).Shadow(0, 6, 16, 0, ui.RGBA(0, 0, 0, 0.20))
+			}
+			if sf.Changed() {
+				live.regionOpen = false
+				live.epgPreviewOpen = false
+				live.channelList = ui.ListState{}
+			}
+		} else if showCount {
+			countText := fmt.Sprintf("共 %d 个频道", len(live.channels))
+			if len(live.sources) > 1 {
+				countText = fmt.Sprintf("共 %d 个频道 · %d 个直播来源", len(live.channels), len(live.sources))
+			}
+			ui.Text(c, countText).FontSize(listSummaryFontSize).FontFeatures("tnum").TextColor(p.textFaint).SingleLine().ContentTransition(ctNumeric)
+		} else if showLoading {
+			ui.Text(c, "正在读取频道…").FontSize(listSummaryFontSize).TextColor(p.textFaint).SingleLine()
+		}
+
+		// Quiet round utility actions: refresh & import/replace source.
+		if len(live.channels) > 0 {
+			refreshBtn := ui.ButtonBase(c.Key("live-hdr-refresh")).Size(32, 32).Radius(16).Center().
+				Cursor(ui.CursorPointer).Label("刷新频道表").Tooltip("刷新频道表").Disabled(a.running(jobLive))
+			rBg, rBd, rFg := p.surfaceSubtle, p.border, p.textMuted
+			if refreshBtn.Hovered() {
+				rBg, rBd, rFg = p.surfaceHover, p.borderControl, p.text
+			}
+			animRFg := animateButtonChrome(refreshBtn, "lref", rBg, rBd, rFg)
+			applyPressPose(refreshBtn)
+			refreshBtn.Children(func() {
+				ui.Icon(c, iconRefresh).Size(14, 14).TextColor(animRFg).PassThrough()
+			})
+			if refreshBtn.Clicked() {
+				if live.url != "" {
+					a.refreshLive(live.url)
+				} else if live.selectedSource >= 0 && live.selectedSource < len(live.sources) {
+					key := liveSourceCacheKey(live.sources[live.selectedSource])
+					if key != "" && a.library.liveChannels != nil {
+						delete(a.library.liveChannels, key)
+					}
+					a.loadLiveSource(live.selectedSource)
+				}
+			}
+		}
+
+		addBtn := ui.ButtonBase(c.Key("live-hdr-add")).Size(32, 32).Radius(16).Center().
+			Cursor(ui.CursorPointer).Label("更换直播源").Tooltip("更换或导入直播源")
+		aBg, aBd, aFg := p.surfaceSubtle, p.border, p.textMuted
+		if addBtn.Hovered() {
+			aBg, aBd, aFg = p.surfaceHover, p.borderControl, p.text
+		}
+		animAFg := animateButtonChrome(addBtn, "ladd", aBg, aBd, aFg)
+		applyPressPose(addBtn)
+		addBtn.Children(func() {
+			ui.Icon(c, iconPlus).Size(14, 14).TextColor(animAFg).PassThrough()
+		})
+		if addBtn.Clicked() {
+			a.openLiveDialog()
+		}
+	})
+}
+
+func (a *app) liveIndexRail(c *ui.Context, contentWidth float32, coreGroups, overflowGroups, metaGroups []string, hasFavs bool, visibleCount int) {
+	live := &a.live
+	p := paletteFor(c)
+	searching := strings.TrimSpace(live.query) != ""
+
+	// Check if the currently active group lives in overflow/meta so we pin it inline.
+	var pinnedExtra string
+	if live.group != "" && live.group != liveGroupFavorites {
+		inCore := false
+		for _, cg := range coreGroups {
+			if cg == live.group {
+				inCore = true
+				break
+			}
+		}
+		if !inCore {
+			pinnedExtra = live.group
+		}
+	}
+
+	ui.Column(c.Key("live-index-rail")).FillWidth().Padding(0, scrollGutter, 0, 0).Gap(10).Children(func() {
+		ui.Column(c).FillWidth().Gap(0).Children(func() {
+			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
+				ui.ScrollHorizontal(c).Grow(1).MinWidth(0).Gap(18).Scrollbars(false).Children(func() {
+					if liveIndexTab(c, "grp-all", "全部", "全部频道", live.visibleChannelTotal(), !searching && live.group == "", nil, ui.Transparent).Clicked() {
+						live.group = ""
+						live.query = ""
+						live.regionOpen = false
+						live.channelList, live.panelChannelList = ui.ListState{}, ui.ListState{}
+					}
+					if hasFavs {
+						if liveIndexTab(c, "grp-fav", "收藏", "收藏频道", live.favoriteCount(), !searching && live.group == liveGroupFavorites, iconStarFilled, p.gold).Clicked() {
+							live.group = liveGroupFavorites
+							live.query = ""
+							live.regionOpen = false
+							live.channelList, live.panelChannelList = ui.ListState{}, ui.ListState{}
+						}
+					}
+					for _, group := range coreGroups {
+						clean := cleanLiveGroupName(group)
+						if liveIndexTab(c, "grp-"+group, clean, clean, live.groupCount(group), !searching && live.group == group, nil, ui.Transparent).Clicked() {
+							live.group = group
+							live.query = ""
+							live.regionOpen = false
+							live.channelList, live.panelChannelList = ui.ListState{}, ui.ListState{}
+						}
+					}
+					if pinnedExtra != "" {
+						clean := cleanLiveGroupName(pinnedExtra)
+						if liveIndexTab(c, "grp-pin-"+pinnedExtra, clean, clean, live.groupCount(pinnedExtra), !searching && live.group == pinnedExtra, nil, ui.Transparent).Clicked() {
+							live.regionOpen = false
+						}
+					}
+					if len(overflowGroups) > 0 {
+						moreBtn := ui.ButtonBase(c.Key("grp-more")).Padding(4, 2, 0, 2).Cursor(ui.CursorPointer).Label("地方与更多分组")
+						mFg := p.textMuted
+						if live.regionOpen || moreBtn.Hovered() {
+							mFg = p.text
+						}
+						animMFg := moreBtn.AnimateColor("lmore-fg", mFg, animColor)
+						moreBtn.Children(func() {
+							ui.Column(c).Gap(7).AlignItems(ui.Center).PassThrough().Children(func() {
+								ui.Row(c).Gap(4).AlignItems(ui.Center).PassThrough().Children(func() {
+									ui.Text(c, "地方与更多").FontSize(13.5).TextColor(animMFg).SingleLine().PassThrough()
+									ui.Text(c, fmt.Sprintf("%d", len(overflowGroups))).FontSize(10.5).FontFeatures("tnum").
+										TextColor(p.textFaint).SingleLine().PassThrough()
+									chev := ui.Icon(c.Key("lmore-chev"), iconChevronDown).Size(12, 12).TextColor(animMFg).PassThrough()
+									if live.regionOpen {
+										chev.AnimatePose(ui.Pose{Rotate: 180}, animSnap)
+									} else {
+										chev.AnimatePose(ui.Pose{}, animSnap)
+									}
+								})
+								ui.Box(c).FillWidth().Height(2.5).PassThrough()
+							})
+						})
+						applyPressPose(moreBtn)
+						if moreBtn.Clicked() {
+							live.regionOpen = !live.regionOpen
+							if live.regionOpen {
+								live.regionFilter = ""
+							}
+						}
+					}
+				})
+
+				// Right side: concise context caption + Tile/List view mode toggle.
+				ui.Row(c).Gap(10).AlignItems(ui.Center).Padding(0, 0, 5, 0).Children(func() {
+					if contentWidth >= 560 {
+						caption := "收藏自动置顶"
+						switch {
+						case searching:
+							caption = fmt.Sprintf("匹配 %d 个频道", visibleCount)
+						case live.group == liveGroupFavorites:
+							caption = fmt.Sprintf("%d 个收藏频道", visibleCount)
+						case live.group != "":
+							caption = fmt.Sprintf("%s · %d 台", cleanLiveGroupName(live.group), visibleCount)
+						}
+						ui.Text(c, caption).FontSize(11.5).FontFeatures("tnum").TextColor(p.textFaint).SingleLine()
+					}
+
+					toggle := ui.Row(c.Key("live-view-toggle")).Padding(2).Gap(2).Radius(8).
+						Background(p.surfaceSubtle).Border(1, p.border).AlignItems(ui.Center)
+					toggle.Children(func() {
+						for _, mode := range []struct {
+							key      string
+							label    string
+							icon     *ui.SVG
+							listMode bool
+						}{
+							{"live-mode-tiles", "影院磁贴视图", iconViewGrid, false},
+							{"live-mode-list", "紧凑导视列表", iconViewList, true},
+						} {
+							active := live.channelListMode == mode.listMode
+							vb := ui.ButtonBase(c.Key(mode.key)).Size(26, 22).Radius(6).Center().
+								Cursor(ui.CursorPointer).Label(mode.label).Tooltip(mode.label)
+							vBg, vFg := ui.Transparent, p.textFaint
+							if active {
+								vBg, vFg = p.surfaceSelected, p.text
+							} else if vb.Hovered() {
+								vFg = p.text
+							}
+							vb.Background(vb.AnimateColor("lvm-bg", vBg, animColor))
+							animVFg := vb.AnimateColor("lvm-fg", vFg, animColor)
+							vb.Children(func() {
+								ui.Icon(c, mode.icon).Size(12, 12).TextColor(animVFg).PassThrough()
+							})
+							if vb.Clicked() && live.channelListMode != mode.listMode {
+								live.channelListMode = mode.listMode
+								live.channelList = ui.ListState{}
+							}
+						}
+					})
+				})
+			})
+			ui.Box(c).FillWidth().Height(1).Background(p.divider).PassThrough()
+		})
+
+		if live.regionOpen && len(overflowGroups) > 0 {
+			a.liveRegionTray(c, contentWidth, overflowGroups, metaGroups)
+		}
+	})
+}
+
+func (a *app) liveRegionTray(c *ui.Context, contentWidth float32, overflowGroups, metaGroups []string) {
+	live := &a.live
+	p := paletteFor(c)
+	tray := ui.Column(c.Key("live-region-tray")).FillWidth().Padding(12, 14).Gap(10).Radius(14).
+		Background(ui.RGBA(11, 15, 28, 0.78)).Border(1, p.borderControl).
+		Shadow(0, 14, 34, 0, ui.RGBA(0, 0, 0, 0.42)).Transition(transInlineReveal)
+
+	q := strings.ToLower(strings.TrimSpace(live.regionFilter))
+	filtered := make([]string, 0, len(overflowGroups))
+	for _, g := range overflowGroups {
+		if q == "" || strings.Contains(strings.ToLower(cleanLiveGroupName(g)), q) || strings.Contains(strings.ToLower(g), q) {
+			filtered = append(filtered, g)
+		}
+	}
+
+	cols := 4
+	switch {
+	case contentWidth >= 880:
+		cols = 5
+	case contentWidth >= 660:
+		cols = 4
+	case contentWidth >= 460:
+		cols = 3
+	default:
+		cols = 2
+	}
+
+	tray.Children(func() {
+		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "地方频道与更多分组").FontSize(12).Bold().TextColor(p.textMuted).SingleLine()
+			ui.Spacer(c)
+			if len(overflowGroups) > 8 {
+				rf := ui.SearchField(c, &live.regionFilter).Label("筛选分组").Placeholder("筛选地区或分组…").Width(176).Height(28).Radius(14)
+				rf.Border(1, p.border).Background(p.surfaceSubtle)
+			}
+		})
+
+		if len(filtered) == 0 {
+			ui.Text(c, "没有匹配的地区分组").FontSize(12).TextColor(p.textFaint).Padding(8, 0)
+		} else {
+			ui.Scroll(c).FillWidth().MaxHeight(196).Gap(6).ScrollbarStyle(appScrollbar).Children(func() {
+				for start := 0; start < len(filtered); start += cols {
+					ui.Row(c).FillWidth().Gap(6).Children(func() {
+						for col := 0; col < cols; col++ {
+							pos := start + col
+							if pos >= len(filtered) {
+								ui.Box(c).Grow(1).MinWidth(0)
+								continue
+							}
+							g := filtered[pos]
+							clean := cleanLiveGroupName(g)
+							selected := live.group == g
+							cell := ui.ButtonBase(c.Key("reg-"+g)).Grow(1).MinWidth(0).Height(32).Padding(0, 10).Gap(6).Radius(8).
+								AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(clean)
+							cBg, cBd, cFg := ui.RGBA(255, 255, 255, 0.04), ui.Transparent, p.textMuted
+							cntFg := p.textFaint
+							if selected {
+								cBg, cBd, cFg = p.accentSoft, p.accentBorder, p.text
+								cntFg = p.accentLightText
+							} else if cell.Hovered() {
+								cBg, cFg = p.surfaceHover, p.text
+							}
+							animFg := animateButtonChrome(cell, "lreg", cBg, cBd, cFg)
+							animCnt := cell.AnimateColor("lreg-cnt", cntFg, animColor)
+							applyPressPose(cell)
+							cell.Children(func() {
+								ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).PassThrough().Children(func() {
+									t := ui.Text(c, clean).FontSize(12.5).TextColor(animFg).SingleLine().Grow(1).MinWidth(0).PassThrough()
+									if selected {
+										t.Bold()
+									}
+									ui.Text(c, fmt.Sprintf("%d", live.groupCount(g))).FontSize(11).FontFeatures("tnum").
+										TextColor(animCnt).SingleLine().PassThrough()
+								})
+							})
+							if cell.Clicked() {
+								live.group = g
+								live.query = ""
+								live.regionOpen = false
+								live.channelList, live.panelChannelList = ui.ListState{}, ui.ListState{}
+							}
+						}
+					})
+				}
+			})
+		}
+
+		if len(metaGroups) > 0 {
+			ui.Row(c).FillWidth().Padding(8, 0, 0, 0).Gap(8).AlignItems(ui.Center).Children(func() {
+				names := make([]string, len(metaGroups))
+				for i, mg := range metaGroups {
+					names[i] = cleanLiveGroupName(mg)
+				}
+				ui.Text(c, "已自动折叠源信息分组："+strings.Join(names, "、")).FontSize(11).TextColor(p.textFaint).SingleLine().Grow(1).MinWidth(0)
+				viewMeta := ui.ButtonBase(c.Key("reg-view-meta")).Padding(2, 8).Radius(6).Cursor(ui.CursorPointer).Label("查看源信息分组")
+				mFg := p.accentLightText
+				viewMeta.Children(func() {
+					ui.Text(c, "查看").FontSize(11).TextColor(mFg).SingleLine().PassThrough()
+				})
+				if viewMeta.Clicked() {
+					live.group = metaGroups[0]
+					live.query = ""
+					live.regionOpen = false
+					live.channelList, live.panelChannelList = ui.ListState{}, ui.ListState{}
+				}
+			})
+		}
+	})
+}
+
+func (a *app) liveView(c *ui.Context) {
+	live := &a.live
 	restoring := len(live.sources) == 0 && a.running(jobLive) && live.url != "" && !live.importOpen
 	if len(live.sources) == 0 && !restoring {
 		live.skeletonSince = time.Time{}
@@ -782,52 +1426,17 @@ func (a *app) liveView(c *ui.Context) {
 		})
 		return
 	}
+	winW, winH := c.Size()
+	sideW, _ := a.sidebarLayout(winW)
+	contentWidth := max(0, winW-20-sideW-10-16)
+
 	ui.Column(c).Fill().Gap(12).Children(func() {
 		showSources := len(live.sources) > 1
 		showSearch := len(live.channels) > 20 || live.query != ""
-		showCount := len(live.channels) > 0 && !showSearch
+		showCount := len(live.channels) > 0 && !showSearch && showSources
 		showLoading := !showSources && len(live.channels) == 0 && a.running(jobLive)
-		if showSources || showSearch || showCount || showLoading {
-			ui.Column(c).FillWidth().Padding(0, scrollGutter, 0, 0).Gap(0).Children(func() {
-				ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-					if showSources {
-						ui.ScrollHorizontal(c).Grow(1).MinWidth(0).Gap(18).Scrollbars(false).Children(func() {
-							for i, source := range live.sources {
-								if underlineTab(c, "live-source", fmt.Sprintf("live-source-%d", i), source.Name, i == live.selectedSource).Clicked() {
-									a.loadLiveSource(i)
-								}
-							}
-						})
-					} else {
-						ui.Spacer(c)
-					}
-					if showSearch {
-						sf := ui.SearchField(c, &live.query).Label("频道搜索").Placeholder("搜索频道").Width(228).Radius(10)
-						sfBorder := p.borderControl
-						if sf.Hovered() {
-							sfBorder = ui.RGBA(255, 255, 255, 0.22)
-						}
-						sf.Border(1, sf.AnimateColor("live-sf-bd", sfBorder, animColor))
-						if p.reduceTransparency {
-							sf.Background(p.surface)
-						} else {
-							sf.Material(p.searchMat).Shadow(0, 6, 16, 0, ui.RGBA(0, 0, 0, 0.22))
-						}
-						if sf.Changed() {
-							live.channelList = ui.ListState{}
-						}
-					} else if showCount {
-						countText := fmt.Sprintf("共 %d 个频道", len(live.channels))
-						if len(live.sources) > 1 {
-							countText = fmt.Sprintf("共 %d 个频道 · %d 个直播来源", len(live.channels), len(live.sources))
-						}
-						ui.Text(c, countText).FontSize(listSummaryFontSize).FontFeatures("tnum").TextColor(p.textFaint).SingleLine().ContentTransition(ctNumeric)
-					} else if showLoading {
-						ui.Text(c, "正在读取频道…").FontSize(listSummaryFontSize).TextColor(p.textFaint).SingleLine()
-					}
-				})
-			})
-		}
+		a.liveHeader(c, showSources, showSearch, showCount, showLoading)
+
 		if len(live.channels) == 0 {
 			if a.running(jobLive) {
 				a.liveLoadingPlaceholder(c)
@@ -841,10 +1450,11 @@ func (a *app) liveView(c *ui.Context) {
 		}
 		live.skeletonSince = time.Time{}
 		resumeSource, resumeChannel := a.lastLiveChannelTarget(live.state.last)
-		if resumeSource >= 0 || resumeChannel >= 0 {
-			a.liveLastResumeBar(c, resumeChannel)
+		if winH == 0 || winH >= 480 {
+			a.liveBroadcastStage(c, contentWidth, resumeSource, resumeChannel)
 		}
-		groups := live.groups()
+
+		coreGroups, overflowGroups, metaGroups := live.partitionGroups()
 		hasFavs := len(live.state.favorites) > 0
 		if !hasFavs && live.group == liveGroupFavorites {
 			live.group = ""
@@ -854,95 +1464,80 @@ func (a *app) liveView(c *ui.Context) {
 			live.channelList, live.panelChannelList = ui.ListState{}, ui.ListState{}
 			live.resetLists = false
 		}
-		hasSidebar := len(groups) > 0 || hasFavs
-		ui.Row(c).Grow(1).FillWidth().MinHeight(0).Gap(16).Children(func() {
-			if hasSidebar {
-				ui.Scroll(c).Width(164).FillHeight().Padding(0, 10, 0, 0).Gap(3).ScrollbarStyle(appScrollbar).Children(func() {
-					if liveGroupRow(c, "grp-all", "全部频道", "全部频道", len(live.channels), live.group == "", nil, ui.Transparent).Clicked() {
-						if live.group != "" {
-							live.group = ""
-							live.channelList, live.panelChannelList = ui.ListState{}, ui.ListState{}
-						}
-					}
-					if hasFavs {
-						if liveGroupRow(c, "grp-fav", "收藏频道", "收藏频道", live.favoriteCount(), live.group == liveGroupFavorites, iconStarFilled, p.gold).Clicked() {
-							if live.group != liveGroupFavorites {
-								live.group = liveGroupFavorites
-								live.channelList, live.panelChannelList = ui.ListState{}, ui.ListState{}
-							}
-						}
-					}
-					for _, group := range groups {
-						if liveGroupRow(c, "grp-"+group, group, group, live.groupCount(group), live.group == group, nil, ui.Transparent).Clicked() {
-							if live.group != group {
-								live.group = group
-								live.channelList, live.panelChannelList = ui.ListState{}, ui.ListState{}
-							}
-						}
-					}
-				})
+
+		indices := live.filteredChannels(true)
+		a.liveIndexRail(c, contentWidth, coreGroups, overflowGroups, metaGroups, hasFavs, len(indices))
+
+		if len(indices) == 0 {
+			emptyStateWithAction(c, "没有找到匹配的频道", "可以清空当前筛选条件，查看全部频道。", "清空筛选", func() {
+				live.query = ""
+				live.group = ""
+				live.regionOpen = false
+				live.channelList, live.panelChannelList = ui.ListState{}, ui.ListState{}
+			})
+			return
+		}
+
+		cols := liveChannelColumns(contentWidth, live.channelListMode)
+		if live.channelListCols != cols {
+			live.channelListCols = cols
+			live.channelList = ui.ListState{}
+		}
+		rowCount := (len(indices) + cols - 1) / cols
+		live.channelList.Key = func(row int) any {
+			start := row * cols
+			if start >= len(indices) {
+				return row
 			}
-			indices := live.filteredChannels(true)
-			if len(indices) == 0 {
-				emptyStateWithAction(c, "没有找到匹配的频道", "可以清空当前筛选条件，查看全部频道。", "清空筛选", func() {
-					live.query = ""
-					live.group = ""
-					live.channelList, live.panelChannelList = ui.ListState{}, ui.ListState{}
-				})
-				return
+			key := [4]int{-1, -1, -1, -1}
+			for col := 0; col < cols && start+col < len(indices); col++ {
+				key[col] = indices[start+col]
 			}
-			winW, _ := c.Size()
-			sideW, _ := a.sidebarLayout(winW)
-			contentWidth := max(0, winW-20-sideW-10-16)
-			listWidth := contentWidth
-			if hasSidebar {
-				listWidth = max(0, contentWidth-164-16)
+			return key
+		}
+		live.channelList.Label = func(row int) string {
+			start := row * cols
+			if start >= len(indices) {
+				return ""
 			}
-			cols := 1
-			if listWidth >= liveChannelTwoColumnsAt {
-				cols = 2
-			}
-			if live.channelListCols != cols {
-				live.channelListCols = cols
-				live.channelList = ui.ListState{}
-			}
-			rowCount := (len(indices) + cols - 1) / cols
-			live.channelList.Key = func(row int) any {
-				start := row * cols
-				if start >= len(indices) {
-					return row
-				}
-				if cols == 2 && start+1 < len(indices) {
-					return [2]int{indices[start], indices[start+1]}
-				}
-				return [2]int{indices[start], -1}
-			}
-			live.channelList.Label = func(row int) string {
-				start := row * cols
-				if start >= len(indices) {
-					return ""
-				}
-				if cols == 2 && start+1 < len(indices) {
-					return live.channels[indices[start]].Name + " / " + live.channels[indices[start+1]].Name
-				}
+			if cols == 1 || start+1 >= len(indices) {
 				return live.channels[indices[start]].Name
 			}
-			list := ui.List(c, &live.channelList, rowCount, func(rowIndex int) {
-				start := rowIndex * cols
-				ui.Row(c).FillWidth().Gap(10).Children(func() {
-					for col := 0; col < cols; col++ {
-						pos := start + col
-						if pos >= len(indices) {
-							ui.Box(c).Grow(1).MinWidth(0)
-							continue
-						}
-						idx := indices[pos]
-						a.liveChannelCard(c, idx, idx == resumeChannel)
+			var b strings.Builder
+			for col := 0; col < cols && start+col < len(indices); col++ {
+				if col > 0 {
+					b.WriteString(" / ")
+				}
+				b.WriteString(live.channels[indices[start+col]].Name)
+			}
+			return b.String()
+		}
+
+		rowGap := float32(10)
+		colGap := float32(10)
+		if live.channelListMode {
+			rowGap = 4
+			colGap = 16
+		}
+		list := ui.List(c, &live.channelList, rowCount, func(rowIndex int) {
+			start := rowIndex * cols
+			ui.Row(c).FillWidth().Gap(colGap).Children(func() {
+				for col := 0; col < cols; col++ {
+					pos := start + col
+					if pos >= len(indices) {
+						ui.Box(c).Grow(1).MinWidth(0)
+						continue
 					}
-				})
-			}).Grow(1).MinWidth(0).FillHeight().Padding(0, scrollGutter, 0, 0).Gap(10).ScrollbarStyle(appScrollbar)
-			_ = list
-		})
+					idx := indices[pos]
+					if live.channelListMode {
+						a.liveChannelListRow(c, pos, idx, idx == resumeChannel)
+					} else {
+						a.liveChannelTile(c, idx, idx == resumeChannel)
+					}
+				}
+			})
+		}).Grow(1).MinWidth(0).FillHeight().Padding(0, scrollGutter, 0, 0).Gap(rowGap).ScrollbarStyle(appScrollbar)
+		_ = list
 	})
 }
 
@@ -975,6 +1570,11 @@ func (a *app) liveDialog(c *ui.Context) {
 		ui.Scroll(c).FillWidth().MaxHeight(max(float32(120), winH-176)).Gap(12).ScrollbarStyle(appScrollbar).Children(func() {
 			ui.Text(c, hint).TextColor(p.textMuted)
 			if ui.TextInput(c, &live.input).Label("直播地址").Placeholder("https://example.com/channels.m3u").FillWidth().AutoFocus().Submitted() {
+				if !a.running(jobLive) {
+					a.loadLiveImportFromDialog(live.input)
+				}
+			}
+			if ui.TextInput(c, &live.importName).Label("备注名称（可选）").Placeholder("留空自动从地址提取，方便多源区分").FillWidth().Submitted() {
 				if !a.running(jobLive) {
 					a.loadLiveImportFromDialog(live.input)
 				}

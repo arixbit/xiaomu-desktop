@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -695,5 +696,129 @@ func TestSingleChannelLiveSourceOpensEPGPanel(t *testing.T) {
 	}
 	if _, ok := tt.Find("频道"); ok {
 		t.Fatalf("single-channel live without EPG unexpectedly showed channel toggle: %v", tt.Texts())
+	}
+}
+
+func TestLiveBrowseSpotlightEPGDrawerAndDirectCatchup(t *testing.T) {
+	loc := time.FixedZone("CST", 8*3600)
+	now := time.Date(2026, 11, 24, 19, 15, 0, 0, loc)
+	epg, err := iptv.ParseXMLTV([]byte(`<?xml version="1.0" encoding="UTF-8"?>
+<tv>
+  <channel id="cctv1"><display-name>CCTV-1 综合</display-name></channel>
+  <channel id="zjtv"><display-name>浙江卫视</display-name></channel>
+  <programme start="20261124180000 +0800" stop="20261124190000 +0800" channel="cctv1"><title>晚间新闻</title></programme>
+  <programme start="20261124190000 +0800" stop="20261124193000 +0800" channel="cctv1"><title>新闻联播</title></programme>
+  <programme start="20261124193000 +0800" stop="20261124200000 +0800" channel="cctv1"><title>焦点访谈</title></programme>
+  <programme start="20261124200000 +0800" stop="20261124213000 +0800" channel="cctv1"><title>黄金剧场</title></programme>
+  <programme start="20261124190000 +0800" stop="20261124203000 +0800" channel="zjtv"><title>奔跑吧 · 特别季</title></programme>
+  <programme start="20261124203000 +0800" stop="20261124220000 +0800" channel="zjtv"><title>浙江新闻</title></programme>
+</tv>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var played []string
+	a := &app{nav: []routeKind{routeLive}}
+	a.live.nowFn = func() time.Time { return now }
+	a.live.sources = []iptv.Source{{Name: "默认频道表", EPG: "https://example.com/epg.xml"}}
+	a.live.selectedSource = 0
+	a.live.epgURL = "https://example.com/epg.xml"
+	a.live.xmltvCache = map[string]*iptv.EPG{"https://example.com/epg.xml": epg}
+	a.live.channels = []iptv.Channel{
+		{
+			Name:          "CCTV-1 综合",
+			Group:         "央视频道",
+			TVGID:         "cctv1",
+			Catchup:       "append",
+			CatchupDays:   7,
+			CatchupSource: "?playseek=${(b)yyyyMMddHHmmss}-${(e)yyyyMMddHHmmss}",
+			Streams:       []iptv.Stream{{URL: "https://example.com/live/cctv1.m3u8"}, {URL: "https://example.com/live/cctv1-b.m3u8"}},
+		},
+		{
+			Name:    "浙江卫视",
+			Group:   "卫视频道",
+			TVGID:   "zjtv",
+			Streams: []iptv.Stream{{URL: "https://example.com/live/zjtv.m3u8"}},
+		},
+		{
+			Name:    "CCTV-5 体育",
+			Group:   "央视频道",
+			Streams: []iptv.Stream{{URL: "https://example.com/live/cctv5.m3u8"}},
+		},
+		{
+			Name:    "湖南卫视",
+			Group:   "卫视频道",
+			Streams: []iptv.Stream{{URL: "https://example.com/live/hntv.m3u8"}},
+		},
+	}
+	a.live.state.toggleFavorite("CCTV-5 体育")
+	a.live.state.toggleFavorite("浙江卫视")
+	a.live.state.toggleFavorite("湖南卫视")
+	a.live.state.last = &liveLastChannel{ChannelName: "CCTV-1 综合", Group: "央视频道"}
+	a.open = func(raw string) (*ui.VideoPlayer, error) {
+		played = append(played, raw)
+		return ui.NewVideoPlayer(&timedVideo{})
+	}
+	t.Cleanup(a.close)
+
+	tt := ui.NewTester(a.view, 1280, 820)
+	// Spotlight displays current EPG and up-next preview inline.
+	if !tt.HasText("正在播出：新闻联播") || !tt.HasText("19:00–19:30  ·  随后 焦点访谈") {
+		t.Fatalf("spotlight missing current or up-next EPG: %v", tt.Texts())
+	}
+
+	// Open today's EPG timeline directly on the browse page.
+	if err := tt.Click("今日节目单"); err != nil {
+		t.Fatalf("spotlight EPG drawer button missing: %v", err)
+	}
+	tt.Advance(800 * time.Millisecond)
+	if !tt.HasText("今日节目单 · CCTV-1 综合") || !tt.HasText("晚间新闻") || !tt.HasText("播出中") || !tt.HasText("即将播出") {
+		t.Fatalf("browse EPG drawer missing schedule entries: %v", tt.Texts())
+	}
+	if dumpDir := os.Getenv("XIAOMU_UX_VERIFY_DIR"); dumpDir != "" {
+		saveTestPNG(t, filepath.Join(dumpDir, "live-redesign-epg-drawer.png"), tt.Image())
+	}
+	// Drawer must settle with zero continuous idle rebuilds.
+	if tt.FramePending() {
+		t.Fatal("open browse EPG drawer kept requesting idle frames")
+	}
+	tt.Advance(time.Second)
+	if tt.FramePending() {
+		t.Fatal("open browse EPG drawer scheduled continuous idle frames")
+	}
+
+	// Zapping to next channel updates the unfolded EPG timeline immediately.
+	if err := tt.Click("预览下一频道"); err != nil {
+		t.Fatalf("zap next failed: %v", err)
+	}
+	if !tt.HasText("今日节目单 · 浙江卫视") || !tt.HasText("奔跑吧 · 特别季") {
+		t.Fatalf("zapping did not update browse EPG drawer: %v", tt.Texts())
+	}
+	if err := tt.Click("预览上一频道"); err != nil {
+		t.Fatalf("zap prev failed: %v", err)
+	}
+
+	// Clicking catchup right inside the browse EPG drawer starts replay directly.
+	if err := tt.Click("回看 晚间新闻"); err != nil {
+		t.Fatalf("direct catchup button in browse EPG drawer missing: %v (texts=%v)", err, tt.Texts())
+	}
+	if !a.playingLive || a.live.catchupProgram == nil || a.live.catchupProgram.Title != "晚间新闻" || len(played) == 0 {
+		t.Fatalf("browse EPG drawer catchup did not start: live=%v catchup=%+v played=%v", a.playingLive, a.live.catchupProgram, played)
+	}
+
+	// Closing drawer hides schedule cleanly, and removing EPG URL hides the toggle button.
+	a.leavePlayer()
+	tt.Frame()
+	if err := tt.Click("收起节目单"); err != nil {
+		t.Fatalf("close EPG drawer failed: %v", err)
+	}
+	if a.live.epgPreviewOpen || tt.HasText("今日节目单 · CCTV-1 综合") {
+		t.Fatalf("EPG drawer did not collapse: open=%v texts=%v", a.live.epgPreviewOpen, tt.Texts())
+	}
+	a.live.epgURL = ""
+	a.live.sources[0].EPG = ""
+	tt.Frame()
+	if _, ok := tt.Find("今日节目单"); ok {
+		t.Fatalf("EPG drawer toggle should stay hidden when source has no EPG URL")
 	}
 }

@@ -22,8 +22,8 @@ type browser struct {
 	importOpen               bool
 	importWasOpen            bool
 	importAdvanced           bool
-	importBackup             bool
-	importURL, importAssets  string
+	importBackup                        bool
+	importURL, importAssets, importName string
 	importErr                string
 	importJobGen             uint64
 
@@ -331,9 +331,26 @@ func (a *app) openImportDialog() {
 	b.importBackup = false
 	b.importURL = b.configURL
 	b.importAssets = b.assets
+	b.importName = a.profileNameForURL(false, b.configURL)
 	b.importErr = ""
 	b.importJobGen = 0
 	b.importOpen = true
+}
+
+func (a *app) profileNameForURL(live bool, raw string) string {
+	if raw == "" {
+		return ""
+	}
+	list := a.sourceProfiles.VODProfiles
+	if live {
+		list = a.sourceProfiles.LiveProfiles
+	}
+	for _, p := range list {
+		if p.URL == raw {
+			return p.Name
+		}
+	}
+	return ""
 }
 
 func (a *app) loadConfig(raw string) {
@@ -341,8 +358,9 @@ func (a *app) loadConfig(raw string) {
 }
 
 func (a *app) loadConfigFromDialog(raw, assets string) {
+	name := strings.TrimSpace(a.browser.importName)
 	if a.browser.importBackup {
-		if err := a.saveSourceProfile(false, sourceProfile{URL: raw, Assets: strings.TrimSpace(assets)}); err != nil {
+		if err := a.saveSourceProfile(false, sourceProfile{Name: name, URL: raw, Assets: strings.TrimSpace(assets)}); err != nil {
 			a.browser.importErr = err.Error()
 			return
 		}
@@ -450,7 +468,11 @@ func (a *app) applyConfigFull(raw string, doc *config.Config, restoring, refresh
 		}
 	}
 	if a.persist {
-		if err := a.saveImportedSource(raw); err != nil {
+		savedName := ""
+		if fromDialog {
+			savedName = b.importName
+		}
+		if err := a.saveImportedSourceWithName(raw, savedName); err != nil {
 			msg := "保存片源地址失败：" + err.Error()
 			if refreshing {
 				a.setBackgroundError(msg)
@@ -973,6 +995,11 @@ func (a *app) importDialog(c *ui.Context) {
 		ui.Scroll(c).FillWidth().MaxHeight(max(float32(120), winH-176)).Gap(12).ScrollbarStyle(appScrollbar).Children(func() {
 			ui.Text(c, hint).TextColor(p.textMuted)
 			if ui.TextInput(c, &b.importURL).Label("配置地址").Placeholder("https://example.com/config.json").FillWidth().AutoFocus().Submitted() {
+				if !a.running(jobConfig) {
+					a.loadConfigFromDialog(b.importURL, b.importAssets)
+				}
+			}
+			if ui.TextInput(c, &b.importName).Label("备注名称（可选）").Placeholder("留空自动从地址提取，方便多源区分").FillWidth().Submitted() {
 				if !a.running(jobConfig) {
 					a.loadConfigFromDialog(b.importURL, b.importAssets)
 				}
