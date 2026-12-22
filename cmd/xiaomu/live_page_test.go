@@ -304,3 +304,115 @@ func liveFixtureOpen(t *testing.T) func(string) (*ui.VideoPlayer, error) {
 		return ui.NewVideoPlayer(&stillVideo{})
 	}
 }
+
+func TestLiveExtensionlessBinaryStreams(t *testing.T) {
+	ts := make([]byte, 188*3)
+	ts[0], ts[188], ts[376] = 0x47, 0x47, 0x47
+	for name, body := range map[string][]byte{
+		"FLV": []byte("FLV\x01\x05\x00\x00\x00\x09\x00\x00\x00\x00"),
+		"TS":  ts,
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/octet-stream")
+				w.Write(body)
+			}))
+			defer srv.Close()
+			a := &app{}
+			t.Cleanup(a.close)
+			a.open = func(string) (*ui.VideoPlayer, error) { return ui.NewVideoPlayer(&stillVideo{}) }
+			a.sniff = func(context.Context, catalog.Playback) (catalog.Playback, error) {
+				t.Error("binary stream sent to WebView")
+				return catalog.Playback{}, fmt.Errorf("unexpected sniff")
+			}
+			a.live.channels = []iptv.Channel{{Name: name, Streams: []iptv.Stream{{URL: srv.URL + "/play?id=1"}}}}
+			a.playLiveChannel(0, 0)
+			if !a.playingLive || a.player == nil {
+				t.Fatal(a.status)
+			}
+		})
+	}
+}
+
+func TestLiveFailedPageSwitchKeepsAttempts(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	a := &app{}
+	t.Cleanup(a.close)
+	a.open = func(string) (*ui.VideoPlayer, error) { return ui.NewVideoPlayer(&stillVideo{}) }
+	a.sniff = func(context.Context, catalog.Playback) (catalog.Playback, error) {
+		return catalog.Playback{}, fmt.Errorf("no media")
+	}
+	a.live.channels = []iptv.Channel{
+		{Name: "甲", Streams: []iptv.Stream{{URL: srv.URL + "/a.m3u8"}, {URL: srv.URL + "/b.m3u8"}}},
+		{Name: "乙", Streams: []iptv.Stream{{URL: srv.URL + "/one"}, {URL: srv.URL + "/two"}}},
+	}
+	a.playLiveChannel(0, 0)
+	original := a.player
+	a.playLiveChannel(1, 0)
+	if original == nil || a.player != original || a.live.playingChannel != 0 || a.live.attempts != 1 {
+		t.Fatalf("channel=%d attempts=%d", a.live.playingChannel, a.live.attempts)
+	}
+}
+
+func TestLiveSniffTimeoutRetriesOnce(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	for _, success := range []bool{true, false} {
+		a := &app{}
+		t.Cleanup(a.close)
+		calls := 0
+		a.sniff = func(ctx context.Context, play catalog.Playback) (catalog.Playback, error) {
+			calls++
+			if deadline, ok := ctx.Deadline(); calls == 1 && (!ok || time.Until(deadline) > 12*time.Second) {
+				t.Error("first sniff consumed full job budget")
+			}
+			if success && calls == 2 {
+				return catalog.Playback{URL: srv.URL + "/ok.m3u8"}, nil
+			}
+			return catalog.Playback{}, context.DeadlineExceeded
+		}
+		a.open = func(string) (*ui.VideoPlayer, error) { return ui.NewVideoPlayer(&stillVideo{}) }
+		a.live.channels = []iptv.Channel{{Name: "频道", Streams: []iptv.Stream{{URL: "webview://" + srv.URL + "/page"}, {URL: srv.URL + "/backup.m3u8"}}}}
+		a.playLiveChannel(0, 0)
+		if calls != 2 || a.player == nil || (a.live.playingStream == 0) != success {
+			t.Fatalf("success=%v calls=%d stream=%d", success, calls, a.live.playingStream)
+		}
+	}
+}
+
+type livePageProbe struct {
+	mediaPlayer
+	ended bool
+}
+
+func (p livePageProbe) Ready() bool     { return true }
+func (p livePageProbe) Playing() bool   { return !p.ended }
+func (p livePageProbe) Buffering() bool { return false }
+func (p livePageProbe) Ended() bool     { return p.ended }
+func (p livePageProbe) Err() error      { return nil }
+
+func TestLivePageRefreshBeforeFailover(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	a := &app{}
+	t.Cleanup(a.close)
+	calls := 0
+	a.sniff = func(context.Context, catalog.Playback) (catalog.Playback, error) {
+		calls++
+		return catalog.Playback{URL: fmt.Sprintf("%s/%d.m3u8", srv.URL, calls)}, nil
+	}
+	a.open = func(string) (*ui.VideoPlayer, error) { return ui.NewVideoPlayer(&stillVideo{}) }
+	a.live.channels = []iptv.Channel{{Name: "频道", Streams: []iptv.Stream{{URL: srv.URL + "/page"}, {URL: srv.URL + "/backup.m3u8"}}}}
+	a.playLiveChannel(0, 0)
+	a.live.started = time.Now().Add(-time.Minute)
+	a.advanceLive(livePageProbe{})
+	a.advanceLive(livePageProbe{ended: true})
+	if calls != 2 || a.live.playingStream != 0 || a.live.attempts != 1 {
+		t.Fatalf("refresh calls=%d stream=%d attempts=%d", calls, a.live.playingStream, a.live.attempts)
+	}
+	a.advanceLive(&stubStateMediaPlayer{err: fmt.Errorf("expired")})
+	if calls != 2 || a.live.playingStream != 1 || a.live.attempts != 2 {
+		t.Fatalf("failover calls=%d stream=%d attempts=%d", calls, a.live.playingStream, a.live.attempts)
+	}
+}

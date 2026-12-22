@@ -22,6 +22,19 @@ func (a *app) pageSniffer() resolve.Sniffer {
 	return a.sniffPage
 }
 
+// A stalled page can consume the whole play job. Give a fresh isolated
+// session one more chance within the original deadline.
+func (a *app) sniffLivePage(ctx context.Context, play catalog.Playback) (catalog.Playback, error) {
+	sniff := a.pageSniffer()
+	first, cancel := context.WithTimeout(ctx, 10*time.Second)
+	out, err := sniff(first, play)
+	cancel()
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		return sniff(ctx, play)
+	}
+	return out, err
+}
+
 // liveHTTPTarget unwraps webpage-live prefixes and reports whether playback
 // must extract a media URL before opening the player.
 func liveHTTPTarget(raw string) (target string, needsResolve bool, ok bool) {
@@ -48,8 +61,9 @@ func liveDirectMedia(raw string) bool {
 	return strings.EqualFold(path.Ext(u.Path), ".m3u")
 }
 
-func (a *app) finishLiveOpen(index, streamIndex, attempts int, startedWasLive, panelOpen, panelTouched bool) {
+func (a *app) finishLiveOpen(index, streamIndex int, pageURL string, startedWasLive, panelOpen, panelTouched bool) {
 	channel := a.live.channels[index]
+	a.live.pageURL, a.live.canRefresh = pageURL, false
 	if startedWasLive {
 		a.panelOpen, a.panelTouched = panelOpen, panelTouched
 	}
@@ -65,9 +79,8 @@ func (a *app) finishLiveOpen(index, streamIndex, attempts int, startedWasLive, p
 
 func (a *app) resolveLivePage(index, streamIndex, attempts int, rawURL, pageURL string, headers map[string]string, wasLive, panelOpen, panelTouched bool) {
 	headers = maps.Clone(headers)
-	a.live.attempts = attempts
 	a.run(jobPlay, "解析网页直播", func(ctx context.Context) (jobResult, error) {
-		play, err := resolve.Resolver{Sniff: a.pageSniffer()}.Resolve(ctx, catalog.Playback{URL: pageURL, Headers: headers})
+		play, err := resolve.Resolver{Sniff: a.sniffLivePage}.Resolve(ctx, catalog.Playback{URL: pageURL, Headers: headers})
 		if err != nil {
 			return jobResult{}, err
 		}
@@ -84,7 +97,7 @@ func (a *app) resolveLivePage(index, streamIndex, attempts int, rawURL, pageURL 
 				a.failLiveStream(index, streamIndex, attempts)
 				return
 			}
-			a.finishLiveOpen(index, streamIndex, attempts, wasLive, panelOpen, panelTouched)
+			a.finishLiveOpen(index, streamIndex, rawURL, wasLive, panelOpen, panelTouched)
 		}}, nil
 	}, func(err error) {
 		if errors.Is(err, context.Canceled) {
@@ -111,12 +124,14 @@ func (a *app) failLiveStream(index, streamIndex, attempts int) {
 		return
 	}
 	count := len(a.live.channels[index].Streams)
-	if attempts >= count {
-		a.live.attempts = count
-		a.status = fmt.Sprintf("该频道的 %d 条线路均未能启动，请稍后重试", count)
+	if attempts < count && a.startLiveChannel(index, (streamIndex+1)%count, attempts) {
 		return
 	}
-	if !a.startLiveChannel(index, (streamIndex+1)%count, attempts) {
+	if attempts >= count {
+		a.status = fmt.Sprintf("该频道的 %d 条线路均未能启动，请稍后重试", count)
+	}
+	// A failed switch can leave another channel playing with its own retry budget.
+	if a.live.playingChannel == index {
 		a.live.attempts = count
 	}
 }

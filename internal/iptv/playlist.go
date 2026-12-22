@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -304,12 +305,24 @@ func txtHashSeparatesStreams(before, after string) bool {
 	if strings.Contains(next, "://") || strings.HasPrefix(next, "./") {
 		return true
 	}
-	// Absolute URLs keep "#/..." and other fragments; only a following stream
-	// URL starts a new alternative.
-	if strings.Contains(before, "://") {
+	if !strings.HasPrefix(next, "/") {
 		return false
 	}
-	return strings.HasPrefix(next, "/")
+	// Keep SPA routes on absolute pages, but allow root-relative backups
+	// after a direct media URL.
+	raw, _, _ := strings.Cut(before, "|")
+	if !strings.Contains(raw, "://") {
+		return true
+	}
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	switch strings.ToLower(path.Ext(u.Path)) {
+	case ".m3u8", ".m3u", ".flv", ".ts", ".mp4", ".aac", ".mp3":
+		return true
+	}
+	return false
 }
 
 func parseStream(base, raw string, headers map[string]string) Stream {

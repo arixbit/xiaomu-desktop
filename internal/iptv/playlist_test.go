@@ -187,3 +187,13 @@ func TestM3UWithExporterCommaAndNonHLSExtension(t *testing.T) {
 		t.Fatalf("%+v %v", cs, err)
 	}
 }
+
+func TestTXTAbsoluteMediaWithRootRelativeBackup(t *testing.T) {
+	pl, err := ParsePlaylist("https://example.com/list.txt", []byte("电视,#genre#\n甲,https://example.com/a.m3u8#/backup.m3u8?token=1\n"))
+	if err != nil || len(pl.Channels) != 1 {
+		t.Fatalf("playlist=%+v err=%v", pl, err)
+	}
+	if streams := pl.Channels[0].Streams; len(streams) != 2 || streams[1].URL != "https://example.com/backup.m3u8?token=1" {
+		t.Fatalf("streams=%+v", streams)
+	}
+}
