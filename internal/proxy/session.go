@@ -229,7 +229,7 @@ func (p *Proxy) serveSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	isHLSPath := playlist("", u.Path) || playlist("", sess.filename)
+	isHLSPath := playlist("", u.Path) || (!isSub && playlist("", sess.filename))
 	if isSub && r.Method == http.MethodGet && r.Header.Get("Range") == "" && !isPreview && !playlist("", u.Path) {
 		if p.serveOrPrefetchHLSSegment(w, r, "s:"+id, target, headers) {
 			return
