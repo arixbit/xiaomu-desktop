@@ -117,10 +117,32 @@ func (a *app) restoreSourceMemory() {
 	}
 }
 
+// preferredSource returns the viewer's last successful playback source for a
+// title, falling back to the title's online watch history when source memory
+// has not recorded one yet (or its config is no longer imported).
+func (a *app) preferredSource(name string) rememberedSource {
+	pref := a.sourceMemory.entries[titleKey(name)].Preferred
+	if pref.VideoID != "" && (pref.ConfigURL == "" || a.configAvailable(pref.ConfigURL)) {
+		return pref
+	}
+	if h, found := a.history.findByTitle(name); found && !h.isLocal() && !h.isMedia() && !h.isNAS() && h.VideoID != "" {
+		if h.ConfigURL == "" || a.configAvailable(h.ConfigURL) {
+			return rememberedSource{
+				ConfigURL: h.ConfigURL,
+				EntryKey:  h.EntryKey,
+				SiteKey:   h.SiteKey,
+				VideoID:   h.VideoID,
+				Line:      h.Line,
+			}
+		}
+	}
+	return pref
+}
+
 // When its configuration is already loaded the previous source is available
 // immediately, including when a search result only contains a different site.
 func (a *app) rememberedCandidate(name, pic string) (library.Item, bool) {
-	s := a.sourceMemory.entries[titleKey(name)].Preferred
+	s := a.preferredSource(name)
 	if s.VideoID == "" || !a.configAvailable(s.ConfigURL) {
 		return library.Item{}, false
 	}
@@ -139,7 +161,7 @@ func (a *app) rememberedCandidate(name, pic string) (library.Item, bool) {
 }
 
 func (a *app) preferredLine(name string, item library.Item, detail catalog.Detail) int {
-	s := a.sourceMemory.entries[titleKey(name)].Preferred
+	s := a.preferredSource(name)
 	if s.matches(item) {
 		for i, line := range detail.Sources {
 			if line.Name == s.Line {

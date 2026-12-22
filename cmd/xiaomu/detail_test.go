@@ -748,3 +748,102 @@ func TestDetailSourceStripScrollbarClearance(t *testing.T) {
 		t.Fatalf("detail source card is clipped: card=%+v grid=%+v", card, grid)
 	}
 }
+
+func TestDetailAutoFetchesAllSourcesWhileKeepingHistorySourceSelected(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		switch r.URL.Path {
+		case "/site-a":
+			if q.Get("ids") != "" {
+				fmt.Fprint(w, `{"list":[{"vod_id":"a1","vod_name":"梦响年代","vod_play_from":"甲线","vod_play_url":"第1集$https://example.com/a1.mp4"}]}`)
+				return
+			}
+			fmt.Fprint(w, `{"list":[{"vod_id":"a1","vod_name":"梦响年代"}]}`)
+		case "/site-b":
+			if q.Get("ids") != "" {
+				fmt.Fprint(w, `{"list":[{"vod_id":"b2","vod_name":"梦响年代","vod_play_from":"主线$$$备用线","vod_play_url":"第1集$https://example.com/b1.mp4$$$第1集$https://example.com/b2.mp4"}]}`)
+				return
+			}
+			fmt.Fprint(w, `{"list":[{"vod_id":"b2","vod_name":"梦响年代"}]}`)
+		case "/site-c":
+			if q.Get("ids") != "" {
+				fmt.Fprint(w, `{"list":[{"vod_id":"c3","vod_name":"梦响年代","vod_play_from":"丙线","vod_play_url":"第1集$https://example.com/c1.mp4"}]}`)
+				return
+			}
+			fmt.Fprint(w, `{"list":[{"vod_id":"c3","vod_name":"梦响年代"}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	doc := &config.Config{
+		URL: srv.URL + "/config",
+		Sites: []config.Site{
+			{Key: "site-a", Name: "来源甲", Type: 1, Kind: config.KindJSON, API: srv.URL + "/site-a"},
+			{Key: "site-b", Name: "来源乙", Type: 1, Kind: config.KindJSON, API: srv.URL + "/site-b"},
+			{Key: "site-c", Name: "来源丙", Type: 1, Kind: config.KindJSON, API: srv.URL + "/site-c"},
+		},
+	}
+
+	t.Run("history-only entry opens watched source and line while fetching all sources", func(t *testing.T) {
+		a := &app{nav: []routeKind{routeHome}}
+		defer a.close()
+		a.library = libraryBrowser{root: doc, cached: map[string]*config.Config{doc.URL: doc}}
+		a.history.entries = []historyEntry{{
+			Name:      "梦响年代",
+			ConfigURL: doc.URL,
+			SiteKey:   "site-b",
+			VideoID:   "b2",
+			Line:      "备用线",
+			Episode:   "第1集",
+			Position:  333,
+			Duration:  3278,
+		}}
+
+		// Enter detail from another page (e.g. discovery card with no seeds).
+		a.openTitleWithScore("梦响年代", "", nil, "9.1")
+		if a.title == nil || a.title.detail == nil {
+			t.Fatalf("detail did not open: title=%+v status=%s", a.title, a.status)
+		}
+		if a.title.item.Entry.Site.Key != "site-b" {
+			t.Fatalf("default selected source = %q, want site-b", a.title.item.Entry.Site.Key)
+		}
+		if a.title.line != 1 {
+			t.Fatalf("default selected line = %d, want 1 (备用线)", a.title.line)
+		}
+		got := a.candidates()
+		if len(got) != 3 {
+			t.Fatalf("candidates count = %d, want 3 (all library sources auto-fetched): %+v", len(got), got)
+		}
+		if got[0].Entry.Site.Key != "site-b" {
+			t.Fatalf("watched history source was not ranked first: %+v", got)
+		}
+	})
+
+	t.Run("source memory preferred opens directly and still fetches all other sources", func(t *testing.T) {
+		a := &app{nav: []routeKind{routeHome}}
+		defer a.close()
+		a.library = libraryBrowser{root: doc, cached: map[string]*config.Config{doc.URL: doc}}
+		itemB := library.Item{Entry: library.Entry{Config: doc, Site: doc.Sites[1]}, Video: catalog.Video{ID: "b2", Name: "梦响年代"}}
+		if err := a.sourceMemory.record("梦响年代", itemB, "备用线", 200*time.Millisecond, true, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+
+		// Simulate entering from continue-watching detail or favorites with 1 seed.
+		a.showTitle("梦响年代", "", []library.Item{itemB}, true, "")
+		if a.title == nil || a.title.detail == nil || a.title.item.Entry.Site.Key != "site-b" {
+			t.Fatalf("remembered source did not stay selected: title=%+v", a.title)
+		}
+		if a.title.line != 1 {
+			t.Fatalf("remembered line = %d, want 1", a.title.line)
+		}
+		got := a.candidates()
+		if len(got) != 3 {
+			t.Fatalf("expected all 3 sources auto-fetched, got %d: %+v", len(got), got)
+		}
+		if got[0].Entry.Site.Key != "site-b" {
+			t.Fatalf("remembered source not ranked first: %+v", got)
+		}
+	})
+}

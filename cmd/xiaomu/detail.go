@@ -87,7 +87,7 @@ func (a *app) showTitle(name, pic string, seeds []library.Item, searchFallback b
 	}
 	a.title = &titlePage{name: name, pic: pic, score: score, seeds: seeds, auto: true, searchFallback: searchFallback, failed: map[string]string{}}
 	a.push(routeDetail)
-	preferred := a.sourceMemory.entries[titleKey(name)].Preferred
+	preferred := a.preferredSource(name)
 	knownPreferred := false
 	for _, item := range seeds {
 		knownPreferred = knownPreferred || preferred.matches(item)
@@ -98,6 +98,27 @@ func (a *app) showTitle(name, pic string, seeds []library.Item, searchFallback b
 		return
 	}
 	a.autoOpenTitle()
+	a.ensureAllDetailSources()
+}
+
+// ensureAllDetailSources starts a background library scan whenever a detail
+// page opens without an active or completed full-library scan for the same
+// title, so all available sources load automatically while keeping the
+// remembered/history source selected.
+func (a *app) ensureAllDetailSources() {
+	t := a.title
+	if t == nil || a.library.root == nil {
+		return
+	}
+	key := titleKey(t.name)
+	if key == "" {
+		return
+	}
+	if s := a.titleSearch(); titleKey(s.query) == key && !s.stopped && (s.running || len(s.items) > 0 || s.progress.Total > 0) {
+		return
+	}
+	t.searchFallback = false
+	a.startTitleSearch()
 }
 
 // clearTitle releases the title on show and whatever was loading for it.
@@ -175,6 +196,7 @@ func (a *app) candidates() []library.Item {
 		return out
 	}
 	memory := a.sourceMemory.entries[key]
+	preferred := a.preferredSource(t.name)
 	type rankedCandidate struct {
 		item                library.Item
 		failed              bool
@@ -200,7 +222,7 @@ func (a *app) candidates() []library.Item {
 		ranked[i] = rankedCandidate{
 			item:                item,
 			failed:              len(t.failed) > 0 && t.failed[ik] != "",
-			preferred:           memory.Preferred.matches(item),
+			preferred:           preferred.matches(item),
 			consecutiveFailures: rec.ConsecutiveFailures,
 			hasSuccess:          rec.Successes > 0,
 			startMS:             rec.StartMS,
@@ -245,7 +267,7 @@ func (a *app) autoOpenTitle() {
 		return
 	}
 	candidates := a.candidates()
-	preferred := a.sourceMemory.entries[titleKey(t.name)].Preferred
+	preferred := a.preferredSource(t.name)
 	preferredSeen := false
 	var untried []library.Item
 	for _, item := range candidates {
@@ -1583,7 +1605,7 @@ func (a *app) detailWorkbench(c *ui.Context, candidates []library.Item) {
 }
 
 func (a *app) detailWorkbenchHeader(c *ui.Context, candidates []library.Item, drawerOpen bool) {
-	t, search := a.title, &a.library.search
+	t := a.title
 	p := paletteFor(c)
 	lookup := a.titleSearch()
 	searching := lookup.running && titleKey(lookup.query) == titleKey(t.name)
@@ -1627,7 +1649,7 @@ func (a *app) detailWorkbenchHeader(c *ui.Context, candidates []library.Item, dr
 			if applyPressPose(stopBtn).Clicked() {
 				a.stopScan(lookup)
 			}
-		case !a.inStack(routeSearch) && a.library.root != nil && titleKey(search.query) != titleKey(t.name):
+		case a.library.root != nil && (titleKey(lookup.query) != titleKey(t.name) || lookup.stopped):
 			findBtn := ui.ButtonBase(c.Key("detail-find-sources")).Height(30).Padding(0, 10).Gap(5).Radius(8).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).Label("查找其他来源")
 			bg := p.surfaceSubtle
@@ -1644,7 +1666,7 @@ func (a *app) detailWorkbenchHeader(c *ui.Context, candidates []library.Item, dr
 				ui.Text(c, "查找其他来源").FontSize(12).TextColor(animFg).SingleLine().PassThrough()
 			})
 			if applyPressPose(findBtn).Clicked() {
-				a.startScan(search, t.name, false)
+				a.startTitleSearch()
 			}
 		}
 	})
