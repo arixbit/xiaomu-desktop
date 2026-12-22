@@ -87,7 +87,8 @@ func ParsePlaylist(base string, body []byte) (Playlist, error) {
 				continue
 			}
 			channel := Channel{Name: name, Group: group}
-			for _, candidate := range strings.Split(raw, "#") {
+			for _, candidate := range splitTXTStreams(raw) {
+				candidate = strings.TrimSpace(candidate)
 				if strings.Contains(candidate, "://") || strings.HasPrefix(candidate, "/") || strings.HasPrefix(candidate, "./") {
 					channel.Streams = append(channel.Streams, parseStream(base, candidate, nil))
 				}
@@ -258,6 +259,57 @@ func splitInfo(info string) (string, string) {
 		}
 	}
 	return info, ""
+}
+
+// LivePlayTarget unwraps webview:// and video:// webpage-live prefixes.
+// page is true when the original address was marked as a webpage player.
+func LivePlayTarget(raw string) (target string, page bool) {
+	raw = strings.TrimSpace(raw)
+	lower := strings.ToLower(raw)
+	switch {
+	case strings.HasPrefix(lower, "webview://"):
+		return strings.TrimSpace(raw[len("webview://"):]), true
+	case strings.HasPrefix(lower, "video://"):
+		return strings.TrimSpace(raw[len("video://"):]), true
+	default:
+		return raw, false
+	}
+}
+
+// splitTXTStreams splits TVBox TXT alternatives on '#', keeping URL fragments
+// such as SPA hash routes ("#/channel/1") and media fragments ("#t=10").
+func splitTXTStreams(raw string) []string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	var parts []string
+	start := 0
+	for i := 0; i < len(raw); i++ {
+		if raw[i] != '#' || !txtHashSeparatesStreams(raw[start:i], raw[i+1:]) {
+			continue
+		}
+		parts = append(parts, raw[start:i])
+		start = i + 1
+	}
+	return append(parts, raw[start:])
+}
+
+func txtHashSeparatesStreams(before, after string) bool {
+	next, _, _ := strings.Cut(after, "#")
+	next = strings.TrimSpace(next)
+	if next == "" {
+		return true
+	}
+	if strings.Contains(next, "://") || strings.HasPrefix(next, "./") {
+		return true
+	}
+	// Absolute URLs keep "#/..." and other fragments; only a following stream
+	// URL starts a new alternative.
+	if strings.Contains(before, "://") {
+		return false
+	}
+	return strings.HasPrefix(next, "/")
 }
 
 func parseStream(base, raw string, headers map[string]string) Stream {
