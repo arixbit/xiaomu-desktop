@@ -130,7 +130,7 @@ func TestSourcesPageFiltersInvalidSitesAndAllowsRecovery(t *testing.T) {
 	if tt.HasText("故障站点A") || tt.HasText("停靠网盘B") || tt.HasText("全挂线路") {
 		t.Fatalf("invalid sites or dead-only line were not filtered out: %v", tt.Texts())
 	}
-	if !tt.HasText("已隐藏 3 个失效站点、1 个暂不兼容站点") {
+	if !tt.HasText("可用 1 站 · 3 个失效站点 · 1 个暂不兼容站点") {
 		t.Fatalf("filtered summary missing: %v", tt.Texts())
 	}
 
@@ -141,17 +141,20 @@ func TestSourcesPageFiltersInvalidSitesAndAllowsRecovery(t *testing.T) {
 		t.Fatalf("search queried known-failed site %d times", deadSearchHits.Load())
 	}
 
-	// Clicking "查看失效站点" reveals hidden sites on demand.
+	// Clicking the "失效" filter tab reveals hidden failed sites on demand.
 	a.nav = []routeKind{routeSources}
-	if err := tt.Click("查看失效站点"); err != nil {
-		t.Fatalf("click 查看失效站点: %v (texts=%v)", err, tt.Texts())
+	tt.Frame()
+	if err := tt.Click("失效"); err != nil {
+		t.Fatalf("click 失效 tab: %v (texts=%v)", err, tt.Texts())
 	}
-	if !tt.HasText("故障站点A") || !tt.HasText("停靠网盘B") || !tt.HasText("隐藏失效站点") {
-		t.Fatalf("failed sites not shown after toggle: %v", tt.Texts())
+	if !tt.HasText("故障站点A") || !tt.HasText("停靠网盘B") || tt.HasText("正常站点") {
+		t.Fatalf("failed sites not shown cleanly under 失效 tab: %v", tt.Texts())
 	}
 
 	// Once a previously dead site recovers, clicking speed test restores it automatically.
-	a.showFailedSites = false
+	if err := tt.Click("全部"); err != nil {
+		t.Fatalf("click 全部 tab: %v", err)
+	}
 	deadFixed.Store(true)
 	a.startSourceSpeedTest()
 	tt.Frame()

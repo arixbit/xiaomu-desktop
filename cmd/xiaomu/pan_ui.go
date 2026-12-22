@@ -22,6 +22,7 @@ type panUIState struct {
 	promptReason   string
 	onAuthSuccess  func()
 	cardExpanded   bool
+	cardCollapsed  bool
 }
 
 var panAccountProviders = []pan.Provider{
@@ -120,17 +121,21 @@ func isPanSiteKind(kind config.Kind) bool {
 	}
 }
 
-// panCredentialsSection renders the compact cloud-drive authorization strip
-// embedded inside the VOD configuration card on the Sources page.
+// panCredentialsSection renders the compact cloud-drive authorization panel
+// inside the right inspector column on the Sources page.
 func (a *app) panCredentialsSection(c *ui.Context) {
 	creds := a.panUI.creds
 	panSites := a.panSiteEntries()
-	anySignedIn := false
+	signedCount := 0
 	for _, provider := range panAccountProviders {
 		if creds.Has(provider) {
-			anySignedIn = true
-			break
+			signedCount++
 		}
+	}
+	hasRelevant := len(panSites) > 0 || signedCount > 0
+	expanded := a.panUI.cardExpanded
+	if hasRelevant {
+		expanded = !a.panUI.cardCollapsed
 	}
 	p := paletteFor(c)
 	var cleanProviders []string
@@ -139,68 +144,118 @@ func (a *app) panCredentialsSection(c *ui.Context) {
 			cleanProviders = append(cleanProviders, prov.Label())
 		}
 	}
-	renderBody := func() {
-		ui.Row(c).FillWidth().Wrap().Gap(10).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-			ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "网盘原画授权").FontSize(13.5).Bold()
-				ui.Text(c, "供下方网盘站点播放原画，仅存本机").FontSize(12).TextColor(p.textMuted)
+
+	ui.Column(c).FillWidth().Gap(10).Children(func() {
+		// Panel header: title + status count pill + collapse/expand toggle.
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+			ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "网盘原画授权").FontSize(14).Bold().SingleLine()
+				badgeText := "未登录"
+				badgeBg := p.surfaceSubtle
+				badgeBorder := p.border
+				badgeFg := p.textFaint
+				if signedCount > 0 {
+					badgeText = fmt.Sprintf("%d/%d 已登录", signedCount, len(panAccountProviders))
+					badgeBg = ui.RGBA(63, 185, 106, 0.15)
+					badgeBorder = ui.RGBA(63, 185, 106, 0.34)
+					badgeFg = p.successText
+				}
+				ui.Text(c, badgeText).Padding(2, 7).Radius(99).FontSize(10.5).Bold().FontFeatures("tnum").
+					Background(badgeBg).Border(1, badgeBorder).TextColor(badgeFg).SingleLine()
 			})
-			if len(cleanProviders) > 0 {
-				tempDir := creds.EffectiveTempDir()
-				scope := fmt.Sprintf("将清空 %s 中的「%s」目录（夸克/UC 会同时清理回收站），不影响其他目录",
-					strings.Join(cleanProviders, "、"), tempDir)
-				if a.running(jobPan) {
-					glassButton(c, "清理中…").Tooltip(scope).Disabled(true)
-				} else if a.armedDangerButtonWithTooltip(c, "pan-cleanup-temp", "清理临时文件", "确认清理？", scope) {
-					a.cleanupPanTempFiles()
+			toggleText := "展开"
+			toggleLabel := "展开网盘原画授权"
+			if expanded {
+				toggleText = "收起"
+				toggleLabel = "收起网盘原画授权"
+			}
+			toggle := ui.ButtonBase(c.Key("pan-toggle-collapse")).Padding(3, 7).Radius(6).Cursor(ui.CursorPointer).Label(toggleLabel)
+			tFg := p.textMuted
+			if toggle.Hovered() {
+				tFg = p.text
+				toggle.Background(p.surfaceHover)
+			}
+			applyPressPose(toggle)
+			toggle.Children(func() {
+				ui.Text(c, toggleText).FontSize(11.5).TextColor(tFg).SingleLine().PassThrough()
+			})
+			if toggle.Clicked() {
+				if hasRelevant {
+					a.panUI.cardCollapsed = !a.panUI.cardCollapsed
+				} else {
+					a.panUI.cardExpanded = !a.panUI.cardExpanded
 				}
 			}
 		})
-		if a.armed.key == "pan-cleanup-temp" && c.Now().Before(a.armed.until) && len(cleanProviders) > 0 {
-			ui.Text(c.Key("pan-cleanup-warn"), fmt.Sprintf("再次点击「确认清理？」将清空 %s 的「%s」目录（夸克/UC 含回收站），按 Esc 可取消。",
-				strings.Join(cleanProviders, "、"), creds.EffectiveTempDir())).
-				FontSize(12).TextColor(p.warning).Transition(transInlineBanner)
+
+		note := "播放网盘影片时自动按需授权，仅存本机"
+		if len(panSites) > 0 {
+			note = fmt.Sprintf("当前片源含 %d 个网盘站 · 授权仅存本机", len(panSites))
+		} else if signedCount > 0 {
+			note = "当前片源无网盘站 · 授权仅存本机"
 		}
-		ui.Row(c).FillWidth().Wrap().Gap(10).Children(func() {
-			for _, provider := range panAccountProviders {
+		ui.Text(c, note).FontSize(11.5).TextColor(p.textFaint)
+
+		if !expanded {
+			return
+		}
+
+		// Compact 4-row provider status list inside one crisp inner surface.
+		listBox := ui.Column(c).FillWidth().Clip()
+		applyInnerSurface(listBox, p, 10).Children(func() {
+			for idx, provider := range panAccountProviders {
+				if idx > 0 {
+					ui.Box(c).FillWidth().Height(1).Background(p.divider).PassThrough()
+				}
 				signedIn := creds.Has(provider)
-				tile := ui.Row(c).Key(string(provider)).Grow(1).MinWidth(180).Padding(9, 11).Gap(8).AlignItems(ui.Center)
-				applyInnerSurface(tile, p, 9).Children(func() {
+				row := ui.Row(c).Key("pan-row-"+string(provider)).FillWidth().Height(40).Padding(0, 11).Gap(8).AlignItems(ui.Center)
+				if row.Hovered() {
+					row.Background(ui.RGBA(255, 255, 255, 0.04))
+				}
+				row.Children(func() {
 					dotColor := p.textFaint
 					statusColor := p.textFaint
 					if signedIn {
 						dotColor = p.success
-						statusColor = p.textMuted
+						statusColor = p.successText
 					}
-					animDot := tile.AnimateColor("pan-dot", dotColor, animColor)
-					animStatus := tile.AnimateColor("pan-st", statusColor, animColor)
-					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-							ui.Box(c).Size(6, 6).Radius(3).Background(animDot).PassThrough()
-							ui.Text(c, provider.Label()).FontSize(12.5).Bold().SingleLine()
-						})
-						ui.Text(c, creds.Masked(provider)).FontSize(11).TextColor(animStatus).SingleLine().ContentTransition(ctReplace)
-					})
+					animDot := row.AnimateColor("pan-dot", dotColor, animColor)
+					animStatus := row.AnimateColor("pan-st", statusColor, animColor)
+					ui.Box(c).Size(6, 6).Radius(3).Background(animDot).PassThrough()
+					ui.Text(c, provider.Label()).FontSize(12.5).Bold().SingleLine().Grow(1).MinWidth(0)
 					if signedIn {
+						ui.Text(c, creds.Masked(provider)).FontSize(11).TextColor(animStatus).SingleLine().ContentTransition(ctReplace)
 						if a.armedDangerButtonCompact(c, "pan-logout-"+string(provider), "退出", "确认退出？") {
 							a.logoutPanProvider(provider)
 						}
 					} else {
-						if primaryButton(c, "登录").Padding(4, 10).FontSize(12).Clicked() {
+						if primaryButton(c, "登录").Padding(3, 10).FontSize(11.5).Label("登录 " + provider.Label()).Clicked() {
 							a.beginPanWebLogin(provider, nil)
 						}
 					}
 				})
 			}
 		})
-	}
-	if len(panSites) == 0 && !anySignedIn {
-		ui.Collapsible(c.Key("pan-accounts-optional"), "网盘原画授权（播放网盘影片时自动按需授权）", &a.panUI.cardExpanded, func() {
-			ui.Column(c).FillWidth().Padding(8, 0, 0, 0).Gap(10).Children(renderBody)
-		})
-		return
-	}
-	ui.Column(c).FillWidth().Gap(10).Children(renderBody)
+
+		if len(cleanProviders) > 0 {
+			tempDir := creds.EffectiveTempDir()
+			scope := fmt.Sprintf("将清空 %s 中的「%s」目录（夸克/UC 会同时清理回收站），不影响其他目录",
+				strings.Join(cleanProviders, "、"), tempDir)
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+				ui.Text(c, "清空网盘临时转存目录").FontSize(11).TextColor(p.textFaint).Grow(1).MinWidth(0)
+				if a.running(jobPan) {
+					glassButton(c, "清理中…").Padding(4, 10).FontSize(11.5).Tooltip(scope).Disabled(true)
+				} else if a.armedDangerButtonStyled(c, "pan-cleanup-temp", "清理临时文件", "确认清理？", scope, 4, 10, 11.5) {
+					a.cleanupPanTempFiles()
+				}
+			})
+			if a.armed.key == "pan-cleanup-temp" && c.Now().Before(a.armed.until) {
+				ui.Text(c.Key("pan-cleanup-warn"), fmt.Sprintf("再次点击「确认清理？」将清空 %s 的「%s」目录（夸克/UC 含回收站），按 Esc 可取消。",
+					strings.Join(cleanProviders, "、"), tempDir)).
+					FontSize(11.5).TextColor(p.warning).Transition(transInlineBanner)
+			}
+		}
+	})
 }
 
 func (a *app) panSiteEntries() []library.Entry {

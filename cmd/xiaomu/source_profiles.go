@@ -16,11 +16,12 @@ func (a *app) openSourceBackupDialog(live bool) {
 		a.openLiveDialog()
 		a.live.importBackup = true
 		a.live.input = ""
+		a.live.importName = ""
 		return
 	}
 	a.openImportDialog()
 	a.browser.importBackup = true
-	a.browser.importURL, a.browser.importAssets = "", ""
+	a.browser.importURL, a.browser.importAssets, a.browser.importName = "", "", ""
 	a.browser.importAdvanced = false
 }
 
@@ -33,6 +34,7 @@ func (a *app) activateSourceProfile(live bool, profile sourceProfile) {
 	if !a.canApplySourceProfile() || profile.URL == "" {
 		return
 	}
+	a.sourcesSwitchingURL = profile.URL
 	if live {
 		a.activateLiveProfile(profile)
 		return
@@ -46,6 +48,9 @@ func (a *app) activateSourceProfile(live bool, profile sourceProfile) {
 			return jobResult{}, errors.New("这个地址里没有影视站点或多仓入口")
 		}
 		return jobResult{apply: func() {
+			if a.sourcesSwitchingURL == profile.URL {
+				a.sourcesSwitchingURL = ""
+			}
 			if !a.canApplySourceProfile() {
 				return
 			}
@@ -56,6 +61,9 @@ func (a *app) activateSourceProfile(live bool, profile sourceProfile) {
 			a.browser.assets = profile.Assets
 			a.clearSiteHealth()
 			a.showFailedSites = false
+			if a.sourcesSiteFilter == 3 {
+				a.sourcesSiteFilter = 0
+			}
 			a.applyLibraryConfigMode(profile.URL, doc, nil, nil, nil, true)
 			a.setNotice("已启用影视配置")
 			if a.persist {
@@ -64,7 +72,12 @@ func (a *app) activateSourceProfile(live bool, profile sourceProfile) {
 				}
 			}
 		}}, nil
-	}, nil)
+	}, func(err error) {
+		if a.sourcesSwitchingURL == profile.URL {
+			a.sourcesSwitchingURL = ""
+		}
+		a.status = jobError("启用影视配置", err)
+	})
 }
 
 func (a *app) activateLiveProfile(profile sourceProfile) {
@@ -83,6 +96,9 @@ func (a *app) activateLiveProfile(profile sourceProfile) {
 			copy(sources[1:index+1], sources[:index])
 			sources[0] = source
 			return jobResult{apply: func() {
+				if a.sourcesSwitchingURL == profile.URL {
+					a.sourcesSwitchingURL = ""
+				}
 				if !a.canApplySourceProfile() {
 					return
 				}
@@ -105,5 +121,10 @@ func (a *app) activateLiveProfile(profile sourceProfile) {
 			}}, nil
 		}
 		return jobResult{}, errors.New("该地址未能加载任何直播频道")
-	}, nil)
+	}, func(err error) {
+		if a.sourcesSwitchingURL == profile.URL {
+			a.sourcesSwitchingURL = ""
+		}
+		a.status = jobError("启用直播源", err)
+	})
 }

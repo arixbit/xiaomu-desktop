@@ -32,6 +32,7 @@ type liveBrowser struct {
 	importOpen, restore      bool
 	importWasOpen            bool
 	importBackup             bool
+	importName               string
 	importErr                string
 	importJobGen             uint64
 	sources                  []iptv.Source
@@ -351,6 +352,7 @@ func (a *app) refreshLive(raw string) {
 func (a *app) openLiveDialog() {
 	a.live.importBackup = false
 	a.live.input = a.live.url
+	a.live.importName = a.profileNameForURL(true, a.live.url)
 	a.live.importErr = ""
 	a.live.importJobGen = 0
 	a.live.importOpen = true
@@ -361,8 +363,9 @@ func (a *app) loadLiveImport(raw string, switchToLive bool) {
 }
 
 func (a *app) loadLiveImportFromDialog(raw string) {
+	name := strings.TrimSpace(a.live.importName)
 	if a.live.importBackup {
-		if err := a.saveSourceProfile(true, sourceProfile{URL: raw}); err != nil {
+		if err := a.saveSourceProfile(true, sourceProfile{Name: name, URL: raw}); err != nil {
 			a.live.importErr = err.Error()
 			return
 		}
@@ -397,7 +400,11 @@ func (a *app) loadLiveImportMode(raw string, switchToLive, fromDialog bool) {
 			if fromDialog {
 				a.live.importJobGen = 0
 			}
-			a.applyLiveImport(raw, doc.Lives, switchToLive)
+			savedName := ""
+			if fromDialog {
+				savedName = a.live.importName
+			}
+			a.applyLiveImportWithName(raw, savedName, doc.Lives, switchToLive)
 		}}, nil
 	}, func(err error) {
 		if fromDialog {
@@ -420,6 +427,10 @@ func (a *app) loadLiveImportMode(raw string, switchToLive, fromDialog bool) {
 // applyLiveImport makes a channel list the live source. A list imported on its
 // own takes priority over the lives of the film library.
 func (a *app) applyLiveImport(raw string, sources []iptv.Source, switchToLive bool) {
+	a.applyLiveImportWithName(raw, "", sources, switchToLive)
+}
+
+func (a *app) applyLiveImportWithName(raw, name string, sources []iptv.Source, switchToLive bool) {
 	a.setLiveImport(raw, sources)
 	if switchToLive {
 		a.switchTab(routeLive)
@@ -427,7 +438,7 @@ func (a *app) applyLiveImport(raw string, sources []iptv.Source, switchToLive bo
 		a.setNotice("直播源已刷新")
 	}
 	if a.persist {
-		if err := a.saveLiveSource(raw); err != nil {
+		if err := a.saveLiveSourceWithName(raw, name); err != nil {
 			msg := "保存直播地址失败：" + err.Error()
 			if !switchToLive {
 				a.setBackgroundError(msg)
@@ -975,6 +986,11 @@ func (a *app) liveDialog(c *ui.Context) {
 		ui.Scroll(c).FillWidth().MaxHeight(max(float32(120), winH-176)).Gap(12).ScrollbarStyle(appScrollbar).Children(func() {
 			ui.Text(c, hint).TextColor(p.textMuted)
 			if ui.TextInput(c, &live.input).Label("直播地址").Placeholder("https://example.com/channels.m3u").FillWidth().AutoFocus().Submitted() {
+				if !a.running(jobLive) {
+					a.loadLiveImportFromDialog(live.input)
+				}
+			}
+			if ui.TextInput(c, &live.importName).Label("备注名称（可选）").Placeholder("留空自动从地址提取，方便多源区分").FillWidth().Submitted() {
 				if !a.running(jobLive) {
 					a.loadLiveImportFromDialog(live.input)
 				}
