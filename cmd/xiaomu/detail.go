@@ -42,10 +42,14 @@ type titlePage struct {
 	pending          library.Item      // the source being read
 	item             library.Item      // the source on show
 	session          source.Session
-	detail           *catalog.Detail
-	line             int  // chosen play line
-	chunk            int  // chosen range of episodes
-	synopsisExpanded bool // whether full description is expanded
+	detail             *catalog.Detail
+	line               int  // chosen play line
+	chunk              int  // chosen range of episodes
+	synopsisExpanded   bool // whether full description is expanded
+	sourcesExpanded    bool // whether the all-sources grid drawer is open
+	sourcesUserToggled bool // viewer explicitly opened/closed the source drawer
+	sourceFilter       int  // 0: all, 1: healthy, 2: pan
+	episodesDesc       bool // show episodes in descending order (latest first)
 }
 
 // openTitle shows a title. Without seeds, its sources are searched for in
@@ -428,6 +432,8 @@ func (a *app) openCandidate(item library.Item) {
 			t.applyDetail(detail)
 			t.line = a.preferredLine(t.name, item, *t.detail)
 			t.chunk = a.initialEpisodeChunk(t.name, *t.detail, t.line)
+			t.sourcesExpanded = false
+			t.sourcesUserToggled = false
 			delete(t.failed, key)
 			// The detail read is the freshest measurement of this
 			// site's speed; a failed read records nothing.
@@ -551,6 +557,8 @@ func (a *app) openCandidatesHedged(primary, backup library.Item) {
 						t.applyDetail(winner.detail)
 						t.line = a.preferredLine(t.name, winner.item, *t.detail)
 						t.chunk = a.initialEpisodeChunk(t.name, *t.detail, t.line)
+						t.sourcesExpanded = false
+						t.sourcesUserToggled = false
 						for fk, msg := range failed {
 							t.failed[fk] = msg
 						}
@@ -1104,22 +1112,12 @@ func (a *app) detailView(c *ui.Context) {
 				})
 			})
 		}
-		ui.Scroll(c.Key("detail-scroll")).Fill().Padding(62, 24, 24, 24).Gap(18).ScrollbarStyle(appScrollbar).Children(func() {
-			a.detailHero(c, t, posterSrc)
+		ui.Scroll(c.Key("detail-scroll")).Fill().Padding(62, 24, 24, 24).Gap(20).ScrollbarStyle(appScrollbar).Children(func() {
+			a.detailHero(c, t, posterSrc, candidates)
 			if a.title != t {
 				return
 			}
-			a.detailSourceStrip(c, candidates)
-			if a.title != t {
-				return
-			}
-			if f := a.playFailure; f != nil && t.detail != nil && !a.running(jobPlay) {
-				a.detailFailureBanner(c, f)
-				if a.title != t {
-					return
-				}
-			}
-			a.detailPlaybackSection(c)
+			a.detailWorkbench(c, candidates)
 		})
 	})
 }
@@ -1160,25 +1158,36 @@ func (a *app) detailLoading(t *titlePage) bool {
 }
 
 func detailScoreBadge(c *ui.Context, p appPalette, score string) {
-	ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, iconStarFilled).Size(12, 12).TextColor(p.gold).PassThrough()
-		ui.Text(c, "豆瓣 "+score).FontSize(13).Bold().TextColor(p.gold).SingleLine()
+	ui.Row(c).Gap(4).AlignItems(ui.Center).Padding(2, 8).Radius(6).
+		Background(p.goldSoft).Border(1, p.goldBorder).Shrink(0).Children(func() {
+		ui.Icon(c, iconStarFilled).Size(11, 11).TextColor(p.gold).PassThrough()
+		ui.Text(c, "豆瓣 "+score).FontSize(12.5).Bold().FontFeatures("tnum").TextColor(p.gold).SingleLine()
 	})
 }
 
 // detailHero renders the poster and editorial metadata at the top of the detail page.
-func (a *app) detailHero(c *ui.Context, t *titlePage, posterSrc ui.ImageSource) {
+func (a *app) detailHero(c *ui.Context, t *titlePage, posterSrc ui.ImageSource, candidates []library.Item) {
 	p := paletteFor(c)
+	search := &a.library.search
+	showRelated := titleKey(search.query) == titleKey(t.name) && len(search.groups) > 1 && len(candidates) > 0
 
 	ui.Row(c).FillWidth().Gap(22).AlignItems(ui.Start).Children(func() {
-		posterBox := ui.Box(c).Size(152, 224).Radius(12).Clip().Shrink(0).
+		posterBox := ui.Box(c).Size(154, 226).Radius(12).Clip().Shrink(0).
 			Background(p.cardPlaceholder).Border(1, p.borderControl).
 			Shadow(0, 12, 28, 0, ui.RGBA(0, 0, 0, 0.45))
 		posterBox.Children(func() {
 			applyPosterImage(c, posterBox, posterSrc)
 		})
 		ui.Column(c).Grow(1).MinWidth(0).Gap(10).Children(func() {
-			ui.Text(c, t.name).FontSize(30).Bold()
+			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Wrap().Children(func() {
+				ui.Text(c, t.name).FontSize(30).Bold().Grow(1).MinWidth(0)
+				if showRelated {
+					a.detailRelatedButton(c, len(search.groups))
+				}
+			})
+			if a.title != t {
+				return
+			}
 			if t.detail == nil {
 				loading := a.detailLoading(t)
 				if t.score != "" || loading {
@@ -1199,7 +1208,7 @@ func (a *app) detailHero(c *ui.Context, t *titlePage, posterSrc ui.ImageSource) 
 				}
 				ui.Row(c).FillWidth().Wrap().Gap(10).AlignItems(ui.Center).Padding(2, 0, 0, 0).Children(func() {
 					if loading {
-						skeletonBlock(c, "detail-cta-skel", p, 116, 38, 9, true)
+						skeletonBlock(c, "detail-cta-skel", p, 116, 40, 10, true)
 					}
 					a.favoriteButton(c)
 					a.shareButton(c)
@@ -1220,7 +1229,7 @@ func (a *app) detailHero(c *ui.Context, t *titlePage, posterSrc ui.ImageSource) 
 							shown = opening.message()
 						}
 					}
-					cta := ui.ButtonBase(c.Key("detail-play-cta")).Height(38).Padding(0, 18).Gap(8).Radius(9).
+					cta := ui.ButtonBase(c.Key("detail-play-cta")).Height(40).Padding(0, 20).Gap(8).Radius(10).
 						AlignItems(ui.Center).Cursor(ui.CursorPointer).Disabled(playingNow).Label(shown)
 					bg := p.accent
 					if playingNow {
@@ -1294,20 +1303,20 @@ func (a *app) detailHeroSynopsis(c *ui.Context, t *titlePage) {
 	p := paletteFor(c)
 	longSynopsis := len([]rune(t.detail.Content)) > 96
 	if !longSynopsis {
-		ui.Text(c, t.detail.Content).FontSize(13).LineHeight(1.55).TextColor(p.textMuted)
+		ui.Text(c, t.detail.Content).FontSize(13).LineHeight(1.58).TextColor(p.textMuted)
 		return
 	}
 	ui.Column(c).FillWidth().Gap(4).Children(func() {
 		ui.Box(c.Key("detail-synopsis-wrap")).FillWidth().Clip().
 			Transition(ui.ElementTransition{Animation: &animSurface, Height: true}).Children(func() {
-			synopsis := ui.Text(c, t.detail.Content).FontSize(13).LineHeight(1.55).TextColor(p.textMuted)
+			synopsis := ui.Text(c, t.detail.Content).FontSize(13).LineHeight(1.58).TextColor(p.textMuted)
 			if !t.synopsisExpanded {
 				synopsis.MaxLines(2)
 			}
 		})
-		shown, a11y := "更多", "展开简介"
+		shown, a11y := "展开全部", "展开简介"
 		if t.synopsisExpanded {
-			shown, a11y = "收起", "收起简介"
+			shown, a11y = "收起简介", "收起简介"
 		}
 		toggle := ui.ButtonBase(c.Key("detail-synopsis-toggle")).Padding(2, 0).
 			Cursor(ui.CursorPointer).AlignSelf(ui.Start).Label(a11y)
@@ -1328,7 +1337,7 @@ func (a *app) detailHeroSynopsis(c *ui.Context, t *titlePage) {
 func (a *app) detailRelatedButton(c *ui.Context, count int) {
 	p := paletteFor(c)
 	label := fmt.Sprintf("相近结果 (%d)", count)
-	btn := ui.ButtonBase(c.Key("detail-related")).Height(28).Padding(0, 10).Radius(8).
+	btn := ui.ButtonBase(c.Key("detail-related")).Height(28).Padding(0, 10).Gap(5).Radius(8).
 		AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).Label(label)
 	bg := p.surfaceSubtle
 	border := p.border
@@ -1340,6 +1349,7 @@ func (a *app) detailRelatedButton(c *ui.Context, count int) {
 	}
 	animFg := animateButtonChrome(btn, "detail-related", bg, border, fg)
 	btn.Children(func() {
+		ui.Text(c, "不是这部？").FontSize(11.5).TextColor(p.textFaint).SingleLine().PassThrough()
 		ui.Text(c, label+" ›").FontSize(12).FontFeatures("tnum").TextColor(animFg).SingleLine().ContentTransition(ctNumeric).PassThrough()
 	})
 	if applyPressPose(btn).Clicked() {
@@ -1355,29 +1365,27 @@ func (a *app) detailResumeProgress(c *ui.Context, t *titlePage) {
 	p := paletteFor(c)
 	pos := time.Duration(h.Position * float64(time.Second))
 	dur := time.Duration(h.Duration * float64(time.Second))
-	var parts []string
+	var summary string
 	switch {
 	case h.finished():
-		parts = append(parts, "已看完")
+		summary = "已看完"
 	case h.Duration > 0:
-		parts = append(parts, fmt.Sprintf("已看 %s / %s", playerClock(pos), playerClock(dur)))
+		summary = fmt.Sprintf("已看 %s / %s", playerClock(pos), playerClock(dur))
 	default:
-		parts = append(parts, "已看 "+playerClock(pos))
+		summary = "已看 " + playerClock(pos)
 	}
-	lineName := strings.TrimSpace(h.Line)
-	if line, ok := t.currentLine(); ok && strings.TrimSpace(line.Name) != "" {
-		lineName = strings.TrimSpace(line.Name)
-	}
-	if lineName != "" {
-		parts = append(parts, lineName)
-	}
-	ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Padding(2, 0, 0, 0).Children(func() {
+	epName := strings.TrimSpace(h.Episode)
+	ui.Row(c).Gap(10).AlignItems(ui.Center).Padding(5, 11).Radius(8).
+		Background(p.surface).Border(1, p.border).AlignSelf(ui.Start).Children(func() {
 		if h.Duration > 0 {
 			frac := min(max(h.Position/h.Duration, 0), 1)
-			ui.Progress(c, frac).Width(200).Height(3).Radius(1.5).
+			ui.Progress(c, frac).Width(136).Height(4).Radius(2).
 				Background(p.divider).TextColor(p.accent).Label("观看进度")
 		}
-		ui.Text(c, strings.Join(parts, " · ")).FontSize(12).TextColor(p.textMuted).SingleLine()
+		if epName != "" {
+			ui.Text(c, epName).FontSize(12).Bold().TextColor(p.text).SingleLine()
+		}
+		ui.Text(c, summary).FontSize(12).FontFeatures("tnum").TextColor(p.textMuted).SingleLine()
 	})
 }
 
@@ -1428,25 +1436,188 @@ func detailSourceFailBadge(msg string) string {
 	return "失败"
 }
 
-// detailSourceStrip renders the left-clustered source header ("片源", count,
-// background search / find-more-sources, related results) above the full-width
-// horizontally scrollable strip of candidate sources.
-func (a *app) detailSourceStrip(c *ui.Context, candidates []library.Item) {
+type detailSourceMeta struct {
+	state       sourceChipState
+	isPan       bool
+	latencyText string
+	tier        int
+	tip         string
+}
+
+func (a *app) detailSourceStatus(t *titlePage, item library.Item) detailSourceMeta {
+	key := itemKey(item)
+	loading := a.running(jobTitle) && itemKey(t.pending) == key
+	state := detailSourceChipState(t, item, a.playFailure)
+	meta := detailSourceMeta{
+		state: state,
+		isPan: isPanSiteKind(item.Entry.Site.Kind),
+		tip:   item.Entry.Label(),
+	}
+	switch {
+	case loading:
+		meta.latencyText = "读取中…"
+	case state == sourceChipFailed || state == sourceChipSelectedFailed:
+		msg := t.failed[key]
+		if msg == "" && a.playFailure != nil && a.playFailure.err != nil {
+			msg = a.playFailure.err.Error()
+		}
+		meta.latencyText = detailSourceFailBadge(msg)
+		if msg != "" {
+			meta.tip = msg
+		}
+	default:
+		if d, ok := a.latency.get(item.Entry.Key()); ok {
+			meta.latencyText = formatLatency(d)
+			meta.tier = latencyTier(d.Milliseconds())
+		}
+	}
+	return meta
+}
+
+func detailSourceDotColor(p appPalette, state sourceChipState, tier int) ui.Color {
+	switch state {
+	case sourceChipFailed, sourceChipSelectedFailed:
+		return p.danger
+	default:
+		switch tier {
+		case 1:
+			return p.success
+		case 2:
+			return p.warning
+		case 3:
+			return p.textFaint
+		default:
+			if state == sourceChipSelected {
+				return p.success
+			}
+			return p.success
+		}
+	}
+}
+
+func detailSourceLatencyColor(p appPalette, state sourceChipState, tier int) ui.Color {
+	switch {
+	case state == sourceChipFailed || state == sourceChipSelectedFailed:
+		return p.dangerLightText
+	case tier == 1:
+		return p.successText
+	case tier == 3:
+		return p.warning
+	default:
+		return p.textMuted
+	}
+}
+
+func (a *app) detailActiveCandidate(t *titlePage, candidates []library.Item) (library.Item, bool) {
+	if len(candidates) == 0 {
+		return library.Item{}, false
+	}
+	if t != nil && t.item.Entry.Config != nil {
+		target := itemKey(t.item)
+		for _, item := range candidates {
+			if itemKey(item) == target {
+				return item, true
+			}
+		}
+	}
+	if t != nil && a.running(jobTitle) && t.pending.Entry.Config != nil {
+		target := itemKey(t.pending)
+		for _, item := range candidates {
+			if itemKey(item) == target {
+				return item, true
+			}
+		}
+	}
+	return candidates[0], true
+}
+
+func (a *app) detailSourceDrawerOpen(t *titlePage, candidates []library.Item) bool {
+	if t == nil || len(candidates) <= 1 {
+		return false
+	}
+	if t.sourcesExpanded {
+		return true
+	}
+	return !t.sourcesUserToggled && (t.currentFailed() || a.playFailure != nil)
+}
+
+// detailWorkbench renders the unified dark-glass playback card combining the
+// compact source+line toolbar, expandable multi-column source grid, failure
+// banner, and episode selection stage.
+func (a *app) detailWorkbench(c *ui.Context, candidates []library.Item) {
+	t := a.title
+	if t == nil {
+		return
+	}
+	p := paletteFor(c)
+	card := applySurface(ui.Column(c.Key("detail-workbench")).FillWidth().Clip(), p, 16)
+	card.Children(func() {
+		drawerOpen := a.detailSourceDrawerOpen(t, candidates)
+		a.detailWorkbenchHeader(c, candidates, drawerOpen)
+		if a.title != t {
+			return
+		}
+		if drawerOpen {
+			a.detailSourceDrawer(c, candidates)
+			if a.title != t {
+				return
+			}
+		}
+		if t.currentFailed() && a.playFailure == nil {
+			failHint := "当前来源播不了，换一个试试"
+			if len(candidates) <= 1 {
+				failHint = "当前来源播不了，可查找其他来源"
+			}
+			if reason := t.failed[itemKey(t.item)]; reason != "" {
+				failHint += " · " + reason
+			}
+			ui.Box(c).FillWidth().Padding(12, 18, 0, 18).Children(func() {
+				ui.Text(c.Key("detail-cur-failed"), failHint).FontSize(12.5).TextColor(p.dangerLightText).Transition(transInlineBanner)
+			})
+		}
+		if f := a.playFailure; f != nil && t.detail != nil && !a.running(jobPlay) {
+			ui.Box(c).FillWidth().Padding(14, 18, 0, 18).Children(func() {
+				a.detailFailureBanner(c, f)
+			})
+			if a.title != t {
+				return
+			}
+		}
+		a.detailPlaybackSection(c, candidates)
+	})
+}
+
+func (a *app) detailWorkbenchHeader(c *ui.Context, candidates []library.Item, drawerOpen bool) {
 	t, search := a.title, &a.library.search
 	p := paletteFor(c)
 	lookup := a.titleSearch()
 	searching := lookup.running && titleKey(lookup.query) == titleKey(t.name)
-	showRelated := titleKey(search.query) == titleKey(t.name) && len(search.groups) > 1 && len(candidates) > 0
-	ui.Column(c).FillWidth().Gap(9).Children(func() {
-		ui.Row(c).FillWidth().MinHeight(28).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "片源").FontSize(14).Bold().TextColor(p.text).SingleLine().Shrink(0)
-			if len(candidates) > 0 {
-				ui.Text(c, fmt.Sprintf("共 %d 个来源", len(candidates))).
-					FontSize(12).FontFeatures("tnum").TextColor(p.textFaint).SingleLine().Shrink(0).ContentTransition(ctNumeric)
-			}
+
+	ui.Column(c.Key("detail-workbench-header")).FillWidth().Children(func() {
+		ui.Row(c.Key("detail-workbench-bar")).FillWidth().Padding(13, 18).Gap(12).AlignItems(ui.Start).Wrap().
+			Background(ui.RGBA(255, 255, 255, 0.02)).Children(func() {
+			// Left: current source selector + subordinate play-line segmented switcher.
+			ui.Row(c).Grow(1).MinWidth(0).Wrap().Gap(12).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
+					ui.Text(c, "片源").FontSize(12).Bold().TextColor(p.textFaint).SingleLine().Shrink(0)
+					if active, ok := a.detailActiveCandidate(t, candidates); ok {
+						a.detailSourceTrigger(c, t, active, len(candidates), drawerOpen)
+					} else if searching {
+						detailSourceChipsSkeleton(c, p)
+					} else {
+						ui.Text(c, "暂无来源").FontSize(12.5).TextColor(p.textFaint).SingleLine()
+					}
+				})
+				if a.title != t {
+					return
+				}
+				a.detailWorkbenchLineSwitcher(c, t)
+			})
+
+			// Right: background source scan progress or find-more-sources action.
 			switch {
 			case searching:
-				stopBtn := ui.ButtonBase(c.Key("detail-search-status")).Height(28).Padding(0, 10).Gap(6).Radius(8).
+				stopBtn := ui.ButtonBase(c.Key("detail-search-status")).Height(30).Padding(0, 10).Gap(6).Radius(8).
 					AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).
 					Tooltip("点击停止后台找源").Label("停止后台找源")
 				bg := p.accentSoft
@@ -1464,7 +1635,7 @@ func (a *app) detailSourceStrip(c *ui.Context, candidates []library.Item) {
 					a.stopScan(lookup)
 				}
 			case !a.inStack(routeSearch) && a.library.root != nil && titleKey(search.query) != titleKey(t.name):
-				findBtn := ui.ButtonBase(c.Key("detail-find-sources")).Height(28).Padding(0, 10).Gap(5).Radius(8).
+				findBtn := ui.ButtonBase(c.Key("detail-find-sources")).Height(30).Padding(0, 10).Gap(5).Radius(8).
 					AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).Label("查找其他来源")
 				bg := p.surfaceSubtle
 				border := p.border
@@ -1483,87 +1654,342 @@ func (a *app) detailSourceStrip(c *ui.Context, candidates []library.Item) {
 					a.startScan(search, t.name, false)
 				}
 			}
-			if showRelated {
-				a.detailRelatedButton(c, len(search.groups))
-			}
 		})
-		if len(candidates) > 0 {
-			ui.Row(c.Key("detail-source-viewport")).FillWidth().Height(36).AlignItems(ui.Center).Children(func() {
-				ui.ScrollHorizontal(c.Key("detail-source-chips")).Label("片源列表").Tooltip("横向滚动查看更多片源").Grow(1).MinWidth(0).Height(36).
-					Padding(0, 4, 0, 0).Gap(8).AlignItems(ui.Center).Scrollbars(false).Children(func() {
-					for _, item := range candidates {
-						if a.title != t {
-							return
+		ui.Box(c).FillWidth().Height(1).Background(p.divider)
+	})
+}
+
+func (a *app) detailSourceTrigger(c *ui.Context, t *titlePage, item library.Item, total int, drawerOpen bool) {
+	p := paletteFor(c)
+	meta := a.detailSourceStatus(t, item)
+	failed := meta.state == sourceChipFailed || meta.state == sourceChipSelectedFailed
+	multi := total > 1
+
+	label := "来源 " + item.Entry.Label()
+	if multi {
+		label = "切换片源"
+	}
+	btn := ui.ButtonBase(c.Key("detail-source-toggle")).Height(34).Padding(0, 11).Gap(7).Radius(9).
+		AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).Label(label).Tooltip(meta.tip)
+
+	bg := p.controlBg
+	border := p.borderControl
+	fg := p.text
+	switch {
+	case failed:
+		bg = p.dangerSoft
+		border = p.dangerBorder
+		fg = p.dangerLightText
+		if btn.Hovered() {
+			bg = ui.RGBA(239, 68, 68, 0.22)
+			border = p.danger
+		}
+	case drawerOpen:
+		bg = p.surfaceSelected
+		border = p.borderControl
+	case btn.Hovered():
+		bg = p.controlHover
+		border = p.borderControl
+	}
+	animFg := animateButtonChrome(btn, "detail-src-trig", bg, border, fg)
+	dotColor := btn.AnimateColor("detail-src-dot", detailSourceDotColor(p, meta.state, meta.tier), animColor)
+
+	btn.Children(func() {
+		ui.Box(c).Size(6.5, 6.5).Radius(3.5).Background(dotColor).PassThrough()
+		ui.Text(c, item.Entry.Label()).FontSize(13).Bold().TextColor(animFg).SingleLine().PassThrough()
+		if meta.isPan {
+			ui.Text(c, "网盘").FontSize(10).Bold().Padding(1, 5).Radius(4).
+				Background(p.goldSoft).TextColor(p.gold).SingleLine().PassThrough()
+		}
+		if meta.latencyText != "" {
+			lc := detailSourceLatencyColor(p, meta.state, meta.tier)
+			ui.Text(c, meta.latencyText).FontSize(11.5).FontFeatures("tnum").
+				TextColor(btn.AnimateColor("detail-src-lat", lc, animColor)).
+				SingleLine().ContentTransition(ctNumeric).PassThrough()
+		}
+		if multi {
+			ui.Text(c, fmt.Sprintf("%d 个来源", total)).FontSize(11).FontFeatures("tnum").
+				Padding(1, 6).Radius(99).Background(p.surfaceHover).TextColor(p.textMuted).
+				SingleLine().ContentTransition(ctNumeric).PassThrough()
+			chev := iconChevronDown
+			if drawerOpen {
+				chev = iconChevronUp
+			}
+			ui.Icon(c, chev).Size(13, 13).TextColor(p.textMuted).PassThrough()
+		}
+	})
+	if applyPressPose(btn).Clicked() {
+		if multi {
+			t.sourcesExpanded = !drawerOpen
+			t.sourcesUserToggled = true
+		} else if failed {
+			t.auto = false
+			a.openCandidate(item)
+		}
+	}
+}
+
+func (a *app) detailWorkbenchLineSwitcher(c *ui.Context, t *titlePage) {
+	if t.detail == nil || len(t.detail.Sources) == 0 {
+		return
+	}
+	line, ok := t.currentLine()
+	if !ok {
+		return
+	}
+	showLines := len(t.detail.Sources) > 1 || !isGenericLineName(line.Name)
+	if !showLines {
+		return
+	}
+	p := paletteFor(c)
+	ui.Row(c.Key("detail-line-group")).Gap(8).AlignItems(ui.Center).Shrink(1).MinWidth(0).Children(func() {
+		ui.Text(c, "线路").FontSize(12).Bold().TextColor(p.textFaint).SingleLine().Shrink(0)
+		if len(t.detail.Sources) == 1 {
+			ui.Text(c, strings.TrimSpace(line.Name)).FontSize(12.5).TextColor(p.textMuted).SingleLine()
+			return
+		}
+		ui.Box(c.Key("detail-line-segmented")).Padding(3).Radius(9).
+			Background(ui.RGBA(0, 0, 0, 0.24)).Border(1, p.border).Shrink(1).MinWidth(0).Children(func() {
+			ui.ScrollHorizontal(c.Key("detail-line-tabs")).Gap(2).AlignItems(ui.Center).Scrollbars(false).Children(func() {
+				for i, src := range t.detail.Sources {
+					name := strings.TrimSpace(src.Name)
+					if name == "" {
+						name = fmt.Sprintf("线路 %d", i+1)
+					}
+					selected := i == t.line
+					btn := ui.ButtonBase(c.Key(fmt.Sprintf("line-%d", i))).Height(26).Padding(0, 10).Radius(6.5).
+						AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).Label(name)
+					bg := ui.Transparent
+					fg := p.textMuted
+					if selected {
+						bg = p.surfaceSelected
+						fg = p.text
+					} else if btn.Hovered() {
+						bg = p.surfaceSubtle
+						fg = p.text
+					}
+					btn.Background(btn.AnimateColor("line-seg-bg", bg, animColor))
+					animFg := btn.AnimateColor("line-seg-fg", fg, animColor)
+					btn.Children(func() {
+						txt := ui.Text(c, name).FontSize(12).TextColor(animFg).SingleLine().PassThrough()
+						if selected {
+							txt.Bold()
 						}
-						key := itemKey(item)
-						loading := a.running(jobTitle) && itemKey(t.pending) == key
-						state := detailSourceChipState(t, item, a.playFailure)
-						isPan := isPanSiteKind(item.Entry.Site.Kind)
-						latencyText := ""
-						tier := 0
-						tip := item.Entry.Label()
-						switch {
-						case loading:
-							latencyText = "读取中…"
-						case state == sourceChipFailed || state == sourceChipSelectedFailed:
-							msg := t.failed[key]
-							if msg == "" && a.playFailure != nil && a.playFailure.err != nil {
-								msg = a.playFailure.err.Error()
-							}
-							latencyText = detailSourceFailBadge(msg)
-							if msg != "" {
-								tip = msg
-							}
-						default:
-							if d, ok := a.latency.get(item.Entry.Key()); ok {
-								latencyText = formatLatency(d)
-								tier = latencyTier(d.Milliseconds())
-							}
+					})
+					if applyPressPose(btn).Clicked() {
+						t.line, t.chunk = i, 0
+						a.playFailure = nil
+					}
+				}
+			})
+		})
+	})
+}
+
+func (a *app) detailSourceGridColumns(c *ui.Context) int {
+	winW, _ := c.Size()
+	if winW <= 0 {
+		return 3
+	}
+	sideW, _ := a.sidebarLayout(winW)
+	contentW := winW - sideW - 96
+	switch {
+	case contentW >= 960:
+		return 4
+	case contentW >= 640:
+		return 3
+	case contentW >= 420:
+		return 2
+	default:
+		return 1
+	}
+}
+
+func (a *app) detailSourceDrawer(c *ui.Context, candidates []library.Item) {
+	t := a.title
+	p := paletteFor(c)
+
+	healthyCount, panCount, failedCount := 0, 0, 0
+	for _, item := range candidates {
+		st := detailSourceChipState(t, item, a.playFailure)
+		if st == sourceChipFailed || st == sourceChipSelectedFailed {
+			failedCount++
+		} else {
+			healthyCount++
+		}
+		if isPanSiteKind(item.Entry.Site.Kind) {
+			panCount++
+		}
+	}
+	showFilters := failedCount > 0 || panCount > 0
+	if !showFilters || (t.sourceFilter == 2 && panCount == 0) || (t.sourceFilter == 1 && healthyCount == 0) {
+		t.sourceFilter = 0
+	}
+
+	filtered := candidates
+	if t.sourceFilter != 0 {
+		filtered = make([]library.Item, 0, len(candidates))
+		for _, item := range candidates {
+			st := detailSourceChipState(t, item, a.playFailure)
+			switch t.sourceFilter {
+			case 1:
+				if st != sourceChipFailed && st != sourceChipSelectedFailed {
+					filtered = append(filtered, item)
+				}
+			case 2:
+				if isPanSiteKind(item.Entry.Site.Kind) {
+					filtered = append(filtered, item)
+				}
+			}
+		}
+	}
+
+	drawerBg := ui.RGBA(7, 10, 20, 0.36)
+	if p.reduceTransparency {
+		drawerBg = p.surfaceInner
+	}
+
+	ui.Column(c.Key("detail-source-drawer")).FillWidth().Background(drawerBg).
+		Transition(transInlineReveal).Children(func() {
+		ui.Column(c).FillWidth().Padding(14, 18, 16, 18).Gap(12).Children(func() {
+			// Drawer header row
+			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
+				ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+					ui.Text(c, "切换片源").FontSize(12.5).Bold().TextColor(p.text).SingleLine()
+					ui.Text(c, "已按速度与可用性排序").FontSize(11.5).TextColor(p.textFaint).SingleLine()
+					if showFilters {
+						a.detailSourceFilterPill(c, t, 0, fmt.Sprintf("全部 %d", len(candidates)))
+						if healthyCount > 0 && failedCount > 0 {
+							a.detailSourceFilterPill(c, t, 1, fmt.Sprintf("可用 %d", healthyCount))
 						}
-						chipEl := sourceStatusChip(c, "src-"+key, item.Entry.Label(), isPan, latencyText, tier, state).
-							Label("来源 " + item.Entry.Label()).Tooltip(tip)
-						if chipEl.Clicked() {
-							t.auto = false
-							a.openCandidate(item)
+						if panCount > 0 {
+							a.detailSourceFilterPill(c, t, 2, fmt.Sprintf("网盘 %d", panCount))
 						}
 					}
 				})
-				if len(candidates) > 1 {
-					ui.Box(c.Key("detail-source-more")).Width(20).Height(36).Shrink(0).Center().PassThrough().Children(func() {
-						ui.Text(c, "›").FontSize(18).TextColor(p.accent).PassThrough()
-					})
+				collapse := ui.ButtonBase(c.Key("detail-source-collapse")).Height(26).Padding(0, 10).Radius(7).
+					AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).Label("收起片源")
+				cBg := p.surfaceSubtle
+				cBorder := p.border
+				cFg := p.textMuted
+				if collapse.Hovered() {
+					cBg = p.surfaceHover
+					cBorder = p.borderControl
+					cFg = p.text
+				}
+				animFg := animateButtonChrome(collapse, "src-collapse", cBg, cBorder, cFg)
+				collapse.Children(func() {
+					ui.Text(c, "收起").FontSize(11.5).TextColor(animFg).SingleLine().PassThrough()
+				})
+				if applyPressPose(collapse).Clicked() {
+					t.sourcesExpanded = false
+					t.sourcesUserToggled = true
 				}
 			})
-		} else if searching {
-			detailSourceChipsSkeleton(c, p)
-		}
-		if a.title != t {
-			return
-		}
-		if t.currentFailed() && a.playFailure == nil {
-			failHint := "当前来源播不了，换一个试试"
-			if len(candidates) <= 1 {
-				failHint = "当前来源播不了，可查找其他来源"
-			}
-			if reason := t.failed[itemKey(t.item)]; reason != "" {
-				failHint += " · " + reason
-			}
-			ui.Text(c.Key("detail-cur-failed"), failHint).FontSize(12.5).TextColor(p.dangerLightText).Transition(transInlineBanner)
-		}
-		if len(candidates) == 0 && !searching {
-			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "片库里没有找到《"+t.name+"》。").FontSize(13).TextColor(p.textMuted).Grow(1)
-				if len(search.groups) > 0 && primaryButton(c, "查看相近结果").Clicked() {
-					a.showRelated()
+
+			// Responsive multi-column source grid
+			cols := a.detailSourceGridColumns(c)
+			ui.Grid(c.Key("detail-source-grid")).Label("片源列表").FillWidth().Columns(cols).Gap(8).Children(func() {
+				for _, item := range filtered {
+					if a.title != t {
+						return
+					}
+					if a.detailSourceGridCard(c, t, item).Clicked() {
+						t.auto = false
+						a.openCandidate(item)
+					}
 				}
 			})
+		})
+		ui.Box(c).FillWidth().Height(1).Background(p.divider)
+	})
+}
+
+func (a *app) detailSourceFilterPill(c *ui.Context, t *titlePage, mode int, label string) {
+	p := paletteFor(c)
+	active := t.sourceFilter == mode
+	btn := ui.ButtonBase(c.Key(fmt.Sprintf("src-filter-%d", mode))).Height(24).Padding(0, 9).Radius(99).
+		AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).Label(label)
+	bg := p.surfaceSubtle
+	border := ui.Transparent
+	fg := p.textMuted
+	if active {
+		bg = p.surfaceSelected
+		border = p.borderControl
+		fg = p.text
+	} else if btn.Hovered() {
+		bg = p.surfaceHover
+		fg = p.text
+	}
+	animFg := animateButtonChrome(btn, "src-flt", bg, border, fg)
+	btn.Children(func() {
+		txt := ui.Text(c, label).FontSize(11.5).FontFeatures("tnum").TextColor(animFg).SingleLine().PassThrough()
+		if active {
+			txt.Bold()
 		}
 	})
+	if applyPressPose(btn).Clicked() {
+		t.sourceFilter = mode
+	}
+}
+
+func (a *app) detailSourceGridCard(c *ui.Context, t *titlePage, item library.Item) ui.Element {
+	p := paletteFor(c)
+	key := itemKey(item)
+	meta := a.detailSourceStatus(t, item)
+	btn := ui.ButtonBase(c.Key("src-"+key)).FillWidth().Height(38).Padding(0, 11).Gap(8).Radius(9).
+		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("来源 " + item.Entry.Label()).Tooltip(meta.tip)
+
+	bg := p.surfaceInner
+	border := p.border
+	fg := p.text
+	bold := false
+	switch meta.state {
+	case sourceChipSelected:
+		bg = p.accentSoft
+		border = p.accentBorder
+		bold = true
+	case sourceChipFailed:
+		bg = p.dangerSoft
+		border = p.dangerBorder
+		fg = p.dangerLightText
+	case sourceChipSelectedFailed:
+		bg = p.dangerSoft
+		border = p.danger
+		fg = p.dangerLightText
+		bold = true
+	default:
+		if btn.Hovered() {
+			bg = p.surfaceHover
+			border = p.borderControl
+		}
+	}
+	animFg := animateButtonChrome(btn, "src-card", bg, border, fg)
+	dotColor := btn.AnimateColor("src-card-dot", detailSourceDotColor(p, meta.state, meta.tier), animColor)
+
+	btn.Children(func() {
+		ui.Box(c).Size(6, 6).Radius(3).Background(dotColor).Shrink(0).PassThrough()
+		nameEl := ui.Text(c, item.Entry.Label()).FontSize(12.5).TextColor(animFg).SingleLine().Grow(1).MinWidth(0).PassThrough()
+		if bold {
+			nameEl.Bold()
+		}
+		if meta.isPan {
+			ui.Text(c, "网盘").FontSize(10).Bold().Padding(1, 5).Radius(4).
+				Background(p.goldSoft).TextColor(p.gold).SingleLine().Shrink(0).PassThrough()
+		}
+		if meta.latencyText != "" {
+			lc := detailSourceLatencyColor(p, meta.state, meta.tier)
+			ui.Text(c, meta.latencyText).FontSize(11.5).FontFeatures("tnum").
+				TextColor(btn.AnimateColor("src-card-lat", lc, animColor)).
+				SingleLine().Shrink(0).ContentTransition(ctNumeric).PassThrough()
+		}
+	})
+	return applyPressPose(btn)
 }
 
 func (a *app) detailFailureBanner(c *ui.Context, f *episodeFailure) {
 	p := paletteFor(c)
-	ui.Row(c.Key("detail-failure")).FillWidth().Padding(10, 14).Gap(12).AlignItems(ui.Center).Wrap().
+	ui.Row(c.Key("detail-failure")).FillWidth().Padding(11, 14).Gap(12).AlignItems(ui.Center).Wrap().
 		Radius(11).Background(p.dangerSoft).Border(1, p.dangerBorder).Transition(transInlineReveal).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(220).Gap(3).Children(func() {
 			ui.Text(c, f.line+" · "+f.episode.Name).FontSize(13).Bold().TextColor(p.dangerLightText)
@@ -1584,11 +2010,11 @@ func (a *app) detailEpisodeColumns(c *ui.Context) int {
 		return 10
 	}
 	sideW, _ := a.sidebarLayout(winW)
-	contentW := winW - sideW - 78
+	contentW := winW - sideW - 108
 	switch {
-	case contentW >= 760:
+	case contentW >= 740:
 		return 10
-	case contentW >= 560:
+	case contentW >= 540:
 		return 8
 	default:
 		return 5
@@ -1608,118 +2034,176 @@ func useEpisodeGrid(episodes []catalog.Episode) bool {
 	return longCount*3 < len(episodes)
 }
 
-func (a *app) detailPlaybackSection(c *ui.Context) {
+func (a *app) detailPlaybackSection(c *ui.Context, candidates []library.Item) {
 	t := a.title
 	if t == nil {
 		return
 	}
-	if t.detail == nil {
-		if a.detailLoading(t) {
-			detailPlaybackSkeleton(c, a.detailEpisodeColumns(c))
-		}
-		return
-	}
 	p := paletteFor(c)
-	if len(t.detail.Sources) == 0 {
-		ui.Text(c, "这个站点没有提供可播放分集，换一个来源试试。").FontSize(13).TextColor(p.textMuted)
-		return
-	}
-	line, ok := t.currentLine()
-	if !ok {
-		return
-	}
-	count := len(line.Episodes)
-	if t.chunk*episodeChunk >= count {
-		t.chunk = 0
-	}
-	showLines := len(t.detail.Sources) > 1 || !isGenericLineName(line.Name)
-	showChunks := count > episodeChunk
-	if showLines || showChunks {
-		ui.Column(c).FillWidth().Gap(7).Children(func() {
-			if count > 1 {
-				ui.Text(c, "选集").FontSize(14).Bold().TextColor(p.text).SingleLine()
+	search := &a.library.search
+	lookup := a.titleSearch()
+	searching := lookup.running && titleKey(lookup.query) == titleKey(t.name)
+
+	ui.Column(c.Key("detail-episodes-stage")).FillWidth().Padding(16, 18, 20, 18).Gap(13).Children(func() {
+		if t.detail == nil {
+			if a.detailLoading(t) {
+				detailPlaybackSkeleton(c, a.detailEpisodeColumns(c))
+				return
 			}
-			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-				if showLines {
-					ui.ScrollHorizontal(c.Key("detail-line-tabs")).Grow(1).MinWidth(0).Gap(18).Scrollbars(false).Children(func() {
-						for i, src := range t.detail.Sources {
-							name := strings.TrimSpace(src.Name)
-							if name == "" {
-								name = fmt.Sprintf("线路 %d", i+1)
+			if len(candidates) == 0 && !searching {
+				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, "片库里没有找到《"+t.name+"》。").FontSize(13).TextColor(p.textMuted).Grow(1)
+					if len(search.groups) > 0 && primaryButton(c, "查看相近结果").Clicked() {
+						a.showRelated()
+					}
+				})
+			}
+			return
+		}
+		if len(t.detail.Sources) == 0 {
+			ui.Text(c, "这个站点没有提供可播放分集，换一个来源试试。").FontSize(13).TextColor(p.textMuted)
+			return
+		}
+		line, ok := t.currentLine()
+		if !ok {
+			return
+		}
+		count := len(line.Episodes)
+		if count == 0 {
+			ui.Text(c, "这条线路暂无可播放分集，换一条线路试试。").FontSize(13).TextColor(p.textMuted)
+			return
+		}
+		if t.chunk*episodeChunk >= count {
+			t.chunk = 0
+		}
+
+		// Episodes header (only for multi-episode titles; single-episode movies stay minimal).
+		if count > 1 {
+			showChunks := count > episodeChunk
+			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
+				ui.Row(c).Grow(1).MinWidth(0).Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
+					ui.Text(c, "选集").FontSize(15).Bold().TextColor(p.text).SingleLine().Shrink(0)
+					ui.Text(c, fmt.Sprintf("共 %d 集", count)).FontSize(12).FontFeatures("tnum").
+						TextColor(p.textFaint).SingleLine().Shrink(0).ContentTransition(ctNumeric)
+					if showChunks {
+						ui.Row(c).Gap(4).AlignItems(ui.Center).Wrap().Children(func() {
+							for i := 0; i*episodeChunk < count; i++ {
+								lo := i*episodeChunk + 1
+								hi := min((i+1)*episodeChunk, count)
+								label := fmt.Sprintf("%d–%d", lo, hi)
+								if t.episodesDesc {
+									revLo := count - i*episodeChunk
+									revHi := max(1, count-(i+1)*episodeChunk+1)
+									label = fmt.Sprintf("%d–%d", revLo, revHi)
+								}
+								activeChunk := i == t.chunk
+								cBtn := ui.ButtonBase(c.Key(fmt.Sprintf("chunk-%d", i))).Height(26).Padding(0, 10).Radius(7).
+									AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).Label(label)
+								cBg := p.surfaceSubtle
+								cBorder := ui.Transparent
+								cFg := p.textMuted
+								if activeChunk {
+									cBg = p.accentSoft
+									cBorder = p.accentBorder
+									cFg = p.accentLightText
+								} else if cBtn.Hovered() {
+									cBg = p.surfaceHover
+									cFg = p.text
+								}
+								animFg := animateButtonChrome(cBtn, "chunk-pill", cBg, cBorder, cFg)
+								cBtn.Children(func() {
+									txt := ui.Text(c, label).FontSize(12).FontFeatures("tnum").TextColor(animFg).SingleLine().PassThrough()
+									if activeChunk {
+										txt.Bold()
+									}
+								})
+								if applyPressPose(cBtn).Clicked() {
+									t.chunk = i
+								}
 							}
-							if underlineTab(c, "detail-line", fmt.Sprintf("line-%d", i), name, i == t.line).Clicked() {
-								t.line, t.chunk = i, 0
-								a.playFailure = nil
-							}
-						}
-					})
-				} else {
-					ui.Spacer(c)
+						})
+					}
+				})
+
+				orderText := "正序"
+				orderTip := "切换为倒序（最新集在前）"
+				if t.episodesDesc {
+					orderText = "倒序"
+					orderTip = "切换为正序（第1集在前）"
 				}
-				if showChunks {
-					ui.Row(c).Gap(14).AlignItems(ui.Center).Shrink(0).Children(func() {
-						for i := 0; i*episodeChunk < count; i++ {
-							label := fmt.Sprintf("%d–%d", i*episodeChunk+1, min((i+1)*episodeChunk, count))
-							if underlineTab(c, "detail-chunk", fmt.Sprintf("chunk-%d", i), label, i == t.chunk).Clicked() {
-								t.chunk = i
-							}
-						}
-					})
-				} else if count > 1 {
-					ui.Text(c, fmt.Sprintf("共 %d 集", count)).FontSize(12).FontFeatures("tnum").TextColor(p.textFaint).
-						SingleLine().Shrink(0).ContentTransition(ctNumeric)
+				orderBtn := ui.ButtonBase(c.Key("detail-ep-order")).Height(28).Padding(0, 10).Gap(5).Radius(8).
+					AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).Label(orderText).Tooltip(orderTip)
+				oBg := p.surfaceSubtle
+				oBorder := p.border
+				oFg := p.textMuted
+				if t.episodesDesc {
+					oBg = p.accentSoft
+					oBorder = p.accentBorder
+					oFg = p.accentLightText
+				} else if orderBtn.Hovered() {
+					oBg = p.surfaceHover
+					oBorder = p.borderControl
+					oFg = p.text
+				}
+				animOFg := animateButtonChrome(orderBtn, "ep-order", oBg, oBorder, oFg)
+				orderBtn.Children(func() {
+					ui.Icon(c, iconSortOrder).Size(12, 12).TextColor(animOFg).PassThrough()
+					ui.Text(c, orderText).FontSize(12).TextColor(animOFg).SingleLine().ContentTransition(ctReplace).PassThrough()
+				})
+				if applyPressPose(orderBtn).Clicked() {
+					t.episodesDesc = !t.episodesDesc
+					t.chunk = 0
 				}
 			})
-		})
-	}
-	// Re-fetch current line in case clicking a line tab changed t.line.
-	line, ok = t.currentLine()
-	if !ok {
-		return
-	}
-	count = len(line.Episodes)
-	if count == 0 {
-		ui.Text(c, "这条线路暂无可播放分集，换一条线路试试。").FontSize(13).TextColor(p.textMuted)
-		return
-	}
-	if t.chunk*episodeChunk >= count {
-		t.chunk = 0
-	}
-	activeIdx, activeFrac := a.detailActiveEpisode(t, line)
-	start := t.chunk * episodeChunk
-	page := line.Episodes[start:min(start+episodeChunk, count)]
-	gridKey := fmt.Sprintf("episodes-%d-%d", t.line, t.chunk)
-	if count > 1 && useEpisodeGrid(page) {
-		cols := a.detailEpisodeColumns(c)
-		ui.Grid(c.Key(gridKey)).FillWidth().Columns(cols).Gap(8).Children(func() {
-			for j, episode := range page {
-				globalIdx := start + j
+		}
+
+		activeIdx, activeFrac := a.detailActiveEpisode(t, line)
+		start := t.chunk * episodeChunk
+		end := min(start+episodeChunk, count)
+		pageIndices := make([]int, 0, end-start)
+		pageEpisodes := make([]catalog.Episode, 0, end-start)
+		for pos := start; pos < end; pos++ {
+			globalIdx := pos
+			if t.episodesDesc {
+				globalIdx = count - 1 - pos
+			}
+			pageIndices = append(pageIndices, globalIdx)
+			pageEpisodes = append(pageEpisodes, line.Episodes[globalIdx])
+		}
+
+		gridKey := fmt.Sprintf("episodes-%d-%d-%v", t.line, t.chunk, t.episodesDesc)
+		if count > 1 && useEpisodeGrid(pageEpisodes) {
+			cols := a.detailEpisodeColumns(c)
+			ui.Grid(c.Key(gridKey)).FillWidth().Columns(cols).Gap(9).Children(func() {
+				for j, episode := range pageEpisodes {
+					globalIdx := pageIndices[j]
+					active := globalIdx == activeIdx
+					watched := activeIdx > 0 && globalIdx < activeIdx
+					frac := 0.0
+					if active {
+						frac = activeFrac
+					}
+					if a.detailEpisodeButton(c, globalIdx, episode, active, watched, frac, true, false).Clicked() {
+						a.playEpisode(line.Name, episode)
+					}
+				}
+			})
+			return
+		}
+		ui.Row(c.Key(gridKey)).FillWidth().Wrap().Gap(9).Children(func() {
+			for j, episode := range pageEpisodes {
+				globalIdx := pageIndices[j]
 				active := globalIdx == activeIdx
 				watched := activeIdx > 0 && globalIdx < activeIdx
 				frac := 0.0
 				if active {
 					frac = activeFrac
 				}
-				if a.detailEpisodeButton(c, j, episode, active, watched, frac, true, false).Clicked() {
+				if a.detailEpisodeButton(c, globalIdx, episode, active, watched, frac, false, count == 1).Clicked() {
 					a.playEpisode(line.Name, episode)
 				}
 			}
 		})
-		return
-	}
-	ui.Row(c.Key(gridKey)).FillWidth().Wrap().Gap(8).Children(func() {
-		for j, episode := range page {
-			globalIdx := start + j
-			active := globalIdx == activeIdx
-			watched := activeIdx > 0 && globalIdx < activeIdx
-			frac := 0.0
-			if active {
-				frac = activeFrac
-			}
-			if a.detailEpisodeButton(c, j, episode, active, watched, frac, false, count == 1).Clicked() {
-				a.playEpisode(line.Name, episode)
-			}
-		}
 	})
 }
 
@@ -1764,17 +2248,17 @@ func (a *app) detailEpisodeButton(c *ui.Context, key int, episode catalog.Episod
 			label = raw
 		}
 	}
-	btn := ui.ButtonBase(c.Key(key)).Height(38).Radius(8).Center().Cursor(ui.CursorPointer).Label(label)
+	btn := ui.ButtonBase(c.Key(key)).Height(40).Radius(9).Center().Cursor(ui.CursorPointer).Label(label)
 	padX := float32(0)
 	if gridCell {
-		padX = 4
+		padX = 6
 		btn.FillWidth().Padding(0, padX)
 	} else if single {
-		padX = 16
-		btn.MinWidth(88).Padding(0, padX)
+		padX = 18
+		btn.MinWidth(96).Padding(0, padX)
 	} else {
-		padX = 12
-		btn.MinWidth(64).Padding(0, padX)
+		padX = 14
+		btn.MinWidth(68).Padding(0, padX)
 	}
 	if episode.Name != "" && episode.Name != label {
 		btn.Tooltip(episode.Name)
@@ -1788,11 +2272,12 @@ func (a *app) detailEpisodeButton(c *ui.Context, key int, episode catalog.Episod
 		border = p.accentBorder
 		fg = p.text
 		if hovered {
-			bg = p.surfaceSelected
+			bg = ui.RGBA(255, 90, 64, 0.24)
 			border = p.accent
 		}
 	} else {
 		if watched {
+			bg = ui.RGBA(255, 255, 255, 0.025)
 			fg = p.textFaint
 		}
 		if hovered {
@@ -1804,32 +2289,37 @@ func (a *app) detailEpisodeButton(c *ui.Context, key int, episode catalog.Episod
 	animFg := animateButtonChrome(btn, "ep", bg, border, fg)
 	innerW := max(float32(0), btn.Bounds().W-2*padX-2)
 	btn.Children(func() {
-		a.hoverMarqueeText(c, marqueeTextOptions{
-			key:        fmt.Sprintf("detail-episode-%d-%s", key, label),
-			text:       label,
-			fontSize:   13,
-			bold:       active,
-			color:      animFg,
-			hovered:    hovered,
-			centered:   true,
-			fillHeight: true,
-			fixedWidth: func() float32 {
-				if !gridCell {
-					return innerW
-				}
-				return 0
-			}(),
-			knownWidth: innerW,
-		})
+		if active && gridCell {
+			ui.Row(c.Key(fmt.Sprintf("detail-episode-selected-%d", key))).Gap(4).AlignItems(ui.Center).PassThrough().Children(func() {
+				ui.Icon(c, iconPlay).Size(9, 9).TextColor(p.accent).PassThrough()
+				ui.Text(c, label).FontSize(13).Bold().FontFeatures("tnum").TextColor(animFg).SingleLine().PassThrough()
+			})
+		} else {
+			a.hoverMarqueeText(c, marqueeTextOptions{
+				key:        fmt.Sprintf("detail-episode-%d-%s", key, label),
+				text:       label,
+				fontSize:   13,
+				bold:       active,
+				color:      animFg,
+				hovered:    hovered,
+				centered:   true,
+				fillHeight: true,
+				fixedWidth: func() float32 {
+					if !gridCell {
+						return innerW
+					}
+					return 0
+				}(),
+				knownWidth: innerW,
+			})
+		}
 		if active {
-			ui.Box(c.Key(fmt.Sprintf("detail-episode-selected-%d", key))).Size(5, 5).Radius(3).
-				Absolute().Left(8).Top(16).Background(p.accent).PassThrough()
 			if progress > 0 {
-				ui.Progress(c, progress).Absolute().Left(5).Right(5).Bottom(3).Height(2).Radius(1).
-					Background(ui.RGBA(255, 255, 255, 0.30)).TextColor(p.accentText).PassThrough()
+				ui.Progress(c, progress).Absolute().Left(6).Right(6).Bottom(3.5).Height(2.5).Radius(1.5).
+					Background(ui.RGBA(255, 255, 255, 0.22)).TextColor(p.accent).PassThrough()
 			} else {
-				ui.Box(c).Absolute().Left(8).Right(8).Bottom(3).Height(2).Radius(1).
-					Background(ui.RGBA(255, 255, 255, 0.65)).PassThrough()
+				ui.Box(c).Absolute().Left(10).Right(10).Bottom(3.5).Height(2.5).Radius(1.5).
+					Background(ui.RGBA(255, 90, 64, 0.72)).PassThrough()
 			}
 		}
 	})

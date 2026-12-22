@@ -260,28 +260,15 @@ func detailHeroSynopsisSkeleton(c *ui.Context, pal appPalette) {
 }
 
 func detailSourceChipsSkeleton(c *ui.Context, pal appPalette) {
-	ui.Box(c.Key("detail-sources-skel")).FillWidth().Height(44).Label("正在查找来源…").
+	ui.Box(c.Key("detail-sources-skel")).Width(156).Height(34).Shrink(0).Label("正在查找来源…").
 		Transition(transSkeleton).PassThrough().
 		Draw(func(p *ui.Painter, r ui.Rect) {
-			if r.W <= 0 {
+			if r.W <= 0 || r.H <= 0 {
 				return
 			}
 			sh := skeletonShadesFor(pal, skeletonPulse(p))
-			widths := [3]float32{104, 122, 92}
-			x := r.X
-			for _, w := range widths {
-				if x+w > r.X+r.W {
-					if x == r.X {
-						w = r.W
-					} else {
-						break
-					}
-				}
-				chip := ui.Rect{X: x, Y: r.Y, W: w, H: 32}
-				p.Fill(chip, sh.block, 9)
-				p.Stroke(chip, sh.border, 9, 1)
-				x += w + 8
-			}
+			p.Fill(r, sh.block, 9)
+			p.Stroke(r, sh.border, 9, 1)
 		})
 }
 
@@ -291,12 +278,12 @@ func detailPlaybackSkeleton(c *ui.Context, cols int) {
 		cols = 5
 	}
 	const (
-		tabRowH float32 = 26
-		rowGap  float32 = 14
-		epH     float32 = 38
-		epGap   float32 = 8
+		headH   float32 = 22
+		rowGap  float32 = 13
+		epH     float32 = 40
+		epGap   float32 = 9
 		epRows          = 2
-		totalH          = tabRowH + rowGap + epRows*epH + (epRows-1)*epGap
+		totalH          = headH + rowGap + epRows*epH + (epRows-1)*epGap
 	)
 	ui.Box(c.Key("detail-playback-skel")).FillWidth().Height(totalH).Label("正在加载选集…").
 		Transition(transSkeleton).PassThrough().
@@ -305,12 +292,11 @@ func detailPlaybackSkeleton(c *ui.Context, cols int) {
 				return
 			}
 			sh := skeletonShadesFor(pal, skeletonPulse(p))
-			// Play-line tab placeholders + active underline cue.
-			tab1W := min(float32(64), r.W)
-			drawSkeletonRect(p, ui.Rect{X: r.X, Y: r.Y + 4, W: tab1W, H: 13}, sh.blockStrong, pal, 4)
-			p.Fill(ui.Rect{X: r.X, Y: r.Y + tabRowH - 2.5, W: tab1W, H: 2.5}, sh.blockStrong, 1.5)
-			if r.W >= tab1W+18+76 {
-				drawSkeletonRect(p, ui.Rect{X: r.X + tab1W + 18, Y: r.Y + 4, W: 76, H: 13}, sh.block, pal, 4)
+			// Episodes heading + count placeholders.
+			headW := min(float32(42), r.W)
+			drawSkeletonRect(p, ui.Rect{X: r.X, Y: r.Y + 4, W: headW, H: 14}, sh.blockStrong, pal, 4)
+			if r.W >= headW+10+56 {
+				drawSkeletonRect(p, ui.Rect{X: r.X + headW + 10, Y: r.Y + 5, W: 56, H: 12}, sh.block, pal, 4)
 			}
 
 			// Episode grid placeholders matching detailEpisodeButton geometry.
@@ -318,14 +304,14 @@ func detailPlaybackSkeleton(c *ui.Context, cols int) {
 			if cellW <= 0 {
 				return
 			}
-			gridTop := r.Y + tabRowH + rowGap
+			gridTop := r.Y + headH + rowGap
 			for row := range epRows {
 				y := gridTop + float32(row)*(epH+epGap)
 				for col := range cols {
 					x := r.X + float32(col)*(cellW+epGap)
 					cell := ui.Rect{X: x, Y: y, W: cellW, H: epH}
-					p.Fill(cell, sh.block, 8)
-					p.Stroke(cell, sh.border, 8, 1)
+					p.Fill(cell, sh.block, 9)
+					p.Stroke(cell, sh.border, 9, 1)
 				}
 			}
 		})

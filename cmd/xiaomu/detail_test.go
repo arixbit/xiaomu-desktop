@@ -209,21 +209,41 @@ func TestDetailSourceStripShowsAllSources(t *testing.T) {
 	tt := ui.NewTester(a.view, 1120, 760)
 	tt.SetTitleBar(dragBar)
 	tt.Frame()
-	if !tt.HasText("片源") {
-		t.Fatalf("sources strip label missing: %v", tt.Texts())
+	if !tt.HasText("片源") || !tt.HasText("19 个来源") {
+		t.Fatalf("workbench source trigger missing: %v", tt.Texts())
 	}
+	// Collapsed by default: only the active source trigger renders; no 19-chip wall.
+	if _, ok := tt.Find("来源 " + seeds[1].Entry.Label()); ok {
+		t.Fatal("other source chips should stay collapsed before expanding the drawer")
+	}
+	// Expanding the source trigger reveals all 19 sources in a multi-column grid.
+	if err := tt.Click("切换片源"); err != nil {
+		t.Fatalf("clicking 切换片源 failed: %v", err)
+	}
+	tt.Frame()
 	first, ok := tt.Find("来源 " + seeds[0].Entry.Label())
 	if !ok {
-		t.Fatal("first source chip is missing")
+		t.Fatal("first source card is missing after expanding drawer")
 	}
+	second, ok := tt.Find("来源 " + seeds[1].Entry.Label())
+	if !ok {
+		t.Fatal("second source card is missing after expanding drawer")
+	}
+	if second.Y != first.Y || second.X <= first.X {
+		t.Fatalf("source grid cards are not laid out left-to-right on row 1: first=%+v second=%+v", first, second)
+	}
+	hasSecondRow := false
 	for i := 1; i < 19; i++ {
-		chip, ok := tt.Find("来源 " + seeds[i].Entry.Label())
+		card, ok := tt.Find("来源 " + seeds[i].Entry.Label())
 		if !ok {
-			t.Fatalf("source chip %d is missing", i)
+			t.Fatalf("source card %d is missing", i)
 		}
-		if chip.Y != first.Y {
-			t.Fatalf("source chip %d is not on the single horizontal strip: first=%+v chip=%+v", i, first, chip)
+		if card.Y > first.Y {
+			hasSecondRow = true
 		}
+	}
+	if !hasSecondRow {
+		t.Fatal("19 sources did not wrap into a multi-column grid")
 	}
 	if tt.HasText("下滑查看更多") || tt.HasText("已显示全部") || tt.HasText("来源列表") {
 		t.Fatalf("old scroll-box leftovers still render: %v", tt.Texts())
@@ -235,14 +255,18 @@ func TestDetailSourceStripFewSources(t *testing.T) {
 	tt := ui.NewTester(a.view, 1120, 760)
 	tt.SetTitleBar(dragBar)
 	tt.Frame()
+	if err := tt.Click("切换片源"); err != nil {
+		t.Fatalf("clicking 切换片源 failed: %v", err)
+	}
+	tt.Frame()
 	var prev ui.Rect
 	for i := 0; i < 3; i++ {
 		chip, ok := tt.Find("来源 " + seeds[i].Entry.Label())
 		if !ok {
-			t.Fatalf("source chip %d is missing", i)
+			t.Fatalf("source card %d is missing", i)
 		}
 		if i > 0 && (chip.Y != prev.Y || chip.X <= prev.X) {
-			t.Fatalf("source chip %d is not laid out horizontally to the right: prev=%+v cur=%+v", i, prev, chip)
+			t.Fatalf("source card %d is not laid out horizontally to the right: prev=%+v cur=%+v", i, prev, chip)
 		}
 		prev = chip
 	}
@@ -257,7 +281,8 @@ func TestDetailSourceStripSwitchesSourceAndShowsLinesAndGrid(t *testing.T) {
 	tt := ui.NewTester(a.view, 1120, 760)
 	tt.SetTitleBar(dragBar)
 	tt.Frame()
-	// Line underline tabs and compact numeric episode matrix render below the source strip.
+	// Line segmented controls sit in the workbench header beside the source trigger,
+	// with the compact numeric episode matrix below.
 	if !tt.HasText("线路一") || !tt.HasText("线路二") || !tt.HasText("共 2 集") {
 		t.Fatalf("line tabs or episode count missing: %v", tt.Texts())
 	}
@@ -269,13 +294,72 @@ func TestDetailSourceStripSwitchesSourceAndShowsLinesAndGrid(t *testing.T) {
 	if ep1.Y != ep2.Y || ep2.X <= ep1.X {
 		t.Fatalf("episode grid cells are not aligned in the same row: ep1=%+v ep2=%+v", ep1, ep2)
 	}
-	// Choosing another source chip switches it in place.
+	// Expanding the drawer and choosing another source switches it in place and collapses the drawer.
+	if err := tt.Click("切换片源"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
 	if err := tt.Click("来源 " + seeds[1].Entry.Label()); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	if a.title == nil || itemKey(a.title.item) != itemKey(seeds[1]) {
 		t.Fatalf("click did not switch the source: item=%+v", a.title)
+	}
+	if a.title.sourcesExpanded {
+		t.Fatal("source drawer did not collapse after switching to a working source")
+	}
+}
+
+func TestDetailEpisodeSortOrderToggle(t *testing.T) {
+	a, _ := newDetailTestApp(t, 2)
+	eps := make([]catalog.Episode, 0, 55)
+	for i := 1; i <= 55; i++ {
+		eps = append(eps, catalog.Episode{Name: fmt.Sprintf("第%d集", i), ID: fmt.Sprintf("ep-%d", i)})
+	}
+	a.title.detail.Sources = []catalog.Source{{Name: "主线路", Episodes: eps}}
+	tt := ui.NewTester(a.view, 1120, 760)
+	tt.SetTitleBar(dragBar)
+	tt.Frame()
+
+	if !tt.HasText("正序") || !tt.HasText("1–50") || !tt.HasText("51–55") {
+		t.Fatalf("ascending sort controls or chunks missing: %v", tt.Texts())
+	}
+	if err := tt.Click("正序"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !a.title.episodesDesc || !tt.HasText("倒序") || !tt.HasText("55–6") || !tt.HasText("5–1") {
+		t.Fatalf("descending sort did not reverse chunks: desc=%v texts=%v", a.title.episodesDesc, tt.Texts())
+	}
+	ep55, ok55 := tt.Find("55")
+	ep54, ok54 := tt.Find("54")
+	if !ok55 || !ok54 || ep55.X >= ep54.X {
+		t.Fatalf("descending sort did not place episode 55 before 54: ep55=%+v ep54=%+v", ep55, ep54)
+	}
+}
+
+func TestDetailSourceDrawerAutoExpandsOnCurrentFailureAndRespectsManualCollapse(t *testing.T) {
+	a, seeds := newDetailTestApp(t, 4)
+	tt := ui.NewTester(a.view, 1120, 760)
+	tt.SetTitleBar(dragBar)
+	tt.Frame()
+	if _, ok := tt.Find("来源 " + seeds[1].Entry.Label()); ok {
+		t.Fatal("healthy state should keep source drawer collapsed")
+	}
+	// When the current source fails and backups exist, the drawer auto-expands.
+	a.title.failed[itemKey(seeds[0])] = "连接超时"
+	tt.Frame()
+	if _, ok := tt.Find("来源 " + seeds[1].Entry.Label()); !ok {
+		t.Fatal("source drawer did not auto-expand when current source failed")
+	}
+	// Clicking 收起片源 respects the viewer's choice and keeps it collapsed.
+	if err := tt.Click("收起片源"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if _, ok := tt.Find("来源 " + seeds[1].Entry.Label()); ok {
+		t.Fatal("source drawer reopened after manual collapse")
 	}
 }
 
@@ -626,36 +710,41 @@ func TestDetailSourceStripScrollbarClearance(t *testing.T) {
 	tt := ui.NewTester(a.view, 1120, 760)
 	tt.Frame()
 
-	strip, ok := tt.Find("片源列表")
-	if !ok {
-		t.Fatal("detail source strip missing")
-	}
-	chip, ok := tt.Find("来源 " + items[0].Entry.Label())
-	if !ok {
-		t.Fatal("first detail source chip missing")
-	}
-	if chip.Y < strip.Y-0.5 || chip.Y+chip.H > strip.Y+strip.H+0.5 {
-		t.Fatalf("detail source chip is clipped by the horizontal source viewport: chip=%+v strip=%+v", chip, strip)
-	}
 	heading, ok := tt.Find("片源")
 	if !ok {
 		t.Fatal("detail source heading missing")
 	}
-	if heading.Y+heading.H > strip.Y+0.5 {
-		t.Fatalf("片源 heading should sit above the horizontal source strip: heading=%+v strip=%+v", heading, strip)
+	trigger, ok := tt.Find("切换片源")
+	if !ok {
+		t.Fatal("detail source trigger missing")
 	}
-	// With library root set, 查找其他来源 sits left-clustered right beside 片源 instead of far right.
+	if trigger.X <= heading.X {
+		t.Fatalf("source trigger should sit beside 片源 label: heading=%+v trigger=%+v", heading, trigger)
+	}
+	// With library root set, 查找其他来源 sits on the same workbench header row.
 	a.library.root = doc
 	tt.Frame()
-	strip, _ = tt.Find("片源列表")
 	findBtn, ok := tt.Find("查找其他来源")
 	if !ok {
 		t.Fatal("查找其他来源 button missing")
 	}
-	if findBtn.Y+findBtn.H > strip.Y+0.5 {
-		t.Fatalf("查找其他来源 should sit on the header row above the source strip: find=%+v strip=%+v", findBtn, strip)
+	if findBtn.Y >= trigger.Y+trigger.H || trigger.Y >= findBtn.Y+findBtn.H {
+		t.Fatalf("查找其他来源 should sit on the workbench header row: trigger=%+v find=%+v", trigger, findBtn)
 	}
-	if findBtn.X-heading.X > 220 {
-		t.Fatalf("查找其他来源 drifted far right instead of staying left-clustered beside 片源: heading=%+v find=%+v", heading, findBtn)
+	// Expanding the source drawer lays out all 8 source cards inside the grid without clipping.
+	if err := tt.Click("切换片源"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	grid, ok := tt.Find("片源列表")
+	if !ok {
+		t.Fatal("expanded detail source grid missing")
+	}
+	card, ok := tt.Find("来源 " + items[0].Entry.Label())
+	if !ok {
+		t.Fatal("first detail source card missing")
+	}
+	if card.Y < grid.Y-0.5 || card.Y+card.H > grid.Y+grid.H+0.5 || card.X+card.W > 1120 {
+		t.Fatalf("detail source card is clipped: card=%+v grid=%+v", card, grid)
 	}
 }
