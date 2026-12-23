@@ -520,7 +520,7 @@ func (a *app) playerScreen(c *ui.Context) {
 					p.View(c).Key(p).Fill().Fit(a.playerVideoFit()).Label("视频画面").Focusable().AutoFocus().Bind(&a.playerFocus).
 						HitTest(videoHitTest).HandleInput(func(ev ui.InputEvent) bool { return a.handlePlayerPointer(p, ev) })
 					a.coverLiveStartup(c, p)
-					a.danmakuOverlay(c, p, showControls)
+					a.danmakuOverlay(c, p)
 					failTop := stage.header.Y + stage.header.H + stage.headerGap
 					failBottom := max(float32(16), height-stage.dock.Y+stage.dockGap)
 					if sym := max(failTop, failBottom); height-2*sym >= 150 {
@@ -558,7 +558,7 @@ func (a *app) playerScreen(c *ui.Context) {
 					p.View(c).Key(p).Fill().Fit(a.playerVideoFit()).Label("视频画面").Focusable().AutoFocus().Bind(&a.playerFocus).
 						HitTest(videoHitTest).HandleInput(func(ev ui.InputEvent) bool { return a.handlePlayerPointer(p, ev) })
 					a.coverLiveStartup(c, p)
-					a.danmakuOverlay(c, p, showControls)
+					a.danmakuOverlay(c, p)
 					if a.playerExtra.miniMode {
 						a.playerMiniDragStrip(c, miniDragH, showControls)
 					}

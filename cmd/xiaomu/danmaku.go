@@ -73,8 +73,11 @@ func danmakuDensityParams(density string) (maxRows int, minGap float32) {
 }
 
 type danmakuLayoutEntry struct {
-	layout *ui.TextLayout
-	frame  uint64
+	layout         *ui.TextLayout
+	frame          uint64
+	bitmap         *ui.Bitmap
+	color, outline ui.Color
+	scale          float32
 }
 
 type danmakuState struct {
@@ -97,41 +100,54 @@ type danmakuState struct {
 	curvePath               ui.Path
 	layoutSize              float32
 	layoutFrame             uint64
-	layouts                 map[string]danmakuLayoutEntry
+	cachedPixels            int
+	newBitmaps              int
+	layouts                 map[string]*danmakuLayoutEntry
 	list                    ui.ListState
 	screen                  danmaku.Screen
+	clock                   danmakuClock
 }
 
 func (s *danmakuState) clearLayouts() {
+	s.cachedPixels = 0
 	s.layouts = nil
 	s.layoutSize = 0
 	s.layoutFrame = 0
 }
 
 func (s *danmakuState) layoutFor(text string, size float32) *ui.TextLayout {
+	return s.layoutEntry(text, size).layout
+}
+
+func (s *danmakuState) layoutEntry(text string, size float32) *danmakuLayoutEntry {
 	if s.layoutSize != size {
+		s.cachedPixels = 0
 		s.layouts = nil
 		s.layoutSize = size
 	}
 	if s.layouts == nil {
-		s.layouts = make(map[string]danmakuLayoutEntry)
+		s.layouts = make(map[string]*danmakuLayoutEntry)
 	}
 	if entry, ok := s.layouts[text]; ok {
 		entry.frame = s.layoutFrame
-		s.layouts[text] = entry
-		return entry.layout
+		return entry
 	}
 	layout := ui.ShapeText(text, ui.Font{Size: size}, 0)
-	s.layouts[text] = danmakuLayoutEntry{layout: layout, frame: s.layoutFrame}
-	return layout
+	entry := &danmakuLayoutEntry{layout: layout, frame: s.layoutFrame}
+	s.layouts[text] = entry
+	return entry
 }
 
 func (s *danmakuState) pruneLayouts(activeCount int) {
-	if len(s.layouts) <= activeCount+32 {
+	if len(s.layouts) <= activeCount+32 && s.cachedPixels < danmakuPixelBudget*3/4 {
 		return
 	}
 	for text, entry := range s.layouts {
 		if entry.frame < s.layoutFrame {
+			if entry.bitmap != nil {
+				w, h := entry.bitmap.Size()
+				s.cachedPixels -= w * h
+			}
 			delete(s.layouts, text)
 		}
 	}
@@ -150,6 +166,7 @@ func (a *app) stopDanmaku() {
 	s.profile, s.profileDuration, s.curveProfilePtr, s.curveProfileLen = nil, 0, nil, 0
 	s.curvePoints = nil
 	s.clearLayouts()
+	s.clock = danmakuClock{}
 	s.screen.Reset(nil)
 }
 
@@ -230,6 +247,8 @@ func (a *app) applyDanmakuEnabled() {
 		a.cancelDanmakuJob()
 		s.failed, s.empty = false, false
 		s.message = "弹幕已关闭"
+		s.clearLayouts()
+		s.clock = danmakuClock{}
 		return
 	}
 	if len(s.comments) == 0 {
@@ -563,6 +582,7 @@ func (a *app) failDanmaku(err error) {
 
 func (a *app) applyDanmaku(episode danmaku.Episode, comments []danmaku.Comment) {
 	s := &a.danmaku
+	s.clock = danmakuClock{}
 	s.selected, s.comments, s.preferredAnime = &episode, comments, episode.AnimeID
 	s.profile, s.profileDuration = nil, 0
 	s.failed, s.empty = false, len(comments) == 0
@@ -1199,6 +1219,7 @@ func (a *app) manualDanmaku(c *ui.Context) {
 			s.profile, s.profileDuration = nil, 0
 			s.failed, s.empty = false, false
 			s.screen.Reset(nil)
+			s.clearLayouts()
 			a.preferences.Danmaku.API = address
 			a.preferences.Danmaku.Enabled = true
 			s.preferredAnime = ""
@@ -1302,12 +1323,10 @@ func (a *app) danmakuHighlightCurve(c *ui.Context, player mediaPlayer, duration 
 	})
 }
 
-func danmakuArea(picture, bounds ui.Rect, fraction float32, avoidControls, protectSubtitle bool) ui.Rect {
-	top, limit := picture.Y+12, picture.Y+picture.H-12
-	if avoidControls {
-		top = max(top, bounds.Y+72)
-		limit = min(limit, bounds.Y+bounds.H-132)
-	}
+func danmakuArea(picture, bounds ui.Rect, fraction, topInset float32, protectSubtitle bool) ui.Rect {
+	// Use the upper letterbox, but keep the bottom edge anchored to the video.
+	top := bounds.Y + max(float32(12), topInset)
+	limit := picture.Y + picture.H - 12
 	if protectSubtitle {
 		subtitleBand := max(float32(48), picture.H*0.14)
 		limit = min(limit, picture.Y+picture.H-subtitleBand)
@@ -1316,47 +1335,57 @@ func danmakuArea(picture, bounds ui.Rect, fraction float32, avoidControls, prote
 	return ui.Rect{X: picture.X, Y: top, W: picture.W, H: usable * fraction}
 }
 
-func (a *app) danmakuOverlay(c *ui.Context, player mediaPlayer, avoidControls bool) {
+func (a *app) danmakuOverlay(c *ui.Context, player mediaPlayer) {
 	if !a.preferences.Danmaku.Enabled || len(a.danmaku.comments) == 0 || !a.canUseDanmaku() {
 		return
 	}
-	ui.Box(c).Absolute().Left(0).Right(0).Top(0).Bottom(0).PassThrough().Label("弹幕画面").Draw(func(p *ui.Painter, r ui.Rect) {
-		if player != a.player || !player.Ready() || player.Err() != nil {
+	overlay := ui.Box(c).Absolute().Left(0).Right(0).Top(0).Bottom(0).PassThrough().Label("弹幕画面")
+	titleBottom := c.TitleBar().Bottom
+	if a.fullScreen {
+		titleBottom = 0
+	}
+	overlay.Draw(func(p *ui.Painter, r ui.Rect) {
+		if player != a.player {
 			return
 		}
-		w, h := player.Size()
-		picture := playerPictureRect(r, w, h)
+		w, h, report, moving, ready := danmakuPlayback(player)
+		if !ready {
+			a.danmaku.clock = danmakuClock{}
+			return
+		}
+		picture := r
+		if a.playerExtra.aspect != aspectFill {
+			w, h = effectiveVideoDimensions(w, h, a.playerExtra.aspect, a.playerExtra.rotation)
+			picture = playerPictureRect(r, w, h)
+		}
 		settings := a.preferences.Danmaku.normalized()
-		area := danmakuArea(picture, r, float32(settings.Area), avoidControls, settings.ProtectSubtitle)
+		// Controls float above the track and never change its origin or height.
+		area := danmakuArea(picture, r, float32(settings.Area), titleBottom, settings.ProtectSubtitle)
 		size := float32(settings.Size)
 		if area.W <= 0 || area.H < size*1.4 {
 			return
 		}
-		position := player.Position() + a.danmaku.offset
+		rate := max(player.Rate(), 0.1)
+		position := a.danmaku.clock.sample(p.Now(), report, moving, rate) + a.danmaku.offset
 		a.danmaku.layoutFrame++
+		a.danmaku.newBitmaps = 0
 		sprites := a.danmaku.screen.Frame(position, area.W, area.H, size, float32(settings.Speed), func(text string) float32 {
 			width, _ := a.danmaku.layoutFor(text, size).Size()
 			return width
 		})
 		outline := ui.RGBA(0, 0, 0, float32(settings.Opacity)*0.85)
+		accelerated := p.Accelerated()
 		p.Clip(area, 0, func() {
 			for _, sprite := range sprites {
-				layout := a.danmaku.layoutFor(sprite.Text, size)
 				color := ui.RGBA(uint8(sprite.Color>>16), uint8(sprite.Color>>8), uint8(sprite.Color), float32(settings.Opacity))
-				x, y := area.X+sprite.X, area.Y+sprite.Y
-				p.TextLayout(layout, x-1, y, outline)
-				p.TextLayout(layout, x+1, y, outline)
-				p.TextLayout(layout, x, y-1, outline)
-				p.TextLayout(layout, x, y+1, outline)
-				p.TextLayout(layout, x, y, color)
+				a.danmaku.paintComment(p, sprite.Text, area.X+sprite.X, area.Y+sprite.Y, size, outline, color, accelerated && sprite.Mode == 1)
 			}
 		})
 		a.danmaku.pruneLayouts(len(sprites))
-		if player.Playing() && !player.Buffering() {
+		if moving {
 			if len(sprites) > 0 {
-				p.AnimationFrameRate(60)
+				p.AnimationFrame()
 			} else if next, ok := a.danmaku.screen.Next(); ok && next > position {
-				rate := max(player.Rate(), 0.1)
 				p.After(min(time.Second, time.Duration(float64(next-position)/rate)))
 			}
 		}
