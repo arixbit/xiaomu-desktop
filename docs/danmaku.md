@@ -11,6 +11,18 @@
 
 各平台公开接口由对应服务方维护，可用性与片目覆盖可能随平台调整而变化；超过单集 50,000 条上限时会按时间轴均匀抽样，避免影片后半段缺弹幕。
 
+## 弹幕点赞数
+
+内置直连弹幕有正整数点赞数时，末尾显示 `♡ 1944`。屏蔽和合并按原文判断，重复弹幕取组内最高单条点赞数，如 `哈哈哈哈 ×5 ♡ 1024`。零赞、无效值和缺失值均省略，热度、权重和重复次数不作为点赞数。
+
+爱奇艺读取压缩 XML 中的 `bulletInfo.likeCount`，芒果 TV 读取 `data.items[].up`，腾讯视频读取分段响应的 `barrage_list[].up_count`，优酷读取 `mopen.youku.danmu.list` 内层结果的 `data.result[].extFields.voteUp`。这四个平台沿用原弹幕请求。
+
+哔哩哔哩直连从 XML 的 `p` 属性第 8 项提取弹幕 ID，按视频 CID 和弹幕 ID 批量匿名查询 [点赞统计](https://github.com/huang3292/bilibili-API-collect-save/blob/master/docs/danmaku/thumbup.md)（`api.bilibili.com/x/v2/dm/thumbup/stats`），按 ID 匹配 `data[id].likes`。每批最多 300 条，最多两批并发，整集补查最多等待 1 秒。失败或超时的弹幕照常显示原文。自定义服务和片源自带 XML 不触发补查。
+
+### 移动端复用
+
+两端共用 `internal/danmaku` 的数据结构和请求约定。`likes.go`、`bili_likes.go` 和 `likes_test.go` 可原样复制到移动端同名包，沿用各端的 `directProvider.get`、`flexString` 和 HTTP 配置。移植到 v0.1.14 时，移除原有的 `parseLikes`，按上表补齐腾讯、优酷字段映射，并将 B 站直连 XML 的 ID 解析和批量查询接入 `bilibiliComments`。保留 `Comment.Likes` 和合并取最大值的逻辑。排版前只对待绘制的副本调用一次 `displayText()`，替换旧的后缀拼接。
+
 ## 使用方式
 
 播放片库影片时，打开“弹幕”并开启“显示弹幕”，或直接按 `D` 键快捷开关。私人媒体库的 Emby 和 Jellyfin 影片沿用同一个开关，电视剧按服务器提供的剧名、季和集匹配。加载顺序为：用户自定义服务 → 播放结果自带的 `danmaku` 地址 → 内置国内直连服务。设置了自定义服务时优先使用它；未设置时优先使用片源自带弹幕，若片源自带弹幕为空或请求失败，会自动回退到内置国内直连服务。

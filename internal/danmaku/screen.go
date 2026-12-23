@@ -163,6 +163,8 @@ func (s *Screen) schedule(comment Comment, measure func(string) float32) {
 			}
 		}
 		if textWidth < 0 {
+			// Format the scheduled copy once, before both collision checks and drawing.
+			comment.Text = comment.displayText()
 			textWidth = measure(comment.Text)
 			if textWidth <= 0 || math.IsNaN(float64(textWidth)) || math.IsInf(float64(textWidth), 0) {
 				return
