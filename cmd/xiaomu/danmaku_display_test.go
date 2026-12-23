@@ -282,10 +282,11 @@ func TestDanmakuRowsStayPutWhenControlsToggle(t *testing.T) {
 		a.ensurePreferences()
 		a.preferences.Danmaku.Enabled = true
 		// The fourth scrolling row and bottom comment are outside both HUD bars.
+		// Use ASCII markers so the pixel check needs no system CJK fonts.
 		a.applyDanmaku(danmaku.Episode{}, []danmaku.Comment{
-			{Mode: 1, Text: "一"}, {Mode: 1, Text: "二"}, {Mode: 1, Text: "三"},
-			{Mode: 1, Text: "滚动弹幕", Color: 0x00ff00, Likes: 23},
-			{Mode: 4, Text: "底部弹幕", Color: 0x00ff00},
+			{Mode: 1, Text: "1"}, {Mode: 1, Text: "2"}, {Mode: 1, Text: "3"},
+			{Mode: 1, Text: "Scroll 4", Color: 0x00ff00, Likes: 23},
+			{Mode: 4, Text: "Bottom 5", Color: 0x00ff00},
 		})
 		tt := ui.NewTester(a.view, 1120, 760)
 		markers := func() image.Rectangle {
