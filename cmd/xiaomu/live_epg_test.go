@@ -700,18 +700,19 @@ func TestSingleChannelLiveSourceOpensEPGPanel(t *testing.T) {
 }
 
 func TestLiveBrowseSpotlightEPGDrawerAndDirectCatchup(t *testing.T) {
-	loc := time.FixedZone("CST", 8*3600)
-	now := time.Date(2026, 11, 24, 19, 15, 0, 0, loc)
+	// The drawer groups and displays local times. Use local XMLTV timestamps
+	// so the fixture stays on the same day in every runner timezone.
+	now := time.Date(2026, 11, 24, 19, 15, 0, 0, time.Local)
 	epg, err := iptv.ParseXMLTV([]byte(`<?xml version="1.0" encoding="UTF-8"?>
 <tv>
   <channel id="cctv1"><display-name>CCTV-1 综合</display-name></channel>
   <channel id="zjtv"><display-name>浙江卫视</display-name></channel>
-  <programme start="20261124180000 +0800" stop="20261124190000 +0800" channel="cctv1"><title>晚间新闻</title></programme>
-  <programme start="20261124190000 +0800" stop="20261124193000 +0800" channel="cctv1"><title>新闻联播</title></programme>
-  <programme start="20261124193000 +0800" stop="20261124200000 +0800" channel="cctv1"><title>焦点访谈</title></programme>
-  <programme start="20261124200000 +0800" stop="20261124213000 +0800" channel="cctv1"><title>黄金剧场</title></programme>
-  <programme start="20261124190000 +0800" stop="20261124203000 +0800" channel="zjtv"><title>奔跑吧 · 特别季</title></programme>
-  <programme start="20261124203000 +0800" stop="20261124220000 +0800" channel="zjtv"><title>浙江新闻</title></programme>
+  <programme start="20261124180000" stop="20261124190000" channel="cctv1"><title>晚间新闻</title></programme>
+  <programme start="20261124190000" stop="20261124193000" channel="cctv1"><title>新闻联播</title></programme>
+  <programme start="20261124193000" stop="20261124200000" channel="cctv1"><title>焦点访谈</title></programme>
+  <programme start="20261124200000" stop="20261124213000" channel="cctv1"><title>黄金剧场</title></programme>
+  <programme start="20261124190000" stop="20261124203000" channel="zjtv"><title>奔跑吧 · 特别季</title></programme>
+  <programme start="20261124203000" stop="20261124220000" channel="zjtv"><title>浙江新闻</title></programme>
 </tv>`))
 	if err != nil {
 		t.Fatal(err)
