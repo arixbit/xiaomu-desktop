@@ -68,6 +68,7 @@ const (
 	jobWebDAVScan                       // scanning a WebDAV server for videos
 	jobOpenList                         // browsing or searching an OpenList server
 	jobShareCard                        // rendering a shareable poster card in the detail dialog
+	jobLiveFrame                        // sample decoded webpage live video in memory
 	jobSlots
 )
 
@@ -95,7 +96,7 @@ func (a *app) busy() bool {
 	defer a.jobsMu.Unlock()
 	for i := range a.jobs {
 		switch jobSlot(i) {
-		case jobMediaEpisodes, jobSMB, jobPrivateSeries, jobLocalPoster, jobLocalPosterRead, jobResumeFile, jobLocalPosterSearch, jobWebDAV, jobWebDAVScan, jobOpenList, jobShareCard:
+		case jobMediaEpisodes, jobSMB, jobPrivateSeries, jobLocalPoster, jobLocalPosterRead, jobResumeFile, jobLocalPosterSearch, jobWebDAV, jobWebDAVScan, jobOpenList, jobShareCard, jobLiveFrame:
 			continue
 		}
 		if a.jobs[i].cancel != nil {

@@ -51,9 +51,9 @@ func (p Program) TimeRange() string {
 
 // EPG holds parsed program guides indexed for fast channel lookup.
 type EPG struct {
-	byID       map[string][]Program
-	aliasToID  map[string]string
-	normToID   map[string]string
+	byID      map[string][]Program
+	aliasToID map[string]string
+	normToID  map[string]string
 }
 
 // IsTemplateEPG reports whether rawURL is a per-channel TVBox/DIYP EPG template
@@ -365,6 +365,34 @@ func parseClockHM(raw string) (int, int, bool) {
 	return h, m, true
 }
 
+// HasProgramsOn reports whether the guide covers the requested local day.
+func (e *EPG) HasProgramsOn(day time.Time) bool {
+	y, m, d := day.Local().Date()
+	start := time.Date(y, m, d, 0, 0, 0, 0, time.Local)
+	end := start.AddDate(0, 0, 1)
+	for _, programs := range e.byID {
+		for _, p := range programs {
+			if p.End.After(start) && p.Start.Before(end) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// HasChannelOn checks local-day coverage without allocating a programme list.
+func (e *EPG) HasChannelOn(ch Channel, day time.Time) bool {
+	y, m, d := day.Local().Date()
+	start := time.Date(y, m, d, 0, 0, 0, 0, time.Local)
+	end := start.AddDate(0, 0, 1)
+	for _, p := range e.lookup(ch) {
+		if p.End.After(start) && p.Start.Before(end) {
+			return true
+		}
+	}
+	return false
+}
+
 // lookup finds the program list for ch using TVGID, TVGName, and Name (exact then normalized).
 func (e *EPG) lookup(ch Channel) []Program {
 	if e == nil {
@@ -445,6 +473,9 @@ var epgNoiseSuffixes = []string{
 	"4k", "uhd", "fhd", "hd", "超清", "高清", "蓝光", "标清", "综合",
 }
 
+// IsCCTVOne matches common playlist names for the CCTV-1 general channel.
+func IsCCTVOne(name string) bool { return normalizeEPGKey(name) == "cctv1" }
+
 func normalizeEPGKey(raw string) string {
 	s := strings.ToLower(strings.TrimSpace(raw))
 	if s == "" {
@@ -472,6 +503,22 @@ func normalizeEPGKey(raw string) string {
 			break
 		}
 		out = trimmed
+	}
+	switch out {
+	case "中央一套综合频道", "央视一套", "中央一套", "央视1套", "中央1套", "央视综合频道", "中央电视台综合频道", "cctv1综合频道":
+		return "cctv1"
+	}
+	// Keep international editions and CCTV5+ distinct from the main channel.
+	if strings.HasPrefix(out, "cctv") {
+		out = strings.TrimSuffix(out, "频道")
+		if n := strings.TrimLeft(out[4:], "0123456789"); len(n) < len(out)-4 {
+			switch n {
+			case "财经", "综艺", "中文国际", "体育", "电影", "国防军事", "电视剧", "纪录", "科教", "戏曲", "社会与法", "新闻", "少儿", "音乐", "奥林匹克", "农业农村":
+				return strings.TrimSuffix(out, n)
+			case "+体育赛事":
+				return strings.TrimSuffix(out, "体育赛事")
+			}
+		}
 	}
 	return out
 }

@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	mpvplayer "github.com/arixbit/mygo-player"
@@ -144,7 +145,8 @@ func (s *systemMediaPlayer) View(c *ui.Context) ui.Element {
 // mpvMediaPlayer adapts github.com/arixbit/mygo-player (*mpvplayer.Player) to
 // mediaPlayer and trackCapablePlayer.
 type mpvMediaPlayer struct {
-	p *mpvplayer.Player
+	decodeErrors atomic.Uint64
+	p            *mpvplayer.Player
 
 	mu     sync.Mutex
 	paused bool
@@ -178,7 +180,15 @@ func mpvMainPlayerOptions() mpvplayer.Options {
 }
 
 func openMPVPlayer(target string, opts mpvplayer.OpenOptions) (*mpvMediaPlayer, error) {
-	p, err := mpvplayer.New(mpvMainPlayerOptions())
+	m := &mpvMediaPlayer{paused: opts.Paused, volume: 1, rate: 1}
+	options := mpvMainPlayerOptions()
+	options.LogLevel = "error"
+	options.OnLog = func(_, prefix, msg string) {
+		if videoDecodeError(prefix, msg) {
+			m.decodeErrors.Add(1)
+		}
+	}
+	p, err := mpvplayer.New(options)
 	if err != nil {
 		return nil, err
 	}
@@ -186,12 +196,8 @@ func openMPVPlayer(target string, opts mpvplayer.OpenOptions) (*mpvMediaPlayer, 
 		_ = p.Close()
 		return nil, err
 	}
-	return &mpvMediaPlayer{
-		p:      p,
-		paused: opts.Paused,
-		volume: 1,
-		rate:   1,
-	}, nil
+	m.p = p
+	return m, nil
 }
 
 func (m *mpvMediaPlayer) Play() {

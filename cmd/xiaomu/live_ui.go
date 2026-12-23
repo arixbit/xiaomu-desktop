@@ -36,6 +36,8 @@ type liveFilterCache struct {
 }
 
 type liveBrowser struct {
+	webFallbackInput         bool
+	videoCheck               liveVideoCheck
 	url, input, query, group string
 	importOpen, restore      bool
 	importWasOpen            bool
@@ -50,6 +52,11 @@ type liveBrowser struct {
 	selectedSource           int
 	channels                 []iptv.Channel
 	epgURL                   string
+	epgChannel               iptv.Channel
+	backupEPGs               []string
+	resolvedEPG              string
+	epgSettingsOpen          bool
+	epgInput, epgInputErr    string
 	xmltvCache               map[string]*iptv.EPG
 	diypCache                map[string][]iptv.Program
 	diypLoadingKey           string
@@ -444,6 +451,8 @@ func (a *app) applyLivePlaylist(index int, channels []iptv.Channel, epgURL strin
 		epgURL = a.live.sources[index].EPG
 	}
 	a.live.epgURL = strings.TrimSpace(epgURL)
+	a.live.epgChannel = iptv.Channel{}
+	a.live.resolvedEPG = ""
 	a.live.epgErr = ""
 	a.live.diypLoadingKey = ""
 	a.cancelJob(jobEPG)
@@ -456,6 +465,8 @@ func (a *app) setLiveSources(sources []iptv.Source) {
 	a.live.channels = nil
 	a.live.selectedSource = -1
 	a.live.epgURL = ""
+	a.live.epgChannel = iptv.Channel{}
+	a.live.resolvedEPG = ""
 	a.live.epgErr = ""
 	a.live.diypLoadingKey = ""
 	a.live.group, a.live.query = "", ""
@@ -732,7 +743,7 @@ func (a *app) startLiveChannel(index, streamIndex, attempts int) bool {
 			a.resolveLivePage(index, streamIndex, attempts, stream.URL, target, stream.Headers, wasLive, open, touched)
 			return true
 		case httpOK:
-			opened = a.playURL(target, stream.Headers)
+			opened = a.openPlaybackURL(target, stream.Headers, wasLive && a.live.videoCheck.failed)
 		case err == nil && u.Host != "" && (scheme == "rtsp" || scheme == "rtmp") && (mpvBackendSupported() || a.openMPV != nil):
 			opened = a.playDirectMPVURL(stream.URL, stream.Headers)
 		default:
@@ -1089,7 +1100,7 @@ func (a *app) liveHeader(c *ui.Context, showSources, showSearch, showCount, show
 		}
 
 		if showSearch {
-			sf := ui.SearchField(c, &live.query).Label("频道搜索").Placeholder("搜索频道或分组…").Width(244).Radius(17)
+			sf := ui.SearchField(c, &live.query).Label("频道搜索").Placeholder("搜索频道或分组…").Width(174).Radius(17)
 			sfBorder := p.borderControl
 			if sf.Hovered() {
 				sfBorder = ui.RGBA(255, 255, 255, 0.22)
@@ -1115,7 +1126,11 @@ func (a *app) liveHeader(c *ui.Context, showSources, showSearch, showCount, show
 			ui.Text(c, "正在读取频道…").FontSize(listSummaryFontSize).TextColor(p.textFaint).SingleLine()
 		}
 
-		// Quiet round utility actions: refresh & import/replace source.
+		if glassButton(c, "直播设置").Padding(6, 10).Clicked() {
+			live.epgInput, live.epgInputErr = live.state.customEPG, ""
+			live.webFallbackInput = !live.state.disableWeb
+			live.epgSettingsOpen = true
+		}
 		if len(live.channels) > 0 {
 			refreshBtn := ui.ButtonBase(c.Key("live-hdr-refresh")).Size(32, 32).Radius(16).Center().
 				Cursor(ui.CursorPointer).Label("刷新频道表").Tooltip("刷新频道表").Disabled(a.running(jobLive))
@@ -1538,6 +1553,7 @@ func (a *app) liveView(c *ui.Context) {
 }
 
 func (a *app) liveDialog(c *ui.Context) {
+	a.epgSettingsDialog(c)
 	live := &a.live
 	if live.importOpen && !live.importWasOpen {
 		if !live.importBackup && live.input == "" && live.url != "" {
@@ -1609,12 +1625,18 @@ func (a *app) advanceLive(p mediaPlayer) {
 	if !a.playingLive || a.live.catchupProgram != nil || p == nil || a.running(jobPlay) || a.live.playingChannel < 0 || a.live.playingChannel >= len(a.live.channels) {
 		return
 	}
+	if a.live.videoCheck.failed {
+		return
+	}
 	elapsed := time.Since(a.live.started)
 	if p.Err() == nil && (a.live.pageURL == "" || !p.Ended()) {
 		if p.Ready() {
 			// Only rearm after sustained playback, never on a failed open.
 			if a.live.pageURL != "" && elapsed >= 15*time.Second && p.Playing() && !p.Buffering() {
 				a.live.canRefresh = true
+			}
+			if a.live.pageURL != "" {
+				a.checkLiveVideo(p)
 			}
 			return
 		}
@@ -1639,4 +1661,91 @@ func (a *app) advanceLive(p mediaPlayer) {
 	if !a.startLiveChannel(a.live.playingChannel, (a.live.playingStream+1)%count, a.live.attempts) {
 		a.live.attempts = count
 	}
+}
+
+func (a *app) epgSettingsDialog(c *ui.Context) {
+	l := &a.live
+	keyedDialog(c, "dlg-epg-settings", &l.epgSettingsOpen, func(backdrop, panel ui.Element) {
+		p := paletteFor(c)
+		backdrop.Background(p.dialogScrim).Transition(transDialogScrim)
+		panel.Width(500).Padding(24).Gap(14).Radius(24).TextColor(p.text)
+		applyPane(panel, p, p.dialogMat)
+		applyDialogPanelPose(c, panel)
+		ui.Text(c, "直播设置").FontSize(dialogTitleFontSize).Bold()
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "灰屏时在小幕内播放原网页").Grow(1).FontSize(14).Bold()
+			ui.Switch(c, &l.webFallbackInput).Label("网页直播兼容播放")
+		})
+		ui.Text(c, "仅在网页直播画面异常且没有可用备用线路时启用。").FontSize(12).TextColor(p.textMuted)
+		ui.Text(c, "节目单设置").FontSize(14).Bold()
+		ui.Text(c, "所有直播源共用。优先使用自定义地址，留空时使用直播源自带的节目单。").FontSize(13).TextColor(p.textMuted)
+		submitted := ui.TextInput(c, &l.epgInput).Label("自定义节目单地址").Placeholder("XMLTV 地址或 DIYP 模板（可选）").FillWidth().AutoFocus().Submitted()
+		ui.Text(c, "支持 XML、XML.GZ，或带 {name}、{date} 的 DIYP 地址。").FontSize(12).TextColor(p.textMuted)
+		ui.Text(c, "加载失败或频道缺少今日节目时，自动尝试备用节目单。").FontSize(12).TextColor(p.textMuted)
+		current := a.activeEPGURL()
+		var label string
+		switch current {
+		case "":
+			label = "未配置"
+		case l.state.customEPG:
+			label = "自定义"
+		case a.sourceEPGURL():
+			label = "直播源自带"
+		default:
+			label = "默认备用"
+		}
+		if l.epgInputErr != "" {
+			ui.Text(c, l.epgInputErr).TextColor(p.warning).FontSize(13)
+		} else if l.epgErr != "" {
+			ui.Text(c, "节目单加载失败，请检查地址或稍后刷新").TextColor(p.warning).FontSize(13)
+		} else {
+			if a.running(jobEPG) {
+				label += " · 正在加载"
+			}
+			ui.Text(c, "当前节目单来源 · "+label).FontSize(13).TextColor(p.accent)
+		}
+		ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
+			if glassButton(c, "恢复自动").Clicked() {
+				l.epgInput, l.epgInputErr = "", ""
+			}
+			ui.Spacer(c)
+			if glassButton(c, "取消").Clicked() {
+				l.epgSettingsOpen = false
+				return
+			}
+			if primaryButton(c, "保存并刷新").Clicked() || submitted {
+				a.saveEPGSettings()
+			}
+		})
+	})
+}
+
+func (a *app) saveEPGSettings() {
+	l := &a.live
+	raw := strings.TrimSpace(l.epgInput)
+	if raw != "" {
+		u, err := url.Parse(raw)
+		if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || strings.ContainsAny(raw, " \r\n\t") {
+			l.epgInputErr = "请输入有效的 HTTP 或 HTTPS 节目单地址"
+			return
+		}
+	}
+	old, oldDisable := l.state.customEPG, l.state.disableWeb
+	l.state.disableWeb = !l.webFallbackInput
+	l.state.customEPG = raw
+	if !a.saveLiveState() {
+		l.state.disableWeb = oldDisable
+		l.state.customEPG = old
+		l.epgInputErr = "保存地址失败，请检查本地存储权限"
+		return
+	}
+	a.cancelJob(jobEPG)
+	l.epgSettingsOpen = false
+	l.xmltvCache, l.diypCache = nil, nil
+	l.resolvedEPG, l.epgErr, l.diypLoadingKey = "", "", ""
+	_, idx := a.lastLiveChannelTarget(l.state.last)
+	if _, ch, ok, _ := a.spotlightTarget(idx); ok {
+		l.epgChannel = ch
+	}
+	a.ensureEPGLoaded()
 }

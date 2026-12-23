@@ -700,18 +700,19 @@ func TestSingleChannelLiveSourceOpensEPGPanel(t *testing.T) {
 }
 
 func TestLiveBrowseSpotlightEPGDrawerAndDirectCatchup(t *testing.T) {
-	loc := time.FixedZone("CST", 8*3600)
-	now := time.Date(2026, 11, 24, 19, 15, 0, 0, loc)
+	// The drawer groups and displays local times. Use local XMLTV timestamps
+	// so the fixture stays on the same day in every runner timezone.
+	now := time.Date(2026, 11, 24, 19, 15, 0, 0, time.Local)
 	epg, err := iptv.ParseXMLTV([]byte(`<?xml version="1.0" encoding="UTF-8"?>
 <tv>
   <channel id="cctv1"><display-name>CCTV-1 综合</display-name></channel>
   <channel id="zjtv"><display-name>浙江卫视</display-name></channel>
-  <programme start="20261124180000 +0800" stop="20261124190000 +0800" channel="cctv1"><title>晚间新闻</title></programme>
-  <programme start="20261124190000 +0800" stop="20261124193000 +0800" channel="cctv1"><title>新闻联播</title></programme>
-  <programme start="20261124193000 +0800" stop="20261124200000 +0800" channel="cctv1"><title>焦点访谈</title></programme>
-  <programme start="20261124200000 +0800" stop="20261124213000 +0800" channel="cctv1"><title>黄金剧场</title></programme>
-  <programme start="20261124190000 +0800" stop="20261124203000 +0800" channel="zjtv"><title>奔跑吧 · 特别季</title></programme>
-  <programme start="20261124203000 +0800" stop="20261124220000 +0800" channel="zjtv"><title>浙江新闻</title></programme>
+  <programme start="20261124180000" stop="20261124190000" channel="cctv1"><title>晚间新闻</title></programme>
+  <programme start="20261124190000" stop="20261124193000" channel="cctv1"><title>新闻联播</title></programme>
+  <programme start="20261124193000" stop="20261124200000" channel="cctv1"><title>焦点访谈</title></programme>
+  <programme start="20261124200000" stop="20261124213000" channel="cctv1"><title>黄金剧场</title></programme>
+  <programme start="20261124190000" stop="20261124203000" channel="zjtv"><title>奔跑吧 · 特别季</title></programme>
+  <programme start="20261124203000" stop="20261124220000" channel="zjtv"><title>浙江新闻</title></programme>
 </tv>`))
 	if err != nil {
 		t.Fatal(err)
@@ -820,5 +821,142 @@ func TestLiveBrowseSpotlightEPGDrawerAndDirectCatchup(t *testing.T) {
 	tt.Frame()
 	if _, ok := tt.Find("今日节目单"); ok {
 		t.Fatalf("EPG drawer toggle should stay hidden when source has no EPG URL")
+	}
+}
+
+func TestLiveEPGSettingsFallback(t *testing.T) {
+	var fallback, primary atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/source" {
+			primary.Add(1)
+			if r.Header.Get("Authorization") != "fixture" {
+				t.Error("missing provider header")
+			}
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("Authorization") != "" {
+			t.Error("source header leaked")
+		}
+		if r.URL.Path == "/diyp" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Path == "/empty" {
+			fmt.Fprint(w, "<tv/>")
+			return
+		}
+		if r.URL.Path == "/fallback" {
+			fallback.Add(1)
+		}
+		fmt.Fprintf(w, `<tv><programme channel="CCTV2" start="20261124190000" stop="20261124200000"><title>%s</title></programme></tv>`, r.URL.Path)
+	}))
+	defer srv.Close()
+	a := &app{nav: []routeKind{routeLive}}
+	t.Cleanup(a.close)
+	l := &a.live
+	l.nowFn = func() time.Time { return time.Date(2026, 11, 24, 19, 30, 0, 0, time.Local) }
+	l.backupEPGs = []string{srv.URL + "/fallback"}
+	l.state.path = filepath.Join(t.TempDir(), "live_state.json")
+	l.sources = []iptv.Source{{Name: "测试", EPG: srv.URL + "/source", Headers: map[string]string{"Authorization": "fixture"}}}
+	ch := iptv.Channel{Name: "CCTV-2 财经", Streams: []iptv.Stream{{URL: srv.URL + "/live.m3u8"}}}
+	a.applyLivePlaylist(0, []iptv.Channel{ch}, "")
+	check := func(title string) {
+		t.Helper()
+		cur, _ := a.channelEPGCurrent(ch)
+		if cur == nil || cur.Title != title || l.epgErr != "" {
+			t.Fatalf("want %s got %v err=%s", title, cur, l.epgErr)
+		}
+	}
+	check("/fallback")
+	tt := ui.NewTester(a.view, 960, 650)
+	tt.Frame()
+	if err := tt.Click("直播设置"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("保存并刷新") || !l.webFallbackInput {
+		t.Fatal(tt.Texts())
+	}
+	l.webFallbackInput = false
+	l.epgInput = "file:///bad"
+	a.saveEPGSettings()
+	if l.epgInputErr == "" || !l.epgSettingsOpen {
+		t.Fatal("invalid address accepted")
+	}
+	l.epgInput = srv.URL + "/custom"
+	if err := tt.Click("保存并刷新"); err != nil {
+		t.Fatal(err)
+	}
+	check("/custom")
+	st, err := readLiveState(l.state.path)
+	if err != nil || !st.DisableWeb || st.CustomEPG != l.epgInput || primary.Load() != 1 || fallback.Load() != 1 {
+		t.Fatalf("state=%v err=%v", st, err)
+	}
+	l.epgInput = srv.URL + "/empty"
+	a.saveEPGSettings()
+	check("/fallback")
+	if primary.Load() != 2 {
+		t.Error("source skipped")
+	}
+	l.epgInput = srv.URL + "/diyp?ch={name}&date={date}"
+	a.saveEPGSettings()
+	a.ensureChannelEPG(ch)
+	check("/fallback")
+	if primary.Load() != 3 {
+		t.Error("DIYP failure did not try subscription")
+	}
+	l.epgInput = ""
+	l.webFallbackInput = true
+	l.sources[0].EPG = ""
+	a.saveEPGSettings()
+	check("/fallback")
+	st, err = readLiveState(l.state.path)
+	if err != nil || st.DisableWeb || st.CustomEPG != "" {
+		t.Fatal("custom address not cleared")
+	}
+}
+
+func TestLiveGuideFillsMissingChannelOnly(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/bad" {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprint(w, "<tv>")
+		fmt.Fprintf(w, `<programme channel="广东卫视" start="20261223080000" stop="20261223090000"><title>%s</title></programme>`, r.URL.Path)
+		if r.URL.Path == "/extra" {
+			hits.Add(1)
+			if r.Header.Get("Cookie") != "" {
+				t.Error("leaked source cookie")
+			}
+			fmt.Fprint(w, `<channel id="1"><display-name>CCTV1</display-name></channel><programme channel="1" start="20261223080000" stop="20261223090000"><title>朝闻天下</title></programme>`)
+		}
+		fmt.Fprint(w, "</tv>")
+	}))
+	defer srv.Close()
+	a := &app{}
+	t.Cleanup(a.close)
+	a.live.nowFn = func() time.Time { return time.Date(2026, 12, 23, 8, 10, 0, 0, time.Local) }
+	a.live.sources = []iptv.Source{{EPG: srv.URL + "/main", Headers: map[string]string{"Cookie": "test"}}}
+	a.live.backupEPGs = []string{srv.URL + "/bad", srv.URL + "/extra"}
+	gd := iptv.Channel{Name: "广东卫视"}
+	ct := iptv.Channel{Name: "CCTV-1 综合"}
+	a.applyLivePlaylist(0, []iptv.Channel{gd, ct}, "")
+	if len(a.channelEPGPrograms(ct)) == 0 {
+		t.Fatal("missing CCTV-1 on initial load")
+	}
+	for _, name := range []string{ct.Name, "央视一套", "中央一套", "CCTV1"} {
+		ch := iptv.Channel{Name: name, TVGID: "99"}
+		a.ensureChannelEPG(ch)
+		cur, _ := a.channelEPGCurrent(ch)
+		if cur == nil || cur.Title != "朝闻天下" || len(a.channelEPGPrograms(ch)) != 1 {
+			t.Fatalf("missing %s: %+v", name, cur)
+		}
+	}
+	cur, _ := a.channelEPGCurrent(gd)
+	if cur == nil || cur.Title != "/main" || hits.Load() != 1 || a.live.epgErr != "" {
+		t.Fatalf("primary=%v hits=%d err=%s", cur, hits.Load(), a.live.epgErr)
 	}
 }
