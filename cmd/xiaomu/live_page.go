@@ -63,6 +63,12 @@ func liveDirectMedia(raw string) bool {
 
 func (a *app) finishLiveOpen(index, streamIndex int, pageURL string, startedWasLive, panelOpen, panelTouched bool) {
 	channel := a.live.channels[index]
+	a.cancelJob(jobLiveFrame)
+	a.live.videoCheck = liveVideoCheck{}
+	if m, ok := a.player.(*mpvMediaPlayer); ok && pageURL != "" {
+		m.SetMuted(true)
+		a.live.videoCheck.probeMuted = true
+	}
 	a.live.pageURL, a.live.canRefresh = pageURL, false
 	if startedWasLive {
 		a.panelOpen, a.panelTouched = panelOpen, panelTouched
@@ -73,7 +79,7 @@ func (a *app) finishLiveOpen(index, streamIndex int, pageURL string, startedWasL
 		a.player.SetRate(1)
 	}
 	a.recordLastLiveChannel(index, streamIndex)
-	a.ensureChannelDIYPEPG(channel)
+	a.ensureChannelEPG(channel)
 	a.syncNowPlaying()
 }
 
@@ -88,7 +94,7 @@ func (a *app) resolveLivePage(index, streamIndex, attempts int, rawURL, pageURL 
 			if !a.liveResolveCurrent(index, streamIndex, rawURL) {
 				return
 			}
-			opened := a.playURL(play.URL, play.Headers)
+			opened := a.openPlaybackURL(play.URL, play.Headers, wasLive && a.live.videoCheck.failed)
 			if opened || a.player == nil {
 				a.live.playingChannel, a.live.playingStream = index, streamIndex
 				a.live.started, a.live.attempts = time.Now(), attempts
@@ -133,5 +139,6 @@ func (a *app) failLiveStream(index, streamIndex, attempts int) {
 	// A failed switch can leave another channel playing with its own retry budget.
 	if a.live.playingChannel == index {
 		a.live.attempts = count
+		a.tryLiveWeb()
 	}
 }

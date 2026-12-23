@@ -640,6 +640,7 @@ func main() {
 	// regardless of the OS light/dark setting.
 	mygo.Theme.SetSource(mygo.ThemeDark)
 	a := &app{autoNext: true, persist: true}
+	a.live.backupEPGs = defaultEPGFeeds()
 	a.localPoster.workerURL = posterWorkerURL
 	a.initUpdates()
 	a.notify = postNotification

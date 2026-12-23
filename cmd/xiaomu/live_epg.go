@@ -26,16 +26,20 @@ type liveLastChannel struct {
 }
 
 type livePersistedState struct {
-	Favorites []string         `json:"favorites,omitempty"`
-	Last      *liveLastChannel `json:"last,omitempty"`
+	DisableWeb bool             `json:"disable_web_fallback,omitempty"`
+	CustomEPG  string           `json:"custom_epg,omitempty"`
+	Favorites  []string         `json:"favorites,omitempty"`
+	Last       *liveLastChannel `json:"last,omitempty"`
 }
 
 type liveStateStore struct {
-	path      string
-	favorites []string
-	favSet    map[string]int // key -> order index for stable pinned sorting
-	version   uint64
-	last      *liveLastChannel
+	disableWeb bool
+	customEPG  string
+	path       string
+	favorites  []string
+	favSet     map[string]int // key -> order index for stable pinned sorting
+	version    uint64
+	last       *liveLastChannel
 }
 
 func liveFavoriteKey(name string) string {
@@ -111,24 +115,30 @@ func (a *app) restoreLiveState() {
 		a.status = err.Error()
 		return
 	}
+	a.live.state.disableWeb = st.DisableWeb
+	a.live.state.customEPG = st.CustomEPG
 	a.live.state.favorites = st.Favorites
 	a.live.state.last = st.Last
 	a.live.state.rebuildIndex()
 	a.live.state.version++
 }
 
-func (a *app) saveLiveState() {
+func (a *app) saveLiveState() bool {
 	s := &a.live.state
 	if s.path == "" {
-		return
+		return !a.persist
 	}
 	payload := livePersistedState{
-		Favorites: s.favorites,
-		Last:      s.last,
+		DisableWeb: s.disableWeb,
+		CustomEPG:  s.customEPG,
+		Favorites:  s.favorites,
+		Last:       s.last,
 	}
 	if err := writeJSONFile(s.path, payload); err != nil {
 		a.status = "保存直播状态失败：" + err.Error()
+		return false
 	}
+	return true
 }
 
 func (a *app) toggleLiveChannelFavorite(ch iptv.Channel) {
@@ -410,7 +420,7 @@ func (a *app) liveNow() time.Time {
 	return time.Now()
 }
 
-func (a *app) activeEPGURL() string {
+func (a *app) sourceEPGURL() string {
 	if a.live.epgURL != "" {
 		return a.live.epgURL
 	}
@@ -420,126 +430,194 @@ func (a *app) activeEPGURL() string {
 	return ""
 }
 
-func (a *app) ensureEPGLoaded() {
-	epgURL := a.activeEPGURL()
-	if epgURL == "" || iptv.IsTemplateEPG(epgURL) {
-		return
+func defaultEPGFeeds() []string {
+	return []string{
+		"https://epg.112114.xyz/pp.xml.gz",
+		"https://raw.githubusercontent.com/taksssss/tv/main/epg/51zmt.xml.gz",
+		"https://gitee.com/taksssss/tv/raw/main/epg/epgpw_cn.xml.gz",
+		"https://raw.githubusercontent.com/taksssss/tv/main/epg/erw.xml.gz",
 	}
-	if a.live.xmltvCache != nil && a.live.xmltvCache[epgURL] != nil {
-		return
-	}
-	var headers map[string]string
-	if a.live.selectedSource >= 0 && a.live.selectedSource < len(a.live.sources) {
-		headers = a.live.sources[a.live.selectedSource].Headers
-	}
-	client := a.live.epgClient
-	a.live.diypLoadingKey = ""
-	a.live.epgErr = ""
-	a.run(jobEPG, "", func(ctx context.Context) (jobResult, error) {
-		epg, err := iptv.FetchXMLTV(ctx, client, epgURL, headers)
-		if err != nil {
-			return jobResult{}, err
-		}
-		return jobResult{apply: func() {
-			if a.live.xmltvCache == nil {
-				a.live.xmltvCache = map[string]*iptv.EPG{}
-			}
-			a.live.xmltvCache[epgURL] = epg
-			a.live.epgErr = ""
-		}}, nil
-	}, func(err error) {
-		a.live.epgErr = err.Error()
-	})
 }
 
-func (a *app) ensureChannelDIYPEPG(ch iptv.Channel) {
-	epgURL := a.activeEPGURL()
-	if epgURL == "" || !iptv.IsTemplateEPG(epgURL) {
-		return
+func (a *app) activeEPGURL() string {
+	for _, raw := range [...]string{a.live.resolvedEPG, a.live.state.customEPG, a.sourceEPGURL()} {
+		if raw != "" {
+			return raw
+		}
 	}
-	now := a.liveNow()
-	key := diypCacheKey(epgURL, ch, now)
-	if a.live.diypCache != nil {
-		if _, ok := a.live.diypCache[key]; ok {
-			a.live.epgErr = ""
+	if len(a.live.backupEPGs) > 0 {
+		return a.live.backupEPGs[0]
+	}
+	return ""
+}
+
+func (a *app) ensureEPGLoaded() {
+	// Populate the CCTV-1 card even before playback when the main XMLTV
+	// feed omits it. Never send a speculative channel to a DIYP service.
+	if a.live.epgChannel.Name == "" && !iptv.IsTemplateEPG(a.activeEPGURL()) && !iptv.IsTemplateEPG(a.sourceEPGURL()) {
+		for _, ch := range a.live.channels {
+			if iptv.IsCCTVOne(ch.Name) {
+				a.live.epgChannel = ch
+				break
+			}
+		}
+	}
+	a.loadGuide(iptv.Channel{}, 0, false)
+}
+
+func (a *app) ensureChannelEPG(ch iptv.Channel) {
+	a.live.epgChannel = ch
+	if iptv.IsTemplateEPG(a.live.state.customEPG) {
+		a.loadGuide(ch, 0, false)
+	} else if iptv.IsTemplateEPG(a.sourceEPGURL()) && (a.live.state.customEPG == "" || a.activeEPGURL() != a.live.state.customEPG) {
+		a.loadGuide(ch, 1, false)
+	} else if !a.running(jobEPG) {
+		a.fillMissingGuide(2)
+	}
+}
+
+// Keep the primary guide active. Only fetch another XMLTV file when a
+// requested channel is missing, and reuse it across channels.
+func (a *app) fillMissingGuide(start int) {
+	ch := a.live.epgChannel
+	if ch.Name != "" && len(a.channelEPGPrograms(ch)) == 0 {
+		a.loadGuide(ch, start, true)
+	}
+}
+
+// Each provider gets its own cancellable job. Only the subscription's
+// own provider may receive its request headers.
+func (a *app) loadGuide(ch iptv.Channel, start int, supplement bool) {
+	l := &a.live
+	urls := append([]string{l.state.customEPG, a.sourceEPGURL()}, l.backupEPGs...)
+	for i := start; i < len(urls); i++ {
+		raw := urls[i]
+		if raw == "" || slices.Contains(urls[:i], raw) {
+			continue
+		}
+		if supplement {
+			if raw == a.activeEPGURL() {
+				continue
+			}
+		} else {
+			l.resolvedEPG, l.epgErr = raw, ""
+		}
+		now := a.liveNow()
+		template := iptv.IsTemplateEPG(raw)
+		key := ""
+		if template {
+			if ch.Name == "" {
+				ch = l.epgChannel
+				if ch.Name == "" {
+					return
+				}
+			}
+			key = diypCacheKey(raw, ch, now)
+			if l.diypLoadingKey == key && a.running(jobEPG) {
+				return
+			}
+			if _, ok := l.diypCache[key]; ok {
+				a.cancelJob(jobEPG)
+				l.diypLoadingKey = ""
+				return
+			}
+		} else if guide := l.xmltvCache[raw]; guide != nil && guide.HasProgramsOn(now) {
+			if supplement {
+				continue
+			}
+			a.fillMissingGuide(2)
 			return
 		}
-	}
-	if a.live.diypLoadingKey == key && a.running(jobEPG) {
+		l.diypLoadingKey = key
+		client := l.epgClient
+		var headers map[string]string
+		if i == 1 && l.selectedSource >= 0 && l.selectedSource < len(l.sources) {
+			headers = l.sources[l.selectedSource].Headers
+		}
+		a.run(jobEPG, "", func(ctx context.Context) (jobResult, error) {
+			if template {
+				progs, err := iptv.FetchDIYPChannel(ctx, client, raw, ch, now, headers)
+				if err != nil {
+					return jobResult{}, err
+				}
+				if len(progs) == 0 {
+					return jobResult{}, fmt.Errorf("该频道暂无节目")
+				}
+				return jobResult{apply: func() {
+					l.diypLoadingKey = ""
+					if l.diypCache == nil {
+						l.diypCache = map[string][]iptv.Program{}
+					}
+					l.diypCache[key] = progs
+				}}, nil
+			}
+			guide, err := iptv.FetchXMLTV(ctx, client, raw, headers)
+			if err != nil {
+				return jobResult{}, err
+			}
+			if !guide.HasProgramsOn(now) {
+				return jobResult{}, fmt.Errorf("节目单缺少今日数据")
+			}
+			return jobResult{apply: func() {
+				if l.xmltvCache == nil {
+					l.xmltvCache = map[string]*iptv.EPG{}
+				}
+				l.xmltvCache[raw] = guide
+				a.fillMissingGuide(max(2, i+1))
+			}}, nil
+		}, func(err error) {
+			l.diypLoadingKey = ""
+			if supplement {
+				a.fillMissingGuide(i + 1)
+				return
+			}
+			l.epgErr = err.Error()
+			a.loadGuide(ch, i+1, false)
+		})
 		return
 	}
-	a.live.diypLoadingKey = key
-	a.live.epgErr = ""
-	var headers map[string]string
-	if a.live.selectedSource >= 0 && a.live.selectedSource < len(a.live.sources) {
-		headers = a.live.sources[a.live.selectedSource].Headers
-	}
-	client := a.live.epgClient
-	a.run(jobEPG, "", func(ctx context.Context) (jobResult, error) {
-		progs, err := iptv.FetchDIYPChannel(ctx, client, epgURL, ch, now, headers)
-		if err != nil {
-			return jobResult{}, err
-		}
-		return jobResult{apply: func() {
-			if a.live.diypLoadingKey == key {
-				a.live.diypLoadingKey = ""
-			}
-			if a.live.diypCache == nil {
-				a.live.diypCache = map[string][]iptv.Program{}
-			}
-			a.live.diypCache[key] = progs
-			a.live.epgErr = ""
-		}}, nil
-	}, func(err error) {
-		if a.live.diypLoadingKey == key {
-			a.live.diypLoadingKey = ""
-		}
-		a.live.epgErr = err.Error()
-	})
 }
 
 func diypCacheKey(epgURL string, ch iptv.Channel, day time.Time) string {
 	return epgURL + "\x00" + liveFavoriteKey(ch.Name) + "\x00" + day.Local().Format("2006-01-02")
 }
 
+// Numeric TVG IDs belong to the playlist provider, not third-party feeds.
+func (a *app) guideForChannel(ch iptv.Channel, now time.Time) (*iptv.EPG, iptv.Channel) {
+	l := &a.live
+	active := a.activeEPGURL()
+	if !slices.Contains(l.backupEPGs, active) {
+		if g := l.xmltvCache[active]; g != nil && g.HasChannelOn(ch, now) {
+			return g, ch
+		}
+	}
+	if strings.Trim(ch.TVGID, "0123456789") == "" {
+		ch.TVGID = ""
+	}
+	for _, raw := range l.backupEPGs {
+		if g := l.xmltvCache[raw]; g != nil && g.HasChannelOn(ch, now) {
+			return g, ch
+		}
+	}
+	return nil, ch
+}
+
 func (a *app) channelEPGPrograms(ch iptv.Channel) []iptv.Program {
-	epgURL := a.activeEPGURL()
-	if epgURL == "" {
-		return nil
-	}
 	now := a.liveNow()
-	if iptv.IsTemplateEPG(epgURL) {
-		if a.live.diypCache != nil {
-			return a.live.diypCache[diypCacheKey(epgURL, ch, now)]
-		}
-		return nil
+	if raw := a.activeEPGURL(); iptv.IsTemplateEPG(raw) {
+		return a.live.diypCache[diypCacheKey(raw, ch, now)]
 	}
-	if a.live.xmltvCache != nil {
-		if guide := a.live.xmltvCache[epgURL]; guide != nil {
-			return guide.ProgramsForDay(ch, now)
-		}
-	}
-	return nil
+	g, ch := a.guideForChannel(ch, now)
+	return g.ProgramsForDay(ch, now)
 }
 
 func (a *app) channelEPGCurrent(ch iptv.Channel) (current, next *iptv.Program) {
-	epgURL := a.activeEPGURL()
-	if epgURL == "" {
-		return nil, nil
-	}
 	now := a.liveNow()
-	if iptv.IsTemplateEPG(epgURL) {
-		if a.live.diypCache != nil {
-			return iptv.CurrentAndNextPrograms(a.live.diypCache[diypCacheKey(epgURL, ch, now)], now)
-		}
-		return nil, nil
+	if raw := a.activeEPGURL(); iptv.IsTemplateEPG(raw) {
+		return iptv.CurrentAndNextPrograms(a.live.diypCache[diypCacheKey(raw, ch, now)], now)
 	}
-	if a.live.xmltvCache != nil {
-		if guide := a.live.xmltvCache[epgURL]; guide != nil {
-			return guide.CurrentAndNext(ch, now)
-		}
-	}
-	return nil, nil
+	g, ch := a.guideForChannel(ch, now)
+	return g.CurrentAndNext(ch, now)
 }
 
 func (a *app) playCatchupProgram(channelIndex, streamIndex int, prog iptv.Program) bool {
@@ -968,7 +1046,7 @@ func (a *app) liveSpotlightCard(c *ui.Context, resumeSource, resumeChannel int) 
 				if epgBtn.Clicked() {
 					live.epgPreviewOpen = !live.epgPreviewOpen
 					if live.epgPreviewOpen {
-						a.ensureChannelDIYPEPG(ch)
+						a.ensureChannelEPG(ch)
 					}
 				}
 			}
@@ -986,7 +1064,7 @@ func (a *app) liveSpotlightCard(c *ui.Context, resumeSource, resumeChannel int) 
 					live.spotlightCustom = true
 					live.spotlightStream = 0
 					live.spotlightStreamSet = false
-					a.ensureChannelDIYPEPG(live.channels[next])
+					a.ensureChannelEPG(live.channels[next])
 				}
 				for _, z := range []struct {
 					key   string

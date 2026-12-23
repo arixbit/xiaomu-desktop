@@ -519,6 +519,7 @@ func (a *app) playerScreen(c *ui.Context) {
 				ui.Box(c.Key("player-picture-stage")).Fill().Clip().Background(ui.RGB(0, 0, 0)).Children(func() {
 					p.View(c).Key(p).Fill().Fit(a.playerVideoFit()).Label("视频画面").Focusable().AutoFocus().Bind(&a.playerFocus).
 						HitTest(videoHitTest).HandleInput(func(ev ui.InputEvent) bool { return a.handlePlayerPointer(p, ev) })
+					a.coverLiveStartup(c, p)
 					a.danmakuOverlay(c, p, showControls)
 					failTop := stage.header.Y + stage.header.H + stage.headerGap
 					failBottom := max(float32(16), height-stage.dock.Y+stage.dockGap)
@@ -556,6 +557,7 @@ func (a *app) playerScreen(c *ui.Context) {
 				ui.Box(c).Grow(1).FillHeight().Clip().Children(func() {
 					p.View(c).Key(p).Fill().Fit(a.playerVideoFit()).Label("视频画面").Focusable().AutoFocus().Bind(&a.playerFocus).
 						HitTest(videoHitTest).HandleInput(func(ev ui.InputEvent) bool { return a.handlePlayerPointer(p, ev) })
+					a.coverLiveStartup(c, p)
 					a.danmakuOverlay(c, p, showControls)
 					if a.playerExtra.miniMode {
 						a.playerMiniDragStrip(c, miniDragH, showControls)
@@ -1005,11 +1007,14 @@ func (a *app) showingBufferingCenter(p mediaPlayer) bool {
 	if opening != nil {
 		return opening.player == p
 	}
-	return !p.Ready() || p.Buffering()
+	return !p.Ready() || p.Buffering() || a.probingLiveVideo(p)
 }
 
 func (a *app) playerState(c *ui.Context, p mediaPlayer, availW, availH, safeTop, safeBottom, safeLeft, safeRight float32) {
 	a.syncToastState(c, a.busy())
+	if a.liveVideoWarning(c, p) {
+		return
+	}
 	message := ""
 	dismissible := false
 	opening := a.pendingEpisodeOpening()
