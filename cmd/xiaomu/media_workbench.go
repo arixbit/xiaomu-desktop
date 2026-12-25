@@ -511,7 +511,7 @@ func (a *app) mediaWorkbench(c *ui.Context, p mediaPlayer) {
 		}
 		panelW := min(float32(1020), max(float32(300), winW-2*sidePad))
 		maxAvailH := max(float32(240), winH-wbBottom-20)
-		panelH := min(float32(456), maxAvailH)
+		panelH := min(float32(504), maxAvailH)
 
 		// Barely-tinted scrim leaves upper video & live scrolling danmaku crisp
 		// while still dismissing cleanly on backdrop click.
@@ -736,7 +736,7 @@ func (a *app) danmakuWorkbenchBody(c *ui.Context, panelW, bodyH float32) {
 		})
 		ui.Box(c).Width(1).FillHeight().Background(ui.RGBA(255, 255, 255, 0.08)).PassThrough()
 		ui.Scroll(c).Label("弹幕设置内容").Width(rightW).FillHeight().
-			Padding(10, 14, 10, 12).Gap(8).
+			Padding(8, 14, 8, 12).Gap(7).
 			ScrollbarStyle(danmakuScrollbar).ScrollbarInsets(4, 0, 4, 0).
 			Children(func() {
 				a.danmakuWorkbenchRight(c)
@@ -1022,7 +1022,7 @@ func (a *app) saveDanmakuServiceAddress(address string) {
 }
 
 func workbenchCard(c *ui.Context, body func()) {
-	ui.Column(c).FillWidth().Padding(9, 12).Gap(8).Radius(12).
+	ui.Column(c).FillWidth().Padding(8, 11).Gap(6).Radius(12).
 		Background(ui.RGBA(255, 255, 255, 0.04)).
 		Border(1, ui.RGBA(255, 255, 255, 0.075)).Children(body)
 }
@@ -1032,7 +1032,7 @@ func (a *app) danmakuWorkbenchRight(c *ui.Context) {
 	dp := &a.preferences.Danmaku
 	dimmed := !dp.Enabled
 
-	wrap := ui.Column(c).FillWidth().Gap(9)
+	wrap := ui.Column(c).FillWidth().Gap(7)
 	if dimmed {
 		wrap.Opacity(0.55)
 	}

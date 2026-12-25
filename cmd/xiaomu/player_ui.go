@@ -683,22 +683,27 @@ func stylePlayerPopoverPanel(panel ui.Element, width float32) ui.Element {
 		Transition(transPopoverUp)
 }
 
-func playerPopoverMenuOpts(open *bool) ui.PopoverMenuButtonOptions {
+func playerPopoverMenuOpts(c *ui.Context, open *bool) ui.PopoverMenuButtonOptions {
+	reduceTransparency := c != nil && c.Preferences().ReduceTransparency
 	return ui.PopoverMenuButtonOptions{
 		At:   ui.AnchorTopEnd,
 		Self: ui.AnchorBottomEnd,
 		Open: open,
 		Panel: func(panel ui.Element) {
-			panel.Background(playerPopoverBg).
-				Border(1, playerPopoverBorder).
+			panel.Border(1, ui.RGBA(255, 255, 255, 0.14)).
 				Radius(14).
 				Padding(6).
 				NoShadow().
-				Shadow(0, 14, 36, 0, ui.RGBA(0, 0, 0, 0.48)).
+				Shadow(0, 16, 40, 0, ui.RGBA(0, 0, 0, 0.56)).
 				Transition(transPopoverUp)
+			if reduceTransparency {
+				panel.Background(ui.RGBA(14, 18, 30, 0.98))
+			} else {
+				panel.Material(glass.Glass{Style: glass.Clear, Tint: ui.RGBA(12, 16, 28, 0.92)})
+			}
 		},
 		Item: func(item ui.Element) {
-			item.Padding(6, 10).Radius(8)
+			item.Padding(7, 10).Radius(8)
 		},
 	}
 }
@@ -2834,7 +2839,7 @@ func (a *app) streamControls(c *ui.Context) {
 				a.switchPlayingStream(i)
 			}
 		}
-	}, playerPopoverMenuOpts(&a.playerPopovers.stream))
+	}, playerPopoverMenuOpts(c, &a.playerPopovers.stream))
 	a.syncMenuPopoverOpen(a.playerPopovers.stream)
 }
 
@@ -2947,7 +2952,7 @@ func (a *app) audioTrackControls(c *ui.Context, p mediaPlayer) {
 				}
 			}
 		}
-	}, playerPopoverMenuOpts(&a.playerPopovers.audio))
+	}, playerPopoverMenuOpts(c, &a.playerPopovers.audio))
 	a.syncMenuPopoverOpen(a.playerPopovers.audio)
 }
 

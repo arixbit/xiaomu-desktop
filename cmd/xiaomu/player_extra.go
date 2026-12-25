@@ -1263,34 +1263,45 @@ func (a *app) morePlayerControls(c *ui.Context, p mediaPlayer) {
 		}
 	})
 	btn.PopoverMenuButton(func(m *ui.Menu) {
+		mutedIcon := ui.RGBA(248, 249, 255, 0.78)
+		iconTint := func(active bool) ui.Color {
+			if active {
+				return playerCoral
+			}
+			return mutedIcon
+		}
 		m.Submenu("画面比例", func(sub *ui.Menu) {
 			for _, mode := range []videoAspectMode{aspectOriginal, aspect16x9, aspect4x3, aspect21x9, aspectFill} {
 				if sub.Item(mode.label()).ID(fmt.Sprintf("aspect-%d", mode)).Radio(a.playerExtra.aspect == mode).Chosen() {
 					a.setVideoAspect(p, mode)
 				}
 			}
-		}).Trailing(a.playerExtra.aspect.label())
+		}).Icon(menuIconAspect).IconColor(iconTint(a.playerExtra.aspect != aspectOriginal)).Trailing(a.playerExtra.aspect.label())
 		if _, ok := p.(advancedMediaPlayer); ok {
-			rotLabel := "旋转 90° (R)"
+			rotItem := m.Item("旋转 90°").ID("video-rotate").
+				Icon(menuIconRotate).IconColor(iconTint(a.playerExtra.rotation != 0)).
+				Shortcut(0, ui.KeyR)
 			if a.playerExtra.rotation != 0 {
-				rotLabel = fmt.Sprintf("旋转 90° (当前 %d°)", a.playerExtra.rotation)
+				rotItem.Trailing(fmt.Sprintf("%d°", a.playerExtra.rotation))
 			}
-			if m.Item(rotLabel).ID("video-rotate").Chosen() {
+			if rotItem.Chosen() {
 				a.rotateVideo(p)
 			}
 			if a.playerExtra.rotation != 0 {
-				if m.Item("恢复正常方向").ID("video-rotate-reset").Chosen() {
+				if m.Item("恢复正常方向").ID("video-rotate-reset").Icon(menuIconRotateReset).IconColor(mutedIcon).Chosen() {
 					a.resetVideoRotation(p)
 				}
 			}
 		}
 		m.Separator()
 		if !a.isLiveStream() {
-			loopLabel := "单集循环 (L)"
+			loopLabel := "单集循环"
 			if a.isSingleVideo() {
-				loopLabel = "循环播放 (L)"
+				loopLabel = "循环播放"
 			}
-			if m.Item(loopLabel).ID("loop-toggle").Checked(a.playerExtra.loop).Chosen() {
+			if m.Item(loopLabel).ID("loop-toggle").
+				Icon(menuIconLoop).IconColor(iconTint(a.playerExtra.loop)).
+				Checked(a.playerExtra.loop).Shortcut(0, ui.KeyL).Chosen() {
 				a.toggleLoop(p)
 			}
 		}
@@ -1330,14 +1341,17 @@ func (a *app) morePlayerControls(c *ui.Context, p mediaPlayer) {
 					}
 				}
 			}
-		}).Trailing(sleepTrailing)
+		}).Icon(menuIconSleep).IconColor(iconTint(a.playerExtra.sleepMode != sleepOff)).Trailing(sleepTrailing)
 		m.Separator()
-		if m.Item("一键截图 (S)").ID("capture-screenshot").Chosen() {
+		if m.Item("一键截图").ID("capture-screenshot").
+			Icon(menuIconScreenshot).IconColor(mutedIcon).Shortcut(0, ui.KeyS).Chosen() {
 			a.capturePlayerScreenshot()
 		}
-		if m.Item("播放信息 (I)").ID("toggle-stats").Checked(a.playerExtra.statsOpen).Chosen() {
+		if m.Item("播放信息").ID("toggle-stats").
+			Icon(menuIconInfo).IconColor(iconTint(a.playerExtra.statsOpen)).
+			Checked(a.playerExtra.statsOpen).Shortcut(0, ui.KeyI).Chosen() {
 			a.toggleStatsOverlay()
 		}
-	}, playerPopoverMenuOpts(&a.playerPopovers.more))
+	}, playerPopoverMenuOpts(c, &a.playerPopovers.more))
 	a.syncMenuPopoverOpen(a.playerPopovers.more)
 }
