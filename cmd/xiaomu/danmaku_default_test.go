@@ -47,17 +47,13 @@ func TestDanmakuDefaultServiceWithoutSourceTrack(t *testing.T) {
 	}
 	a.startDanmaku()
 	tt := ui.NewTester(a.view, 1120, 760)
-	for _, label := range []string{"弹幕", "弹幕开关"} {
-		if err := tt.Click(label); err != nil {
-			t.Fatal(err)
-		}
+	if err := tt.Click("弹幕"); err != nil {
+		t.Fatal(err)
 	}
 	if len(requestedAddresses) != 1 || requestedAddresses[0] != "" || a.preferences.Danmaku.API != "" || len(a.danmaku.comments) != 2 {
 		t.Fatalf("default service was not used automatically: addresses=%v comments=%d", requestedAddresses, len(a.danmaku.comments))
 	}
-	if err := tt.Click("换集/搜片"); err != nil {
-		t.Fatal(err)
-	}
+	rightClickLabel(t, tt, "弹幕")
 	for _, label := range []string{"弹幕片名", "弹幕集数", "搜索弹幕"} {
 		if _, ok := tt.Find(label); !ok {
 			t.Fatalf("manual search is hidden: %s", label)
@@ -122,11 +118,9 @@ func TestDanmakuPreservesCandidatesAndShowsFailureStatus(t *testing.T) {
 	a.startDanmaku()
 
 	tt := ui.NewTester(a.view, 1120, 760)
-	if err := tt.Click("弹幕"); err != nil {
-		t.Fatal(err)
-	}
-	if !tt.HasText("已关闭") {
-		t.Fatalf("disabled popover did not explain status: %v", tt.Texts())
+	rightClickLabel(t, tt, "弹幕")
+	if !tt.HasText("弹幕已关闭") {
+		t.Fatalf("disabled workbench did not explain status: %v", tt.Texts())
 	}
 	if err := tt.Click("弹幕开关"); err != nil {
 		t.Fatal(err)

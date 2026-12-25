@@ -89,6 +89,10 @@ func TestPlanBPopoversMutualExclusionSwitchesAndDialogs(t *testing.T) {
 			}},
 		},
 	}
+	a.danmaku.episodes = []danmaku.Episode{
+		{ID: "imgo:1", Anime: "示例综艺 第八季 (2026) 【综艺】 from imgo", Name: "【芒果】 20260412期（上）"},
+		{ID: "qq:1", Anime: "示例综艺 第八季 (2026) 【综艺】 from qq", Name: "【腾讯】 第3期完整版"},
+	}
 	a.danmaku.comments = []danmaku.Comment{
 		{Time: time.Second, Mode: 1, Color: 0xffffff, Text: "示例弹幕"},
 	}
@@ -96,43 +100,64 @@ func TestPlanBPopoversMutualExclusionSwitchesAndDialogs(t *testing.T) {
 
 	tt := ui.NewTester(a.view, 1120, 760)
 
-	// 1. Open Danmaku popover and toggle 显示弹幕 switch inside popover.
+	// 1. Direct 1-click on Danmaku icon toggles ON/OFF immediately without opening workbench.
 	if err := tt.Click("弹幕"); err != nil {
-		t.Fatalf("click danmaku icon: %v", err)
+		t.Fatalf("direct click danmaku icon: %v", err)
 	}
-	if !a.playerPopovers.danmaku || !tt.HasText("显示弹幕") || !tt.HasText("换集/搜片") {
-		t.Fatalf("danmaku popover did not open: popovers=%+v texts=%v", a.playerPopovers, tt.Texts())
+	if !a.preferences.Danmaku.Enabled || a.danmaku.open {
+		t.Fatalf("left-click danmaku should enable directly without opening workbench: enabled=%v open=%v",
+			a.preferences.Danmaku.Enabled, a.danmaku.open)
 	}
-	if err := tt.Click("弹幕开关"); err != nil {
-		t.Fatalf("toggle danmaku switch inside popover: %v", err)
+
+	// 2. Hovering Danmaku icon for >200ms opens lightweight quick-entry hover tray;
+	// clicking the primary entry opens the unified widescreen bottom workbench.
+	dmRect, ok := tt.Find("弹幕")
+	if !ok {
+		t.Fatal("danmaku button missing")
 	}
-	if !a.preferences.Danmaku.Enabled {
-		t.Fatal("danmaku switch inside popover did not enable danmaku")
+	tt.Move(dmRect.X+dmRect.W/2, dmRect.Y+dmRect.H/2)
+	tt.Advance(240 * time.Millisecond)
+	if !a.danmaku.hover.open || !tt.HasText("打开弹幕匹配与调节") {
+		t.Fatalf("hovering danmaku icon did not show quick-entry tray: hover=%+v texts=%v", a.danmaku.hover, tt.Texts())
 	}
-	// Quick time offset in Danmaku popover must align with Subtitle popover & full dialog:
-	// left − advances ("提前"), right + delays ("推迟").
+	if err := tt.Click("打开弹幕匹配与调节"); err != nil {
+		t.Fatalf("open workbench from hover tray: %v", err)
+	}
+	if a.danmaku.hover.open || !a.danmaku.open || !tt.HasText("密度与外观") || !tt.HasText("显示开关") {
+		t.Fatalf("workbench did not open cleanly from hover tray: hover=%v open=%v texts=%v",
+			a.danmaku.hover.open, a.danmaku.open, tt.Texts())
+	}
+
+	// Platform icon filter pills filter multi-platform candidates cleanly.
+	if err := tt.Click("筛选 腾讯视频"); err != nil {
+		t.Fatalf("click platform filter pill: %v (texts=%v)", err, tt.Texts())
+	}
+	if !tt.HasText("示例综艺 第八季 (2026) · 第3期完整版") || tt.HasText("示例综艺 第八季 (2026) · 20260412期（上）") {
+		t.Fatalf("platform filter did not isolate qq candidate: texts=%v", tt.Texts())
+	}
+
+	// Time offset inside workbench aligns with Subtitle workbench: left − advances, right + delays.
 	if err := tt.Click("弹幕提前 1s"); err != nil {
-		t.Fatalf("click danmaku advance -1s in popover: %v", err)
+		t.Fatalf("click danmaku advance -1s: %v", err)
 	}
 	if a.danmaku.offset != time.Second || !tt.HasText("提前 1s") {
 		t.Fatalf("danmaku -1s did not advance by 1s: offset=%v texts=%v", a.danmaku.offset, tt.Texts())
 	}
 	if err := tt.Click("弹幕推迟 1s"); err != nil {
-		t.Fatalf("click danmaku delay +1s in popover: %v", err)
+		t.Fatalf("click danmaku delay +1s: %v", err)
 	}
 	if a.danmaku.offset != 0 {
 		t.Fatalf("danmaku +1s did not cancel advance: offset=%v", a.danmaku.offset)
 	}
 
-	// 2. Mutual exclusion: opening Subtitle popover closes Danmaku popover.
-	if err := tt.Click("切换字幕"); err != nil {
-		t.Fatalf("click subtitle CC icon: %v", err)
+	// 3. Seamless in-place switch inside the SAME bottom workbench: Danmaku <-> Subtitle.
+	if err := tt.Click("切换到字幕工作台"); err != nil {
+		t.Fatalf("switch workbench to subtitle mode: %v", err)
 	}
-	if a.playerPopovers.danmaku || !a.playerPopovers.subtitle || !tt.HasText("显示字幕") {
-		t.Fatalf("subtitle popover did not exclusively replace danmaku popover: %+v", a.playerPopovers)
+	if a.danmaku.open || !a.playerExtra.subOnline.open || !tt.HasText("字幕外观") {
+		t.Fatalf("subtitle workbench switch failed: dm=%v sub=%v texts=%v", a.danmaku.open, a.playerExtra.subOnline.open, tt.Texts())
 	}
-
-	// Toggle 显示字幕 switch OFF then ON inside Subtitle popover restores track.
+	// Toggle 显示字幕 switch OFF then ON inside workbench restores track 1.
 	if err := tt.Click("字幕开关"); err != nil {
 		t.Fatalf("toggle subtitle switch off: %v", err)
 	}
@@ -145,55 +170,30 @@ func TestPlanBPopoversMutualExclusionSwitchesAndDialogs(t *testing.T) {
 	if !fp.subVisible || fp.activeSub != 1 {
 		t.Fatalf("subtitle switch on did not restore track 1: visible=%v activeSub=%d", fp.subVisible, fp.activeSub)
 	}
+	a.closeMediaWorkbench()
+	tt.Frame()
 
-	// 3. Mutual exclusion: opening Speed popover closes Subtitle popover.
+	// 4. Direct 1-click on CC icon toggles subtitle off immediately.
+	if err := tt.Click("切换字幕"); err != nil {
+		t.Fatalf("direct click CC icon: %v", err)
+	}
+	if fp.subVisible || a.playerExtra.subOnline.open {
+		t.Fatalf("left-click CC should disable subtitle without opening workbench: visible=%v open=%v",
+			fp.subVisible, a.playerExtra.subOnline.open)
+	}
+
+	// 5. Speed popover opens and selects cleanly.
 	if err := tt.Click("播放速度"); err != nil {
 		t.Fatalf("click speed button: %v", err)
 	}
-	if a.playerPopovers.subtitle || !a.playerPopovers.speed || !tt.HasText("长按 → 键可临时 2× 加速") {
-		t.Fatalf("speed popover did not exclusively replace subtitle popover: %+v", a.playerPopovers)
+	if !a.playerPopovers.speed || !tt.HasText("长按 → 键可临时 2× 加速") {
+		t.Fatalf("speed popover did not open: %+v", a.playerPopovers)
 	}
 	if err := tt.Click("1.5×"); err != nil {
 		t.Fatalf("choose 1.5x speed: %v", err)
 	}
 	if a.playerPopovers.speed || fp.Rate() != 1.5 {
 		t.Fatalf("selecting speed did not apply & close popover: open=%v rate=%v", a.playerPopovers.speed, fp.Rate())
-	}
-
-	// 4. Right-clicking Danmaku button toggles danmaku directly without opening popover.
-	dmRect, ok := tt.Find("弹幕")
-	if !ok {
-		t.Fatal("danmaku button missing")
-	}
-	tt.PressButton(1, dmRect.X+dmRect.W/2, dmRect.Y+dmRect.H/2)
-	tt.ReleaseButton(1, dmRect.X+dmRect.W/2, dmRect.Y+dmRect.H/2)
-	if a.preferences.Danmaku.Enabled || a.playerPopovers.danmaku {
-		t.Fatalf("right-click danmaku should toggle off without opening popover: enabled=%v popover=%v",
-			a.preferences.Danmaku.Enabled, a.playerPopovers.danmaku)
-	}
-
-	// 5. Navigating from Danmaku popover -> full danmakuDialog closes popover.
-	if err := tt.Click("弹幕"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.Click("换集/搜片"); err != nil {
-		t.Fatalf("open full danmaku dialog from popover: %v", err)
-	}
-	if a.playerPopovers.danmaku || !a.danmaku.open || !tt.HasText("弹幕设置") {
-		t.Fatalf("danmaku dialog navigation failed: popover=%v dialog=%v", a.playerPopovers.danmaku, a.danmaku.open)
-	}
-	a.danmaku.open = false
-	tt.Frame()
-
-	// 6. Navigating from Subtitle popover -> full subtitleDialog closes popover.
-	if err := tt.Click("切换字幕"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.Click("字号样式与在线匹配…"); err != nil {
-		t.Fatalf("open full subtitle dialog from popover: %v", err)
-	}
-	if a.playerPopovers.subtitle || !a.playerExtra.subOnline.open || !tt.HasText("字幕设置与在线匹配") {
-		t.Fatalf("subtitle dialog navigation failed: popover=%v dialog=%v", a.playerPopovers.subtitle, a.playerExtra.subOnline.open)
 	}
 }
 
@@ -203,29 +203,93 @@ func TestPlanBFullscreenKeepVisibleWhilePopoverOpen(t *testing.T) {
 	a.setFullScreen(true)
 	tt := ui.NewTester(a.view, 1120, 760)
 
-	// Open Danmaku popover in fullscreen and wait well past playerOverlayIdle (3s).
-	if err := tt.Click("弹幕"); err != nil {
-		t.Fatalf("open danmaku popover in fullscreen: %v", err)
-	}
-	tt.Move(500, 300)
+	// Open Danmaku workbench via right-click in fullscreen and wait well past playerOverlayIdle (3s).
+	rightClickLabel(t, tt, "弹幕")
+	tt.Move(500, 120)
 	tt.Advance(8 * time.Second)
-	if !a.playerPopovers.danmaku || !tt.HasText("显示弹幕") {
-		t.Fatalf("fullscreen controls faded out while popover was open: popovers=%+v texts=%v", a.playerPopovers, tt.Texts())
+	if !a.danmaku.open || !tt.HasText("显示弹幕") {
+		t.Fatalf("fullscreen controls faded out while workbench was open: open=%v texts=%v", a.danmaku.open, tt.Texts())
 	}
 	if _, ok := tt.Find("返回"); !ok {
-		t.Fatal("fullscreen top HUD hid while popover was open")
+		t.Fatal("fullscreen top HUD hid while workbench was open")
 	}
 
-	// Escape closes the popover FIRST without leaving fullscreen.
+	// Escape closes the workbench FIRST without leaving fullscreen.
 	tt.Key(0, ui.KeyEscape)
-	if a.playerPopovers.anyOpen() || !a.fullScreen {
-		t.Fatalf("Escape did not close popover while staying in fullscreen: popovers=%+v full=%v", a.playerPopovers, a.fullScreen)
+	if a.mediaWorkbenchOpen() || !a.fullScreen {
+		t.Fatalf("Escape did not close workbench while staying in fullscreen: open=%v full=%v", a.mediaWorkbenchOpen(), a.fullScreen)
 	}
 
 	// Once closed, idle fullscreen auto-hides controls after 3s as usual.
 	tt.Advance(4 * time.Second)
 	if _, ok := tt.Find("返回"); ok {
-		t.Fatal("fullscreen controls failed to hide after popover closed")
+		t.Fatal("fullscreen controls failed to hide after workbench closed")
+	}
+}
+
+func TestDanmakuWorkbenchPlatformIconsHoverCloseAndNudgePill(t *testing.T) {
+	// Verify platform detection and clean display titles across all 5 built-in platforms + custom fallback.
+	for _, tc := range []struct {
+		ep        danmaku.Episode
+		wantKey   string
+		wantTitle string
+	}{
+		{danmaku.Episode{ID: "imgo:1", Anime: "示例综艺 第八季 (2026) 【综艺】 from imgo", Name: "【芒果】 20260412期（上）"}, "imgo", "示例综艺 第八季 (2026) · 20260412期（上）"},
+		{danmaku.Episode{ID: "qq:2", Anime: "示例剧 (2026) 【电视剧】 from qq", Name: "【腾讯】 第1集"}, "qq", "示例剧 (2026) · 第1集"},
+		{danmaku.Episode{ID: "3", Anime: "示例剧 (2026) 【国产剧】 from iqiyi", Name: "【qiyi】 示例剧第3集 标题"}, "qiyi", "示例剧第3集 标题"},
+		{danmaku.Episode{ID: "youku:4", Anime: "示例剧 【电视剧】 from youku", Name: "【优酷】 导演剪辑版"}, "youku", "示例剧 · 导演剪辑版"},
+		{danmaku.Episode{ID: "bilibili1:5", Anime: "示例番 【动漫】 from bilibili1", Name: "【B站】 第1话"}, "bilibili", "示例番 · 第1话"},
+		{danmaku.Episode{ID: "999", Anime: "自建源剧集", Name: "第1集"}, "other", "自建源剧集 · 第1集"},
+	} {
+		pl := danmakuEpisodePlatform(tc.ep)
+		if pl.key != tc.wantKey || pl.mark == nil {
+			t.Fatalf("danmakuEpisodePlatform(%+v) = %+v, want key %q with non-nil platform mark", tc.ep, pl, tc.wantKey)
+		}
+		if got := danmakuCandidateTitle(tc.ep); got != tc.wantTitle {
+			t.Fatalf("danmakuCandidateTitle(%+v) = %q, want %q", tc.ep, got, tc.wantTitle)
+		}
+	}
+	for _, key := range []string{"imgo", "qq", "qiyi", "youku", "bilibili"} {
+		if danmakuPlatformMarks[key] == nil {
+			t.Fatalf("embedded PNG platform mark missing for %q", key)
+		}
+	}
+
+	// Verify pending candidates show non-blocking nudge pill above dock, and hover tray auto-closes on leave.
+	a := newPlayerTestApp(t)
+	a.preferences = defaultPlayerPreferences()
+	a.preferences.Danmaku.Enabled = true
+	a.danmaku.episodes = []danmaku.Episode{
+		{ID: "imgo:1", Anime: "示例综艺 (2026) 【综艺】 from imgo", Name: "【芒果】 第1期上"},
+		{ID: "imgo:2", Anime: "示例综艺 (2026) 【综艺】 from imgo", Name: "【芒果】 第1期下"},
+	}
+	tt := ui.NewTester(a.view, 1120, 760)
+	if !tt.HasText("检测到多个弹幕版本，点选后即刻展示") {
+		t.Fatalf("pending nudge pill missing: texts=%v", tt.Texts())
+	}
+
+	// Hover Danmaku button -> opens hover tray after 200ms -> move away -> closes after 180ms.
+	dmRect, ok := tt.Find("弹幕")
+	if !ok {
+		t.Fatal("danmaku button missing")
+	}
+	tt.Move(dmRect.X+dmRect.W/2, dmRect.Y+dmRect.H/2)
+	tt.Advance(220 * time.Millisecond)
+	if !a.danmaku.hover.open {
+		t.Fatal("hover tray did not open after 200ms intent delay")
+	}
+	tt.Move(100, 100)
+	tt.Advance(220 * time.Millisecond)
+	if a.danmaku.hover.open {
+		t.Fatal("hover tray did not close after pointer left")
+	}
+
+	// Clicking nudge pill opens workbench directly and hides nudge pill.
+	if err := tt.Click("去选分集"); err != nil {
+		t.Fatalf("click nudge pill: %v", err)
+	}
+	if !a.danmaku.open || tt.HasText("检测到多个弹幕版本，点选后即刻展示") {
+		t.Fatalf("nudge pill did not open workbench cleanly: open=%v texts=%v", a.danmaku.open, tt.Texts())
 	}
 }
 

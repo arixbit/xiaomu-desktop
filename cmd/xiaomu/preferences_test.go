@@ -65,12 +65,12 @@ func TestReadPlaybackPreferencesDefaultsAndInvalidFile(t *testing.T) {
 		{`{"volume":4,"rate":-1}`, defaultPlayerPreferences(), false},
 		{`{"danmaku":{"enabled":true,"api":"https://example.com/api/v2","size":999,"opacity":-1}}`, playerPreferences{
 			Volume: 1, Rate: 1, AutoNext: true,
-			Danmaku:  danmakuPreferences{Enabled: true, API: "https://example.com/api/v2", Size: 22, Opacity: 0.85, Speed: 0.5, Area: 0.5, MergeRepeat: true},
+			Danmaku:  danmakuPreferences{Enabled: true, API: "https://example.com/api/v2", Size: 22, Opacity: 0.85, Speed: 0.5, Area: 0.5, MergeRepeat: true, ProtectSubtitle: true},
 			Subtitle: defSub,
 		}, false},
-		{`{"danmaku":{"speed":0.25,"area":0.75}}`, playerPreferences{
+		{`{"danmaku":{"speed":0.25,"area":0.75,"protect_subtitle":false}}`, playerPreferences{
 			Volume: 1, Rate: 1, AutoNext: true,
-			Danmaku:  danmakuPreferences{Size: 22, Opacity: 0.85, Speed: 0.25, Area: 0.75, MergeRepeat: true},
+			Danmaku:  danmakuPreferences{Size: 22, Opacity: 0.85, Speed: 0.25, Area: 0.75, MergeRepeat: true, ProtectSubtitle: false},
 			Subtitle: defSub,
 		}, false},
 		{`{"danmaku":{"density":"low","hide_top":true,"hide_bottom":true,"hide_color":true,"merge_repeat":false,"protect_subtitle":true,"blocked":" 剧透, 广告 "}}`, playerPreferences{

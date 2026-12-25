@@ -190,10 +190,9 @@ func testPrivateMediaSeriesPlayback(t *testing.T, product mediaserver.Product) {
 	}
 	tt.Key(0, ui.KeyD)
 	assertPlaying("s1e1", "d11")
-	click("弹幕")
-	click("换集/搜片")
-	if !a.danmaku.open || !tt.HasText("弹幕设置") {
-		t.Fatalf("private media did not open the existing search and settings: %v", tt.Texts())
+	rightClickLabel(t, tt, "弹幕")
+	if !a.danmaku.open || !tt.HasText("密度与外观") {
+		t.Fatalf("private media did not open the danmaku workbench: %v", tt.Texts())
 	}
 	click("完成")
 	click("选集")

@@ -18,12 +18,7 @@ func TestDanmakuSpeedAndAreaControlsPersist(t *testing.T) {
 	a.preferences = defaultPlayerPreferences()
 	a.preferencesPath = filepath.Join(t.TempDir(), "preferences.json")
 	tt := ui.NewTester(a.view, 1120, 760)
-	if err := tt.Click("弹幕"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.Click("屏蔽词与高级弹幕服务…"); err != nil {
-		t.Fatal(err)
-	}
+	rightClickLabel(t, tt, "弹幕")
 	if a.preferences.Danmaku.Speed != 0.5 || a.preferences.Danmaku.Area != 0.5 {
 		t.Fatalf("defaults did not slow comments and limit their area: %+v", a.preferences.Danmaku)
 	}
@@ -105,19 +100,14 @@ func TestDanmakuDialogAlignmentAndScrollbarClearance(t *testing.T) {
 	a.danmaku.selected = &a.danmaku.episodes[0]
 	a.danmaku.message = "已加载 471 条弹幕 · 示例剧 · 第10集"
 	tt := ui.NewTester(a.view, 1120, 760)
-	if err := tt.Click("弹幕"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.Click("换集/搜片"); err != nil {
-		t.Fatal(err)
-	}
+	rightClickLabel(t, tt, "弹幕")
 	viewport, ok := tt.Find("弹幕设置内容")
 	if !ok {
 		t.Fatal("scroll viewport missing")
 	}
 
 	// All four sliders must align identically on both left and right edges.
-	sliders := []string{"弹幕字号", "弹幕不透明度", "弹幕滚动速度", "弹幕显示区域"}
+	sliders := []string{"弹幕不透明度", "弹幕显示区域", "弹幕字号", "弹幕滚动速度"}
 	first, ok := tt.Find(sliders[0])
 	if !ok {
 		t.Fatalf("missing slider %s", sliders[0])
@@ -132,8 +122,8 @@ func TestDanmakuDialogAlignmentAndScrollbarClearance(t *testing.T) {
 		}
 	}
 
-	// Rightmost controls inside the scroll container must keep clear of the 10px scrollbar.
-	for _, label := range []string{"弹幕开关", "重置弹幕时间偏移", "搜索弹幕", "弹幕密度", "弹幕屏蔽词"} {
+	// Rightmost controls inside the right settings scroll container must keep clear of the 10px scrollbar.
+	for _, label := range []string{"弹幕密度", "弹幕屏蔽词"} {
 		r, ok := tt.Find(label)
 		if !ok {
 			t.Fatalf("missing control %s", label)
@@ -142,28 +132,20 @@ func TestDanmakuDialogAlignmentAndScrollbarClearance(t *testing.T) {
 			t.Fatalf("control %s (%+v) overlaps scrollbar in viewport %+v", label, r, viewport)
 		}
 	}
-
-	// Segmented density control must span the full remaining width equally.
-	density, ok := tt.Find("弹幕密度")
-	if !ok {
-		t.Fatal("missing density control")
-	}
-	blocked, ok := tt.Find("弹幕屏蔽词")
-	if !ok {
-		t.Fatal("missing blocked keywords input")
-	}
-	if math.Abs(float64(density.X-blocked.X)) > 1 || math.Abs(float64(density.W-blocked.W)) > 1 {
-		t.Fatalf("density segmented (%+v) does not match input width (%+v)", density, blocked)
+	for _, label := range []string{"弹幕开关", "搜索弹幕"} {
+		if _, ok := tt.Find(label); !ok {
+			t.Fatalf("missing workbench control %s", label)
+		}
 	}
 
-	// Episode result buttons must have vertical spacing between items.
-	ep1, ok1 := tt.Find("示例剧 (2026) 【国产剧】 from iqiyi · 第10集 标题示例")
-	ep2, ok2 := tt.Find("示例剧 (2026) 【电视剧】 from 360 · 第10集")
+	// Episode result rows use clean titles (without raw 【国产剧】 from iqiyi) and keep vertical spacing.
+	ep1, ok1 := tt.Find("示例剧 (2026) · 第10集 标题示例")
+	ep2, ok2 := tt.Find("示例剧 (2026) · 第10集")
 	if !ok1 || !ok2 {
-		t.Fatalf("episode buttons missing: ok1=%v ok2=%v", ok1, ok2)
+		t.Fatalf("episode rows missing: ok1=%v ok2=%v texts=%v", ok1, ok2, tt.Texts())
 	}
 	if ep2.Y-(ep1.Y+ep1.H) < 4 {
-		t.Fatalf("episode buttons stick together: ep1=%+v ep2=%+v", ep1, ep2)
+		t.Fatalf("episode rows stick together: ep1=%+v ep2=%+v", ep1, ep2)
 	}
 
 	if dumpDir := os.Getenv("XIAOMU_DANMAKU_DIALOG_DUMP_DIR"); dumpDir != "" {

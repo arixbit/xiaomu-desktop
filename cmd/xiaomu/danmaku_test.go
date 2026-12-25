@@ -33,6 +33,16 @@ func danmakuTestServer(t *testing.T, calls *atomic.Int32) *httptest.Server {
 	return server
 }
 
+func rightClickLabel(t *testing.T, tt *ui.Tester, label string) {
+	t.Helper()
+	r, ok := tt.Find(label)
+	if !ok {
+		t.Fatalf("right-click target %q missing (texts=%v)", label, tt.Texts())
+	}
+	tt.PressButton(1, r.X+r.W/2, r.Y+r.H/2)
+	tt.ReleaseButton(1, r.X+r.W/2, r.Y+r.H/2)
+}
+
 func TestDanmakuPlayerSettingsAndEpisodeTransition(t *testing.T) {
 	a := newPlayerTestApp(t)
 	a.preferences = defaultPlayerPreferences()
@@ -44,12 +54,7 @@ func TestDanmakuPlayerSettingsAndEpisodeTransition(t *testing.T) {
 	if calls.Load() != 0 {
 		t.Fatal("contacted a service before configuration")
 	}
-	if err := tt.Click("弹幕"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.Click("屏蔽词与高级弹幕服务…"); err != nil {
-		t.Fatal(err)
-	}
+	rightClickLabel(t, tt, "弹幕")
 	if err := tt.Click("服务设置（可选）"); err != nil {
 		t.Fatal(err)
 	}
@@ -119,11 +124,8 @@ func TestDanmakuRejectsStaleJobResults(t *testing.T) {
 				if err := tt.Click("弹幕"); err != nil {
 					t.Fatal(err)
 				}
-				if err := tt.Click("弹幕开关"); err != nil {
-					t.Fatal(err)
-				}
 				if a.preferences.Danmaku.Enabled {
-					t.Fatal("switch did not disable comments")
+					t.Fatal("direct click did not disable comments")
 				}
 			case "replace":
 				player, err := ui.NewVideoPlayer(&stillVideo{})
@@ -137,12 +139,7 @@ func TestDanmakuRejectsStaleJobResults(t *testing.T) {
 				a.closeCurrentPlayer()
 			case "edit episode", "edit title":
 				tt := ui.NewTester(a.view, 1120, 760)
-				if err := tt.Click("弹幕"); err != nil {
-					t.Fatal(err)
-				}
-				if err := tt.Click("换集/搜片"); err != nil {
-					t.Fatal(err)
-				}
+				rightClickLabel(t, tt, "弹幕")
 				label, text := "弹幕集数", "2"
 				if action == "edit title" {
 					label, text = "弹幕片名", "另一部片"
@@ -233,12 +230,7 @@ func TestDanmakuManualEpisodeSearch(t *testing.T) {
 	a.preferences.Danmaku.API = server.URL
 	a.startDanmaku()
 	tt := ui.NewTester(a.view, 1120, 760)
-	if err := tt.Click("弹幕"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.Click("屏蔽词与高级弹幕服务…"); err != nil {
-		t.Fatal(err)
-	}
+	rightClickLabel(t, tt, "弹幕")
 	if err := tt.Click("服务设置（可选）"); err != nil {
 		t.Fatal(err)
 	}
@@ -299,10 +291,9 @@ func TestDanmakuEpisodeSearchValidation(t *testing.T) {
 			a.preferences.Danmaku.API = server.URL
 			a.startDanmaku()
 			tt := ui.NewTester(a.view, 1120, 760)
-			for _, label := range []string{"弹幕", "换集/搜片", "弹幕集数"} {
-				if err := tt.Click(label); err != nil {
-					t.Fatal(err)
-				}
+			rightClickLabel(t, tt, "弹幕")
+			if err := tt.Click("弹幕集数"); err != nil {
+				t.Fatal(err)
 			}
 			tt.Command("selectAll")
 			tt.Command("delete")
@@ -352,13 +343,8 @@ func TestDanmakuDialogFitsMinimumWindow(t *testing.T) {
 	a.danmaku.episodes = []danmaku.Episode{{ID: "101", Anime: "示例片", Name: "第1话"}}
 	a.danmaku.message = "请选择对应的影片和分集"
 	tt := ui.NewTester(a.view, 640, 420)
-	if err := tt.Click("弹幕"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.Click("换集/搜片"); err != nil {
-		t.Fatal(err)
-	}
-	for _, label := range []string{"弹幕开关", "弹幕字号", "弹幕滚动速度", "弹幕显示区域", "完成"} {
+	rightClickLabel(t, tt, "弹幕")
+	for _, label := range []string{"弹幕开关", "弹幕片名", "搜索弹幕", "完成"} {
 		r, ok := tt.Find(label)
 		if !ok || r.H < 12 || r.Y < 0 || r.Y+r.H > 420 {
 			t.Fatalf("%s is outside the window: %+v", label, r)
@@ -368,17 +354,19 @@ func TestDanmakuDialogFitsMinimumWindow(t *testing.T) {
 	if !ok {
 		t.Fatal("settings cannot scroll")
 	}
-	tt.Scroll(viewport.X+viewport.W/2, viewport.Y+viewport.H/2, 0, 200)
 	if err := tt.Click("服务设置（可选）"); err != nil {
 		t.Fatal(err)
 	}
 	if !a.danmaku.advanced {
 		t.Fatal("service settings are unreachable in the small window")
 	}
-	tt.Scroll(viewport.X+viewport.W/2, viewport.Y+viewport.H/2, 0, 200)
 	r, ok := tt.Find("弹幕服务地址")
 	if !ok || r.Y < viewport.Y || r.Y+r.H > viewport.Y+viewport.H {
-		t.Fatalf("service address cannot scroll into view: %+v, viewport=%+v", r, viewport)
+		t.Fatalf("service address not visible in small window: %+v, viewport=%+v", r, viewport)
+	}
+	tt.Scroll(viewport.X+viewport.W/2, viewport.Y+viewport.H/2, 0, 220)
+	if _, ok := tt.Find("弹幕字号"); !ok {
+		t.Fatal("sliders cannot scroll into view in small window")
 	}
 	if err := tt.Click("完成"); err != nil {
 		t.Fatal(err)
@@ -397,12 +385,7 @@ func TestDanmakuManualSelectionEnablesOverlayAndPersists(t *testing.T) {
 	a.preferences.Danmaku.API = server.URL
 	a.startDanmaku()
 	tt := ui.NewTester(a.view, 1120, 760)
-	if err := tt.Click("弹幕"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.Click("换集/搜片"); err != nil {
-		t.Fatal(err)
-	}
+	rightClickLabel(t, tt, "弹幕")
 	if err := tt.Click("搜索弹幕"); err != nil {
 		t.Fatal(err)
 	}
@@ -567,18 +550,10 @@ func TestLocalFileDanmakuSearchAndToggle(t *testing.T) {
 		t.Fatalf("local file D toggle did not load danmaku: enabled=%v comments=%d calls=%d msg=%q",
 			a.preferences.Danmaku.Enabled, len(a.danmaku.comments), calls.Load(), a.danmaku.message)
 	}
-	// Opening the danmaku popover and navigating to full dialog should work cleanly with a.title == nil.
-	if err := tt.Click("弹幕"); err != nil {
-		t.Fatalf("click local danmaku button failed: %v", err)
-	}
-	if !a.playerPopovers.danmaku {
-		t.Fatalf("danmaku popover did not open for local file: texts=%v", tt.Texts())
-	}
-	if err := tt.Click("换集/搜片"); err != nil {
-		t.Fatalf("open full danmaku dialog for local file failed: %v", err)
-	}
-	if !a.danmaku.open || !tt.HasText("弹幕设置") {
-		t.Fatalf("danmaku dialog did not open for local file: open=%v texts=%v", a.danmaku.open, tt.Texts())
+	// Right-clicking the danmaku button opens the unified workbench cleanly with a.title == nil.
+	rightClickLabel(t, tt, "弹幕")
+	if !a.danmaku.open || !tt.HasText("密度与外观") {
+		t.Fatalf("danmaku workbench did not open for local file: open=%v texts=%v", a.danmaku.open, tt.Texts())
 	}
 }
 
@@ -588,9 +563,7 @@ func TestDanmakuOffsetControlsAndResetOnEpisodeChange(t *testing.T) {
 	a.preferences.Danmaku.Enabled = true
 	a.applyDanmaku(danmaku.Episode{ID: "101"}, []danmaku.Comment{{Time: 5 * time.Second, Mode: 5, Color: 0xffffff, Text: "五秒处弹幕"}})
 	tt := ui.NewTester(a.view, 1120, 760)
-	if err := tt.Click("弹幕"); err != nil {
-		t.Fatal(err)
-	}
+	rightClickLabel(t, tt, "弹幕")
 	for _, label := range []string{"弹幕提前 5s", "弹幕推迟 1s"} {
 		if err := tt.Click(label); err != nil {
 			t.Fatal(err)
@@ -635,10 +608,10 @@ func TestDanmakuFiltersDensityAndHighlightCurve(t *testing.T) {
 	if _, ok := tt.Find("弹幕高能曲线"); !ok {
 		t.Fatal("highlight curve did not appear for timed VOD comments")
 	}
-	if err := tt.Click("弹幕"); err != nil {
-		t.Fatal(err)
-	}
-	for _, label := range []string{"屏蔽顶部", "屏蔽底部", "屏蔽彩色", "防挡字幕"} {
+	rightClickLabel(t, tt, "弹幕")
+	// Positive switches start ON by default (including ProtectSubtitle & MergeRepeat).
+	// Turning off 顶部弹幕/底部弹幕/彩色弹幕 hides them; turning off 防挡字幕 persists false.
+	for _, label := range []string{"顶部弹幕", "底部弹幕", "彩色弹幕", "防挡字幕"} {
 		if err := tt.Click(label); err != nil {
 			t.Fatal(err)
 		}
@@ -646,30 +619,35 @@ func TestDanmakuFiltersDensityAndHighlightCurve(t *testing.T) {
 	if err := tt.Click("稀疏"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("屏蔽词与高级弹幕服务…"); err != nil {
-		t.Fatal(err)
-	}
 	if err := tt.Click("弹幕屏蔽词"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Type("剧透")
+	tt.Key(0, ui.KeyEnter)
 	prefs, err := readPlayerPreferences(a.preferencesPath)
-	if err != nil || !prefs.Danmaku.HideTop || !prefs.Danmaku.HideBottom || !prefs.Danmaku.HideColor || !prefs.Danmaku.ProtectSubtitle || prefs.Danmaku.Density != "low" || prefs.Danmaku.Blocked != "剧透" {
+	if err != nil || !prefs.Danmaku.HideTop || !prefs.Danmaku.HideBottom || !prefs.Danmaku.HideColor || prefs.Danmaku.ProtectSubtitle || prefs.Danmaku.Density != "low" || prefs.Danmaku.Blocked != "剧透" {
 		t.Fatalf("saved filter preferences = %+v, err=%v", prefs.Danmaku, err)
 	}
 	frame := a.danmaku.screen.Frame(time.Second, 800, 400, 20, 0.5, func(string) float32 { return 100 })
 	if len(frame) != 1 || frame[0].Text != "前方高能 ×2" {
 		t.Fatalf("filters and repeat merge did not apply live: %+v", frame)
 	}
-	// Turning off filters restores original comments without re-fetching.
-	for _, label := range []string{"屏蔽顶部", "屏蔽底部", "屏蔽彩色", "合并刷屏"} {
+	// Turning 顶部/底部/彩色 back ON and turning 合并刷屏 OFF restores original comments without re-fetching.
+	for _, label := range []string{"顶部弹幕", "底部弹幕", "彩色弹幕", "合并刷屏"} {
 		if err := tt.Click(label); err != nil {
 			t.Fatal(err)
 		}
 	}
 	frame = a.danmaku.screen.Frame(time.Second, 800, 400, 20, 0.5, func(string) float32 { return 100 })
 	if len(frame) != 5 {
-		t.Fatalf("disabling filters did not restore comments: %+v", frame)
+		t.Fatalf("re-enabling display switches did not restore comments: %+v", frame)
+	}
+	// Removing a blocked keyword tag via chip click restores the blocked comment.
+	if err := tt.Click("移除屏蔽词 剧透"); err != nil {
+		t.Fatal(err)
+	}
+	if a.preferences.Danmaku.Blocked != "" {
+		t.Fatalf("removing tag did not clear blocked terms: %q", a.preferences.Danmaku.Blocked)
 	}
 	if err := tt.Click("完成"); err != nil {
 		t.Fatal(err)
@@ -692,12 +670,7 @@ func TestDanmakuEnterSubmitsSearchAndButtonShowsStatus(t *testing.T) {
 	if a.danmakuButtonLabel() != "弹幕" {
 		t.Fatalf("disabled label = %q", a.danmakuButtonLabel())
 	}
-	if err := tt.Click("弹幕"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.Click("换集/搜片"); err != nil {
-		t.Fatal(err)
-	}
+	rightClickLabel(t, tt, "弹幕")
 	if err := tt.Click("弹幕集数"); err != nil {
 		t.Fatal(err)
 	}

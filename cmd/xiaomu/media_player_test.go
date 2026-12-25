@@ -158,16 +158,16 @@ func TestPlayerTrackAndSubtitleControls(t *testing.T) {
 		t.Fatalf("activeAudio = %d, want 2", fp.activeAudio)
 	}
 
+	// Direct left-click on CC disables subtitle in one click.
 	if err := tt.Click("切换字幕"); err != nil {
-		t.Fatalf("subtitle popover button missing: %v", err)
-	}
-	if err := tt.Click("字幕开关"); err != nil {
-		t.Fatalf("disable subtitle switch failed: %v (texts=%v)", err, tt.Texts())
+		t.Fatalf("subtitle button missing: %v", err)
 	}
 	if fp.subVisible || fp.activeSub != 0 {
 		t.Fatalf("subtitle not disabled: visible=%v id=%d", fp.subVisible, fp.activeSub)
 	}
-	if err := tt.Click("加载本地外挂字幕…"); err != nil {
+	// Right-click opens unified subtitle workbench where local external subtitles can be loaded.
+	rightClickLabel(t, tt, "切换字幕")
+	if err := tt.Click("本地字幕…"); err != nil {
 		t.Fatalf("load external subtitle failed: %v (texts=%v)", err, tt.Texts())
 	}
 	if len(fp.addedSubs) != 1 || fp.addedSubs[0] != "/tmp/custom.ass" || !fp.subVisible {
