@@ -112,6 +112,7 @@ type playerExtraState struct {
 	lastSubID          int64
 	autoChineseApplied bool
 	subOnline          subtitleOnlineState
+	subHover           hoverTrayState
 
 	// Testable hooks (wired to real system defaults when nil).
 	captureScreenshot func() ([]byte, error)
@@ -149,6 +150,7 @@ func (a *app) leavePlayerExtra() {
 	}
 	a.playerExtra.statsOpen = false
 	a.playerExtra.subOnline.open = false
+	a.playerExtra.subHover.close()
 	a.clearSleepTimer()
 	a.resetPerVideoExtraState()
 }
@@ -1099,6 +1101,7 @@ func (a *app) setSubtitleEnabled(p mediaPlayer, on bool) {
 func (a *app) openSubtitleDialog() {
 	a.closePlayerPopovers()
 	a.ensurePreferences()
+	a.danmaku.open = false
 	so := &a.playerExtra.subOnline
 	so.open = true
 	so.tokenInput = a.preferences.Subtitle.ASSRTToken
@@ -1233,244 +1236,6 @@ func (a *app) loadOnlineSubtitle(cand subtitle.Candidate) {
 	})
 }
 
-func (a *app) subtitleDialog(c *ui.Context, p mediaPlayer) {
-	so := &a.playerExtra.subOnline
-	tp, ok := p.(trackCapablePlayer)
-	if !ok {
-		so.open = false
-		return
-	}
-	a.ensurePreferences()
-	sp := &a.preferences.Subtitle
-	pal := paletteFor(c)
-	keyedDialog(c, "dlg-subtitle", &so.open, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(2, 8, 22, 0.24)).Transition(transDialogScrim)
-		_, height := c.Size()
-		panel.Width(548).MaxWidth(548).Height(min(float32(680), height-32)).
-			Padding(18, 8, 16, 20).Gap(10).Radius(24).
-			Material(glass.Glass{Style: glass.Regular, Tint: ui.RGBA(18, 22, 38, 0.86)}).
-			TextColor(playerText)
-		applyDialogPanelPose(c, panel)
-		ui.Row(c).FillWidth().Padding(0, 16, 0, 0).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "字幕设置与在线匹配").FontSize(20).Bold().Grow(1)
-			ui.Text(c, "[ / ] 微调偏移").FontSize(12).TextColor(pal.textMuted)
-		})
-		ui.Scroll(c).Label("字幕设置内容").FillWidth().Grow(1).MinHeight(0).
-			Padding(4, 16, 4, 0).Gap(10).
-			ScrollbarStyle(danmakuScrollbar).ScrollbarInsets(4, 0, 4, 0).
-			Children(func() {
-				// 1. Offset, Style & Language Preference
-				subActive := hasActiveSubtitleTrack(p)
-				danmakuSection(c, func() {
-					ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "时间偏移").Width(64)
-						for _, step := range []struct {
-							label string
-							delta time.Duration
-						}{
-							{"提前 2s", -2 * time.Second},
-							{"提前 0.5s", -500 * time.Millisecond},
-							{"推迟 0.5s", 500 * time.Millisecond},
-							{"推迟 2s", 2 * time.Second},
-						} {
-							if glassButton(c, step.label).Label("字幕偏移 "+step.label).FontSize(12).Padding(5, 7).
-								Disabled(!subActive).Clicked() {
-								a.adjustSubtitleDelay(p, step.delta)
-							}
-						}
-						ui.Text(c, formatSubtitleDelay(a.playerExtra.subDelay)).FontSize(12).FontFeatures("tnum").
-							TextColor(pal.textMuted).TextAlign(ui.End).Grow(1).ContentTransition(ctNumeric)
-						if glassButton(c, "重置").Label("重置字幕偏移").FontSize(12).Padding(5, 9).
-							Disabled(!subActive || a.playerExtra.subDelay == 0).Clicked() {
-							a.resetSubtitleDelay(p)
-						}
-					})
-					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "字号缩放").Width(64)
-						if ui.Slider(c, &sp.Scale, 0.5, 2.0).Label("字幕字号缩放").Grow(1).Changed() {
-							a.applySubtitlePreferences(p)
-							a.savePreferences()
-						}
-						ui.Text(c, fmt.Sprintf("%.0f%%", sp.Scale*100)).Width(46).FontFeatures("tnum").TextAlign(ui.End).
-							TextColor(pal.textMuted).ContentTransition(ctNumeric)
-					})
-					posFloat := float64(sp.Pos)
-					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "垂直位置").Width(64)
-						if ui.Slider(c, &posFloat, 50, 100).Label("字幕垂直位置").Grow(1).Changed() {
-							sp.Pos = int(math.Round(posFloat))
-							a.applySubtitlePreferences(p)
-							a.savePreferences()
-						}
-						ui.Text(c, fmt.Sprintf("%d%%", sp.Pos)).Width(46).FontFeatures("tnum").TextAlign(ui.End).
-							TextColor(pal.textMuted).ContentTransition(ctNumeric)
-					})
-					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "优先自动选择中文字幕").Grow(1)
-						if ui.Switch(c, &sp.PreferChinese).Label("优先中文字幕").Changed() {
-							a.applySubtitlePreferences(p)
-							a.savePreferences()
-						}
-					})
-				})
-
-				// 2. Local & Track quick actions
-				danmakuSection(c, func() {
-					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "当前字幕轨").Bold().Grow(1)
-						if glassButton(c, "加载本地字幕…").Padding(5, 10).Clicked() {
-							a.openSubtitleFileDialog()
-						}
-					})
-					tracks := tp.SubtitleTracks()
-					visible := tp.SubtitleVisible()
-					if len(tracks) == 0 {
-						ui.Text(c, "当前视频无内嵌或已加载字幕").FontSize(12).TextColor(pal.textMuted)
-					} else {
-						ui.Column(c).FillWidth().Gap(6).Children(func() {
-							for i, tr := range tracks {
-								selected := tr.Selected && visible
-								label := formatSubtitleTrackLabel(tr, i)
-								if danmakuEpisodeButton(c.Key(fmt.Sprintf("subdlg-%d", tr.ID)), label, selected).Clicked() {
-									if err := tp.SelectSubtitleTrack(tr.ID); err != nil {
-										so.failed = true
-										so.message = "切换字幕失败：" + err.Error()
-									}
-								}
-							}
-						})
-					}
-				})
-
-				// 3. Online Subtitle Matching (Shooter Hash + User-Token ASSRT)
-				danmakuSection(c, func() {
-					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "在线匹配字幕").Bold().Grow(1)
-						if a.playingFile {
-							matchLabel := "自动匹配字幕（免登录）"
-							if a.running(jobSubtitle) {
-								matchLabel = "匹配中…"
-							}
-							if primaryButton(c, matchLabel).Label("射手哈希自动匹配").
-								Tooltip("按视频文件指纹免登录匹配射手字幕").
-								Padding(5, 11).Disabled(a.running(jobSubtitle)).Clicked() {
-								a.searchOnlineSubtitlesByHash()
-							}
-						}
-					})
-					hasToken := strings.TrimSpace(sp.ASSRTToken) != ""
-					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-						qInput := ui.TextInput(c, &so.query).Label("在线字幕片名").Placeholder("输入片名关键词（如 沙丘 2024）").Grow(1)
-						searchLabel := "按片名搜索"
-						if a.running(jobSubtitle) {
-							searchLabel = "搜索中…"
-						}
-						searchBtn := glassButton(c, searchLabel).Label("搜索字幕").Disabled(a.running(jobSubtitle) || !hasToken)
-						if !hasToken {
-							searchBtn.Tooltip("请先在下方填写并保存个人 ASSRT Token")
-						}
-						doSearch := searchBtn.Clicked()
-						if !a.running(jobSubtitle) && qInput.Submitted() {
-							if hasToken {
-								doSearch = true
-							} else {
-								so.tokenOpen = true
-								so.failed = false
-								so.message = "请先在下方填写并保存个人 ASSRT Token 后再按片名搜索"
-							}
-						}
-						if doSearch {
-							a.searchOnlineSubtitlesByKeyword()
-						}
-					})
-					if so.message != "" {
-						msgColor := pal.textMuted
-						if so.failed {
-							msgColor = ui.RGB(255, 166, 130)
-						}
-						ui.Text(c, so.message).FontSize(12).TextColor(msgColor).ContentTransition(ctReplace)
-					}
-					if len(so.results) > 0 {
-						ui.Column(c).FillWidth().Gap(6).Children(func() {
-							for i, cand := range so.results {
-								srcLabel := "射手"
-								if cand.Source == "assrt" {
-									srcLabel = "ASSRT"
-								}
-								parts := []string{cand.Title}
-								if cand.Lang != "" {
-									parts = append(parts, cand.Lang)
-								}
-								if cand.Format != "" {
-									parts = append(parts, strings.ToUpper(cand.Format))
-								}
-								parts = append(parts, srcLabel)
-								if danmakuEpisodeButton(c.Key(fmt.Sprintf("subcand-%d", i)), strings.Join(parts, " · "), false).
-									Disabled(a.running(jobSubtitle)).Clicked() {
-									a.loadOnlineSubtitle(cand)
-								}
-							}
-						})
-					}
-					tokTitle := "按片名搜索设置（需填写 ASSRT Token）"
-					if hasToken {
-						tokTitle = "按片名搜索设置（已配置 ASSRT Token）"
-					}
-					tokBtn := ui.ButtonBase(c.Key("assrt-token-toggle")).FillWidth().Padding(7, 12).Gap(8).Radius(9).
-						AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("伪射手 Token 设置").Expanded(so.tokenOpen)
-					tokBg, tokBd := pal.controlBg, pal.borderControl
-					if tokBtn.Hovered() {
-						tokBg, tokBd = pal.controlHover, ui.RGBA(255, 255, 255, 0.20)
-					}
-					tokBtn.Background(tokBtn.AnimateColor("tok-bg", tokBg, animColor)).
-						Border(1, tokBtn.AnimateColor("tok-bd", tokBd, animColor))
-					applyPressPose(tokBtn)
-					tokBtn.Children(func() {
-						ui.Text(c, tokTitle).FontSize(13).TextColor(pal.text).Grow(1).SingleLine().ContentTransition(ctReplace).PassThrough()
-						chev := ui.Icon(c.Key("assrt-chev"), iconChevronDown).Size(13, 13).TextColor(pal.textMuted).PassThrough()
-						applyChevronPose(chev, so.tokenOpen)
-					})
-					if tokBtn.Clicked() {
-						so.tokenOpen = !so.tokenOpen
-					}
-					if so.tokenOpen {
-						ui.Column(c.Key("assrt-token-body")).FillWidth().Gap(8).Transition(transInlineReveal).Children(func() {
-							tokHint := "按片名在线搜索使用伪射手（ASSRT）接口，需填写你自己的 Token（仅保存在本机）。"
-							if a.playingFile {
-								tokHint += "本地视频可直接免登录使用上方「自动匹配字幕」。"
-							}
-							ui.Text(c, tokHint).
-								FontSize(12).TextColor(pal.textMuted)
-							ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-								tokInput := ui.TextInput(c, &so.tokenInput).Label("ASSRT Token").Placeholder("粘贴个人 ASSRT API Token").Grow(1)
-								save := primaryButton(c, "保存 Token").Clicked()
-								if tokInput.Submitted() {
-									save = true
-								}
-								if save {
-									sp.ASSRTToken = strings.TrimSpace(so.tokenInput)
-									a.savePreferences()
-									so.failed = false
-									if sp.ASSRTToken == "" {
-										so.message = "已清空 ASSRT Token"
-									} else {
-										so.tokenOpen = false
-										so.message = "已保存 ASSRT Token，现在可以按片名搜索字幕"
-									}
-								}
-							})
-						})
-					}
-				})
-			})
-		ui.Row(c).FillWidth().Padding(0, 16, 0, 0).Justify(ui.End).Children(func() {
-			if glassButton(c, "完成").Clicked() {
-				so.open = false
-			}
-		})
-	})
-}
-
 // --- More Controls Menu (画面比例/旋转/循环/定时关闭/截图/播放信息) ---
 
 func (a *app) morePlayerControls(c *ui.Context, p mediaPlayer) {
@@ -1498,34 +1263,45 @@ func (a *app) morePlayerControls(c *ui.Context, p mediaPlayer) {
 		}
 	})
 	btn.PopoverMenuButton(func(m *ui.Menu) {
+		mutedIcon := ui.RGBA(248, 249, 255, 0.78)
+		iconTint := func(active bool) ui.Color {
+			if active {
+				return playerCoral
+			}
+			return mutedIcon
+		}
 		m.Submenu("画面比例", func(sub *ui.Menu) {
 			for _, mode := range []videoAspectMode{aspectOriginal, aspect16x9, aspect4x3, aspect21x9, aspectFill} {
 				if sub.Item(mode.label()).ID(fmt.Sprintf("aspect-%d", mode)).Radio(a.playerExtra.aspect == mode).Chosen() {
 					a.setVideoAspect(p, mode)
 				}
 			}
-		}).Trailing(a.playerExtra.aspect.label())
+		}).Icon(menuIconAspect).IconColor(iconTint(a.playerExtra.aspect != aspectOriginal)).Trailing(a.playerExtra.aspect.label())
 		if _, ok := p.(advancedMediaPlayer); ok {
-			rotLabel := "旋转 90° (R)"
+			rotItem := m.Item("旋转 90°").ID("video-rotate").
+				Icon(menuIconRotate).IconColor(iconTint(a.playerExtra.rotation != 0)).
+				Shortcut(0, ui.KeyR)
 			if a.playerExtra.rotation != 0 {
-				rotLabel = fmt.Sprintf("旋转 90° (当前 %d°)", a.playerExtra.rotation)
+				rotItem.Trailing(fmt.Sprintf("%d°", a.playerExtra.rotation))
 			}
-			if m.Item(rotLabel).ID("video-rotate").Chosen() {
+			if rotItem.Chosen() {
 				a.rotateVideo(p)
 			}
 			if a.playerExtra.rotation != 0 {
-				if m.Item("恢复正常方向").ID("video-rotate-reset").Chosen() {
+				if m.Item("恢复正常方向").ID("video-rotate-reset").Icon(menuIconRotateReset).IconColor(mutedIcon).Chosen() {
 					a.resetVideoRotation(p)
 				}
 			}
 		}
 		m.Separator()
 		if !a.isLiveStream() {
-			loopLabel := "单集循环 (L)"
+			loopLabel := "单集循环"
 			if a.isSingleVideo() {
-				loopLabel = "循环播放 (L)"
+				loopLabel = "循环播放"
 			}
-			if m.Item(loopLabel).ID("loop-toggle").Checked(a.playerExtra.loop).Chosen() {
+			if m.Item(loopLabel).ID("loop-toggle").
+				Icon(menuIconLoop).IconColor(iconTint(a.playerExtra.loop)).
+				Checked(a.playerExtra.loop).Shortcut(0, ui.KeyL).Chosen() {
 				a.toggleLoop(p)
 			}
 		}
@@ -1565,14 +1341,17 @@ func (a *app) morePlayerControls(c *ui.Context, p mediaPlayer) {
 					}
 				}
 			}
-		}).Trailing(sleepTrailing)
+		}).Icon(menuIconSleep).IconColor(iconTint(a.playerExtra.sleepMode != sleepOff)).Trailing(sleepTrailing)
 		m.Separator()
-		if m.Item("一键截图 (S)").ID("capture-screenshot").Chosen() {
+		if m.Item("一键截图").ID("capture-screenshot").
+			Icon(menuIconScreenshot).IconColor(mutedIcon).Shortcut(0, ui.KeyS).Chosen() {
 			a.capturePlayerScreenshot()
 		}
-		if m.Item("播放信息 (I)").ID("toggle-stats").Checked(a.playerExtra.statsOpen).Chosen() {
+		if m.Item("播放信息").ID("toggle-stats").
+			Icon(menuIconInfo).IconColor(iconTint(a.playerExtra.statsOpen)).
+			Checked(a.playerExtra.statsOpen).Shortcut(0, ui.KeyI).Chosen() {
 			a.toggleStatsOverlay()
 		}
-	}, playerPopoverMenuOpts(&a.playerPopovers.more))
+	}, playerPopoverMenuOpts(c, &a.playerPopovers.more))
 	a.syncMenuPopoverOpen(a.playerPopovers.more)
 }

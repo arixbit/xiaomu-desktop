@@ -162,8 +162,9 @@ func TestSubtitleAndDanmakuTimeOffsetShareSameDirectionAndLabels(t *testing.T) {
 		t.Fatalf("formatSubtitleDelay(0) = %q, want 0.0s", got)
 	}
 
-	// Without active subtitle tracks, subtitle popover hides useless offset controls
-	// and bracket shortcuts report clearly instead of mutating delay silently.
+	// Without active subtitle tracks, clicking CC opens the subtitle workbench so
+	// users can load local/online subtitles, while delay buttons stay disabled and
+	// bracket shortcuts report clearly instead of mutating delay silently.
 	fp := newFakeTrackPlayer(t)
 	fp.subs = nil
 	fp.activeSub = 0
@@ -173,8 +174,8 @@ func TestSubtitleAndDanmakuTimeOffsetShareSameDirectionAndLabels(t *testing.T) {
 	if err := tt.Click("切换字幕"); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.HasText("当前视频无可用字幕轨") || tt.HasText("−0.5s") || tt.HasText("+0.5s") {
-		t.Fatalf("empty subtitle popover should hide delay controls: %v", tt.Texts())
+	if !a.playerExtra.subOnline.open || !tt.HasText("当前视频无内嵌或已加载字幕") {
+		t.Fatalf("empty subtitle click should open workbench with empty track note: %v", tt.Texts())
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Key(0, ui.KeyBracketRight)
@@ -217,17 +218,13 @@ func TestTrackSwitchOSDAndSleepTimerRadioAndRotationReset(t *testing.T) {
 		t.Fatalf("audio switch missing OSD feedback: %q", a.playerOSD.text)
 	}
 
-	// Disabling subtitle via popover switch gives immediate OSD feedback.
+	// Disabling subtitle via direct 1-click on CC gives immediate OSD feedback.
 	if err := tt.Click("切换字幕"); err != nil {
 		t.Fatal(err)
-	}
-	if err := tt.Click("字幕开关"); err != nil {
-		t.Fatalf("disable sub switch failed: %v (texts=%v)", err, tt.Texts())
 	}
 	if a.playerOSD.text != "字幕已关" {
 		t.Fatalf("disable subtitle missing OSD: %q", a.playerOSD.text)
 	}
-	tt.Key(0, ui.KeyEscape)
 
 	// Sleep timer selection toggles off when clicked a second time, and rotated video offers 1-click reset.
 	if err := tt.Click("更多播放控制"); err != nil {

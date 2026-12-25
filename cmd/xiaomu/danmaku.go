@@ -14,7 +14,6 @@ import (
 
 	"github.com/arixbit/xiaomu-desktop/internal/danmaku"
 	"github.com/arixbit/xiaomu-desktop/internal/smb"
-	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -30,12 +29,12 @@ type danmakuPreferences struct {
 	HideBottom      bool    `json:"hide_bottom,omitempty"`
 	HideColor       bool    `json:"hide_color,omitempty"`
 	MergeRepeat     bool    `json:"merge_repeat"`
-	ProtectSubtitle bool    `json:"protect_subtitle,omitempty"`
+	ProtectSubtitle bool    `json:"protect_subtitle"`
 	Blocked         string  `json:"blocked,omitempty"`
 }
 
 func defaultDanmakuPreferences() danmakuPreferences {
-	return danmakuPreferences{Size: 22, Opacity: 0.85, Speed: 0.5, Area: 0.5, MergeRepeat: true}
+	return danmakuPreferences{Size: 22, Opacity: 0.85, Speed: 0.5, Area: 0.5, MergeRepeat: true, ProtectSubtitle: true}
 }
 
 func (p danmakuPreferences) normalized() danmakuPreferences {
@@ -73,8 +72,11 @@ func danmakuDensityParams(density string) (maxRows int, minGap float32) {
 }
 
 type danmakuLayoutEntry struct {
-	layout *ui.TextLayout
-	frame  uint64
+	layout         *ui.TextLayout
+	frame          uint64
+	bitmap         *ui.Bitmap
+	color, outline ui.Color
+	scale          float32
 }
 
 type danmakuState struct {
@@ -88,6 +90,14 @@ type danmakuState struct {
 	episodes                []danmaku.Episode
 	selected                *danmaku.Episode
 	comments                []danmaku.Comment
+	episodeCounts           map[string]int
+	countCtx                context.Context
+	countCancel             context.CancelFunc
+	countGen                uint64
+	counting                int
+	platformFilter          string
+	blockedInput            string
+	hover                   hoverTrayState
 	profile                 []float32
 	profileDuration         time.Duration
 	curveProfilePtr         *float32
@@ -97,41 +107,54 @@ type danmakuState struct {
 	curvePath               ui.Path
 	layoutSize              float32
 	layoutFrame             uint64
-	layouts                 map[string]danmakuLayoutEntry
+	cachedPixels            int
+	newBitmaps              int
+	layouts                 map[string]*danmakuLayoutEntry
 	list                    ui.ListState
 	screen                  danmaku.Screen
+	clock                   danmakuClock
 }
 
 func (s *danmakuState) clearLayouts() {
+	s.cachedPixels = 0
 	s.layouts = nil
 	s.layoutSize = 0
 	s.layoutFrame = 0
 }
 
 func (s *danmakuState) layoutFor(text string, size float32) *ui.TextLayout {
+	return s.layoutEntry(text, size).layout
+}
+
+func (s *danmakuState) layoutEntry(text string, size float32) *danmakuLayoutEntry {
 	if s.layoutSize != size {
+		s.cachedPixels = 0
 		s.layouts = nil
 		s.layoutSize = size
 	}
 	if s.layouts == nil {
-		s.layouts = make(map[string]danmakuLayoutEntry)
+		s.layouts = make(map[string]*danmakuLayoutEntry)
 	}
 	if entry, ok := s.layouts[text]; ok {
 		entry.frame = s.layoutFrame
-		s.layouts[text] = entry
-		return entry.layout
+		return entry
 	}
 	layout := ui.ShapeText(text, ui.Font{Size: size}, 0)
-	s.layouts[text] = danmakuLayoutEntry{layout: layout, frame: s.layoutFrame}
-	return layout
+	entry := &danmakuLayoutEntry{layout: layout, frame: s.layoutFrame}
+	s.layouts[text] = entry
+	return entry
 }
 
 func (s *danmakuState) pruneLayouts(activeCount int) {
-	if len(s.layouts) <= activeCount+32 {
+	if len(s.layouts) <= activeCount+32 && s.cachedPixels < danmakuPixelBudget*3/4 {
 		return
 	}
 	for text, entry := range s.layouts {
 		if entry.frame < s.layoutFrame {
+			if entry.bitmap != nil {
+				w, h := entry.bitmap.Size()
+				s.cachedPixels -= w * h
+			}
 			delete(s.layouts, text)
 		}
 	}
@@ -147,9 +170,13 @@ func (a *app) stopDanmaku() {
 	s.open, s.advanced, s.failed, s.empty = false, false, false, false
 	s.message, s.sourceURL, s.offset = "", "", 0
 	s.episodes, s.selected, s.comments = nil, nil, nil
+	s.resetEpisodeCounts()
+	s.platformFilter, s.blockedInput = "", ""
+	s.hover.close()
 	s.profile, s.profileDuration, s.curveProfilePtr, s.curveProfileLen = nil, 0, nil, 0
 	s.curvePoints = nil
 	s.clearLayouts()
+	s.clock = danmakuClock{}
 	s.screen.Reset(nil)
 }
 
@@ -230,6 +257,8 @@ func (a *app) applyDanmakuEnabled() {
 		a.cancelDanmakuJob()
 		s.failed, s.empty = false, false
 		s.message = "弹幕已关闭"
+		s.clearLayouts()
+		s.clock = danmakuClock{}
 		return
 	}
 	if len(s.comments) == 0 {
@@ -434,6 +463,7 @@ func (a *app) searchDanmaku(automatic bool) {
 	s := &a.danmaku
 	a.cancelDanmakuJob()
 	s.episodes, s.list = nil, ui.ListState{}
+	s.resetEpisodeCounts()
 	s.failed, s.empty = false, false
 	query := strings.TrimSpace(s.query)
 	if query == "" {
@@ -563,7 +593,14 @@ func (a *app) failDanmaku(err error) {
 
 func (a *app) applyDanmaku(episode danmaku.Episode, comments []danmaku.Comment) {
 	s := &a.danmaku
+	s.clock = danmakuClock{}
 	s.selected, s.comments, s.preferredAnime = &episode, comments, episode.AnimeID
+	if episode.ID != "" {
+		if s.episodeCounts == nil {
+			s.episodeCounts = make(map[string]int)
+		}
+		s.episodeCounts[episode.ID] = len(comments)
+	}
 	s.profile, s.profileDuration = nil, 0
 	s.failed, s.empty = false, len(comments) == 0
 	a.refreshDanmakuTrack()
@@ -612,6 +649,7 @@ func (a *app) prepareDanmakuState() {
 func (a *app) openDanmakuDialog() {
 	a.closePlayerPopovers()
 	a.prepareDanmakuState()
+	a.playerExtra.subOnline.open = false
 	a.danmaku.open = true
 }
 
@@ -623,7 +661,7 @@ func (a *app) danmakuPopoverStatus() (text string, color ui.Color) {
 	case a.running(jobDanmaku):
 		return "加载中…", playerMutedText
 	case len(a.danmaku.comments) > 0:
-		return fmt.Sprintf("已加载 %d 条", len(a.danmaku.comments)), ui.RGB(142, 230, 178)
+		return fmt.Sprintf("已加载 %s 条", formatGroupedInt(len(a.danmaku.comments))), ui.RGB(142, 230, 178)
 	case a.danmaku.failed:
 		return "获取失败", ui.RGB(255, 166, 130)
 	case len(a.danmaku.episodes) > 0 && a.danmaku.selected == nil:
@@ -640,12 +678,12 @@ func (a *app) danmakuButton(c *ui.Context) {
 		return
 	}
 	enabled := a.preferences.Danmaku.Enabled
-	open := a.playerPopovers.danmaku
-	tip := a.danmakuButtonLabel() + " · 弹幕调节 (D 键或右键快捷开关)"
+	wbOpen := a.danmaku.open
+	needsAttention := enabled && !a.running(jobDanmaku) && (a.danmaku.failed || (len(a.danmaku.episodes) > 0 && a.danmaku.selected == nil))
 	btn := ui.ButtonBase(c.Key("player-danmaku-btn")).Size(34, 34).Radius(10).Center().
-		Cursor(ui.CursorPointer).Label("弹幕").Tooltip(tip)
+		Cursor(ui.CursorPointer).Label("弹幕").Description(a.danmakuButtonLabel() + " · 单击开关，悬停或右键打开弹幕工作台")
 	bg := ui.Transparent
-	if open {
+	if wbOpen || a.danmaku.hover.open {
 		bg = ui.RGBA(255, 255, 255, 0.14)
 	} else if btn.Hovered() {
 		bg = ui.RGBA(255, 255, 255, 0.12)
@@ -678,223 +716,25 @@ func (a *app) danmakuButton(c *ui.Context) {
 					TextColor(ui.RGBA(248, 249, 255, 0.72)).Transition(transMicroBadge).PassThrough()
 			}
 		})
+		if needsAttention {
+			ui.Box(c.Key("dm-alert-dot")).Size(6, 6).Radius(3).Absolute().Top(4).Right(4).
+				Background(ui.RGB(245, 185, 91)).Border(1, ui.RGBA(11, 15, 28, 0.90)).
+				Transition(transMicroBadge).PassThrough()
+		}
 	})
 	if btn.RightClicked() {
+		a.danmaku.hover.close()
+		a.openDanmakuDialog()
+	} else if btn.Clicked() {
+		a.danmaku.hover.close()
 		a.toggleDanmaku()
 		if a.preferences.Danmaku.Enabled {
 			a.showPlayerOSD("弹幕已开")
 		} else {
 			a.showPlayerOSD("弹幕已关")
 		}
-	} else if btn.Clicked() {
-		a.prepareDanmakuState()
-		a.togglePlayerPopover(&a.playerPopovers.danmaku)
 	}
-	a.danmakuPopover(c, btn)
-}
-
-func danmakuPopoverChip(c *ui.Context, label, a11yLabel string, active bool) ui.Element {
-	bg := ui.RGBA(255, 255, 255, 0.08)
-	border := ui.RGBA(255, 255, 255, 0.12)
-	fg := ui.RGBA(248, 249, 255, 0.80)
-	if active {
-		bg = playerCoralSoft
-		border = playerCoralBorder
-		fg = ui.RGB(255, 168, 146)
-	}
-	btn := ui.ButtonBase(c.Key("dm-pop-chip-"+a11yLabel)).Padding(4, 7).Radius(12).Center().
-		Cursor(ui.CursorPointer).Label(a11yLabel)
-	if !active && btn.Hovered() {
-		bg = ui.RGBA(255, 255, 255, 0.14)
-		border = ui.RGBA(255, 255, 255, 0.20)
-		fg = playerText
-	}
-	animFg := animateButtonChrome(btn, "dm-chip", bg, border, fg)
-	applyPressPose(btn)
-	btn.Children(func() {
-		ui.Text(c, label).FontSize(11).TextColor(animFg).SingleLine().PassThrough()
-	})
-	return btn
-}
-
-func (a *app) danmakuPopover(c *ui.Context, anchor ui.Element) {
-	if a.playerPopovers.danmaku {
-		a.playerOverlay.keepVisible = true
-	}
-	keyedPopover(c, "pop-danmaku", anchor, &a.playerPopovers.danmaku, func(panel ui.Element) {
-		a.ensurePreferences()
-		s := &a.danmaku
-		dp := &a.preferences.Danmaku
-		_, winH := c.Size()
-		stylePlayerPopoverPanel(panel, 316).
-			AttachTo(anchor, ui.AnchorTopEnd, ui.AnchorBottomEnd).Margin(0, 0, a.popoverDockOffset(a.player), 0).AttachEdgeMargin(12)
-
-		// Header: 弹幕 + 换集/搜片 ›
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "弹幕").FontSize(14).Bold().Grow(1)
-			searchBtn := ui.ButtonBase(c.Key("dm-pop-search")).Padding(4, 10).Gap(2).Radius(12).
-				Center().Cursor(ui.CursorPointer).Label("换集/搜片").Tooltip("手动搜索影片与分集弹幕").
-				Border(1, playerCoralBorder)
-			searchBg := playerCoralSoft
-			if searchBtn.Hovered() {
-				searchBg = ui.RGBA(255, 90, 64, 0.28)
-			}
-			searchBtn.Background(searchBtn.AnimateColor("dm-search-bg", searchBg, animColor))
-			applyPressPose(searchBtn)
-			searchBtn.Children(func() {
-				ui.Text(c, "换集/搜片").FontSize(11).TextColor(ui.RGB(255, 168, 146)).SingleLine().PassThrough()
-				ui.Icon(c, iconChevronRight).Size(12, 12).TextColor(ui.RGB(255, 168, 146)).PassThrough()
-			})
-			if searchBtn.Clicked() {
-				a.openDanmakuDialog()
-			}
-		})
-
-		// Top switch row (symmetric with Subtitle)
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "显示弹幕").FontSize(13)
-			statusText, statusColor := a.danmakuPopoverStatus()
-			ui.Text(c, statusText).FontSize(11).TextColor(statusColor).SingleLine().Grow(1).ContentTransition(ctReplace)
-			if s.failed && !a.running(jobDanmaku) {
-				retryBtn := ui.ButtonBase(c.Key("dm-pop-retry")).Padding(3, 8).Radius(10).Center().
-					Cursor(ui.CursorPointer).Label("重试获取弹幕").Background(ui.RGBA(255, 255, 255, 0.10))
-				applyPressPose(retryBtn)
-				retryBtn.Children(func() {
-					ui.Text(c, "重试").FontSize(11).TextColor(playerText).SingleLine().PassThrough()
-				})
-				if retryBtn.Clicked() {
-					a.loadCurrentDanmaku()
-				}
-			}
-			if ui.Switch(c, &dp.Enabled).Label("弹幕开关").Changed() {
-				a.applyDanmakuEnabled()
-				a.savePreferences()
-			}
-		})
-
-		ui.Box(c).FillWidth().Height(1).Background(ui.RGBA(255, 255, 255, 0.08)).PassThrough()
-
-		// Middle controls (bounded scroll on very short windows)
-		bodyMaxH := max(float32(140), winH-250)
-		ui.Scroll(c).FillWidth().MaxHeight(bodyMaxH).Gap(9).ScrollbarStyle(danmakuScrollbar).Children(func() {
-			// Sliders: opacity, size, area
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "不透明度").FontSize(12).TextColor(playerMutedText).Width(54)
-				if ui.Slider(c, &dp.Opacity, 0.1, 1).Label("弹幕不透明度").Grow(1).Changed() {
-					a.savePreferences()
-				}
-				ui.Text(c, fmt.Sprintf("%.0f%%", dp.Opacity*100)).FontSize(11).FontFeatures("tnum").Width(36).TextAlign(ui.End).TextColor(playerMutedText).ContentTransition(ctNumeric)
-			})
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "字号").FontSize(12).TextColor(playerMutedText).Width(54)
-				if ui.Slider(c, &dp.Size, 14, 36).Label("弹幕字号").Grow(1).Changed() {
-					a.savePreferences()
-				}
-				ui.Text(c, strconv.Itoa(int(math.Round(dp.Size)))+" pt").FontSize(11).FontFeatures("tnum").Width(36).TextAlign(ui.End).TextColor(playerMutedText).ContentTransition(ctNumeric)
-			})
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "显示区域").FontSize(12).TextColor(playerMutedText).Width(54)
-				if ui.Slider(c, &dp.Area, 0.25, 1).Label("弹幕显示区域").Grow(1).Changed() {
-					a.savePreferences()
-				}
-				ui.Text(c, fmt.Sprintf("%.0f%%", dp.Area*100)).FontSize(11).FontFeatures("tnum").Width(36).TextAlign(ui.End).TextColor(playerMutedText).ContentTransition(ctNumeric)
-			})
-
-			// Density segmented
-			changed := false
-			densityIndex := 1
-			switch dp.Density {
-			case "low":
-				densityIndex = 0
-			case "high":
-				densityIndex = 2
-			}
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "密度").FontSize(12).TextColor(playerMutedText).Width(54)
-				ui.Box(c).Grow(1).Children(func() {
-					if slidingSegmented(c, "danmaku-density", &densityIndex, "稀疏", "适中", "密集").FillWidth().Label("弹幕密度").Changed() {
-						switch densityIndex {
-						case 0:
-							dp.Density = "low"
-						case 2:
-							dp.Density = "high"
-						default:
-							dp.Density = ""
-						}
-						changed = true
-					}
-				})
-			})
-
-			// Quick filter chips
-			ui.Row(c).FillWidth().Wrap().Gap(5).AlignItems(ui.Center).Children(func() {
-				for _, toggle := range []struct {
-					label     string
-					a11yLabel string
-					value     *bool
-				}{
-					{"防挡字幕", "防挡字幕", &dp.ProtectSubtitle},
-					{"合并刷屏", "合并刷屏", &dp.MergeRepeat},
-					{"屏顶", "屏蔽顶部", &dp.HideTop},
-					{"屏底", "屏蔽底部", &dp.HideBottom},
-					{"屏彩", "屏蔽彩色", &dp.HideColor},
-				} {
-					if danmakuPopoverChip(c, toggle.label, toggle.a11yLabel, *toggle.value).Clicked() {
-						*toggle.value = !*toggle.value
-						changed = true
-					}
-				}
-			})
-			if changed {
-				a.refreshDanmakuTrack()
-				a.savePreferences()
-			}
-
-			// Quick time offset row (matches subtitle popover & full dialog: left − advances, right + delays)
-			ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "偏移").FontSize(12).TextColor(playerMutedText).Width(32)
-				for _, step := range []struct {
-					label string
-					a11y  string
-					tip   string
-					delta time.Duration
-				}{
-					{"−5s", "弹幕提前 5s", "弹幕提前 5 秒", 5 * time.Second},
-					{"−1s", "弹幕提前 1s", "弹幕提前 1 秒", time.Second},
-				} {
-					if playerPopoverSmallChip(c, step.label, step.a11y, step.tip).Clicked() {
-						s.offset = clampDanmakuOffset(s.offset + step.delta)
-					}
-				}
-				ui.Text(c, formatDanmakuOffset(s.offset)).FontSize(11).FontFeatures("tnum").TextColor(playerText).
-					TextAlign(ui.Center).Grow(1).SingleLine().ContentTransition(ctNumeric)
-				for _, step := range []struct {
-					label string
-					a11y  string
-					tip   string
-					delta time.Duration
-				}{
-					{"+1s", "弹幕推迟 1s", "弹幕推迟 1 秒", -time.Second},
-					{"+5s", "弹幕推迟 5s", "弹幕推迟 5 秒", -5 * time.Second},
-				} {
-					if playerPopoverSmallChip(c, step.label, step.a11y, step.tip).Clicked() {
-						s.offset = clampDanmakuOffset(s.offset + step.delta)
-					}
-				}
-				if s.offset != 0 {
-					if playerPopoverSmallChip(c, "重置", "重置弹幕时间偏移", "重置弹幕时间偏移").Clicked() {
-						s.offset = 0
-					}
-				}
-			})
-		})
-
-		ui.Box(c).FillWidth().Height(1).Background(ui.RGBA(255, 255, 255, 0.08)).PassThrough()
-
-		if playerPopoverFooterLink(c, "屏蔽词与高级弹幕服务…", "打开完整弹幕设置").Clicked() {
-			a.openDanmakuDialog()
-		}
-	})
+	a.danmakuHoverTray(c, btn)
 }
 
 var danmakuScrollbar = ui.ScrollbarStyle{
@@ -905,175 +745,6 @@ var danmakuScrollbar = ui.ScrollbarStyle{
 	Thumb:      ui.RGBA(255, 255, 255, 0.28),
 	Hover:      ui.RGBA(255, 255, 255, 0.48),
 	Active:     ui.RGBA(255, 255, 255, 0.68),
-}
-
-func danmakuSection(c *ui.Context, body func()) {
-	ui.Column(c).FillWidth().Padding(10, 12).Gap(8).Radius(16).
-		Background(ui.RGBA(255, 255, 255, 0.06)).Children(body)
-}
-
-func danmakuEpisodeButton(c *ui.Context, label string, selected bool) ui.Element {
-	tint := ui.RGBA(255, 255, 255, 0.09)
-	if selected {
-		tint = ui.RGBA(255, 90, 64, 0.78)
-	}
-	return applyPressPose(ui.Button(c, label).FillWidth().Padding(9, 12).Radius(12).
-		Material(glass.Glass{Style: glass.Clear, Tint: tint, Interactive: true}).TextColor(playerText))
-}
-
-func (a *app) danmakuDialog(c *ui.Context) {
-	s := &a.danmaku
-	p := paletteFor(c)
-	keyedDialog(c, "dlg-danmaku", &s.open, func(backdrop, panel ui.Element) {
-		// Translucent scrim lets viewers preview live danmaku behind the sheet while adjusting sliders.
-		backdrop.Background(ui.RGBA(2, 8, 22, 0.24)).Transition(transDialogScrim)
-		_, height := c.Size()
-		panel.Width(548).MaxWidth(548).Height(min(float32(720), height-32)).
-			Padding(18, 8, 16, 20).Gap(10).Radius(24).
-			Material(glass.Glass{Style: glass.Regular, Tint: ui.RGBA(18, 22, 38, 0.84)}).
-			TextColor(playerText)
-		applyDialogPanelPose(c, panel)
-		ui.Row(c).FillWidth().Padding(0, 16, 0, 0).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "弹幕设置").FontSize(20).Bold().Grow(1)
-			ui.Text(c, "按 D 键可快捷开关").FontSize(12).TextColor(p.textMuted)
-		})
-		ui.Scroll(c).Label("弹幕设置内容").FillWidth().Grow(1).MinHeight(0).
-			Padding(4, 16, 4, 0).Gap(10).
-			ScrollbarStyle(danmakuScrollbar).ScrollbarInsets(4, 0, 4, 0).
-			Children(func() {
-				danmakuSection(c, func() {
-					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "显示弹幕").Grow(1)
-						if ui.Switch(c, &a.preferences.Danmaku.Enabled).Label("弹幕开关").Changed() {
-							a.applyDanmakuEnabled()
-							a.savePreferences()
-						}
-					})
-					a.danmakuStatusRow(c)
-					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "字号").Width(64)
-						if ui.Slider(c, &a.preferences.Danmaku.Size, 14, 36).Label("弹幕字号").Grow(1).Changed() {
-							a.savePreferences()
-						}
-						ui.Text(c, strconv.Itoa(int(math.Round(a.preferences.Danmaku.Size)))+" pt").Width(46).FontFeatures("tnum").TextAlign(ui.End).TextColor(p.textMuted).ContentTransition(ctNumeric)
-					})
-					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "不透明度").Width(64)
-						if ui.Slider(c, &a.preferences.Danmaku.Opacity, 0.1, 1).Label("弹幕不透明度").Grow(1).Changed() {
-							a.savePreferences()
-						}
-						ui.Text(c, fmt.Sprintf("%.0f%%", a.preferences.Danmaku.Opacity*100)).Width(46).FontFeatures("tnum").TextAlign(ui.End).TextColor(p.textMuted).ContentTransition(ctNumeric)
-					})
-					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "滚动速度").Width(64)
-						if ui.Slider(c, &a.preferences.Danmaku.Speed, 0.25, 1.5).Label("弹幕滚动速度").Grow(1).Changed() {
-							a.savePreferences()
-						}
-						ui.Text(c, fmt.Sprintf("%.2f×", a.preferences.Danmaku.Speed)).Width(46).FontFeatures("tnum").TextAlign(ui.End).TextColor(p.textMuted).ContentTransition(ctNumeric)
-					})
-					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "显示区域").Width(64)
-						if ui.Slider(c, &a.preferences.Danmaku.Area, 0.25, 1).Label("弹幕显示区域").Grow(1).Changed() {
-							a.savePreferences()
-						}
-						ui.Text(c, fmt.Sprintf("%.0f%%", a.preferences.Danmaku.Area*100)).Width(46).FontFeatures("tnum").TextAlign(ui.End).TextColor(p.textMuted).ContentTransition(ctNumeric)
-					})
-					a.danmakuOffsetControls(c)
-				})
-				danmakuSection(c, func() {
-					a.danmakuSearchControls(c)
-					a.danmakuEpisodeResults(c, height)
-					advBtn := ui.ButtonBase(c.Key("danmaku-advanced-toggle")).FillWidth().Padding(4, 2).Gap(6).
-						AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("服务设置（可选）")
-					advFgTarget := p.textMuted
-					if s.advanced || advBtn.Hovered() {
-						advFgTarget = playerText
-					}
-					advFg := advBtn.AnimateColor("dm-adv-fg", advFgTarget, animColor)
-					applyPressPose(advBtn)
-					advBtn.Children(func() {
-						chev := ui.Icon(c.Key("dm-adv-chev"), iconChevronDown).Size(12, 12).TextColor(advFg).PassThrough()
-						applyChevronPose(chev, s.advanced)
-						ui.Text(c, "服务设置（可选）").FontSize(12.5).TextColor(advFg).SingleLine().PassThrough()
-					})
-					if advBtn.Clicked() {
-						s.advanced = !s.advanced
-					}
-					if s.advanced {
-						ui.Column(c.Key("danmaku-advanced-body")).FillWidth().Gap(8).Transition(transInlineReveal).Children(func() {
-							a.manualDanmaku(c)
-						})
-					}
-				})
-				danmakuSection(c, func() {
-					a.danmakuFilterControls(c)
-				})
-			})
-		ui.Row(c).FillWidth().Padding(0, 16, 0, 0).Justify(ui.End).Children(func() {
-			if glassButton(c, "完成").Clicked() {
-				s.open = false
-			}
-		})
-	})
-}
-
-func (a *app) danmakuStatusRow(c *ui.Context) {
-	s := &a.danmaku
-	p := paletteFor(c)
-	status := s.message
-	color := p.textMuted
-	switch {
-	case s.failed:
-		color = ui.RGB(255, 166, 130)
-	case len(s.comments) > 0 && a.preferences.Danmaku.Enabled:
-		color = ui.RGB(142, 230, 178)
-	case status == "" && !a.preferences.Danmaku.Enabled:
-		status = "弹幕已关闭，开启上方开关即可自动匹配，也可在下方手动搜索"
-	case status == "" && a.running(jobDanmaku):
-		status = "正在匹配弹幕…"
-	}
-	if status == "" {
-		return
-	}
-	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, status).FontSize(12).TextColor(color).Grow(1).ContentTransition(ctReplace)
-		if s.failed && !a.running(jobDanmaku) {
-			if glassButton(c, "重试").Label("重试获取弹幕").Padding(4, 10).Clicked() {
-				a.loadCurrentDanmaku()
-			}
-		}
-	})
-}
-
-func (a *app) danmakuEpisodeResults(c *ui.Context, windowHeight float32) {
-	s := &a.danmaku
-	if len(s.episodes) == 0 {
-		return
-	}
-	// Render short result lists inline so they never show a nested scrollbar or blank space.
-	if len(s.episodes) <= 4 {
-		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			for _, episode := range s.episodes {
-				selected := s.selected != nil && s.selected.ID == episode.ID
-				if danmakuEpisodeButton(c.Key(episode.ID), episode.Anime+" · "+episode.Name, selected).Clicked() {
-					a.loadDanmakuEpisode(episode)
-				}
-			}
-		})
-		return
-	}
-	listHeight := min(float32(164), max(float32(82), windowHeight-480))
-	ui.Box(c).FillWidth().Padding(6, 4, 4, 6).Radius(14).Background(ui.RGBA(0, 0, 0, 0.22)).Children(func() {
-		ui.List(c, &s.list, len(s.episodes), func(i int) {
-			episode := s.episodes[i]
-			selected := s.selected != nil && s.selected.ID == episode.ID
-			ui.Box(c).FillWidth().Padding(0, 14, 6, 0).Children(func() {
-				if danmakuEpisodeButton(c.Key(episode.ID), episode.Anime+" · "+episode.Name, selected).Clicked() {
-					a.loadDanmakuEpisode(episode)
-				}
-			})
-		}).FillWidth().Height(listHeight).ScrollbarStyle(danmakuScrollbar).ScrollbarInsets(2, 0, 2, 0)
-	})
 }
 
 const maxDanmakuOffset = 10 * time.Minute
@@ -1092,145 +763,6 @@ func formatDanmakuOffset(d time.Duration) string {
 	default:
 		return "0s"
 	}
-}
-
-func (a *app) danmakuOffsetControls(c *ui.Context) {
-	s := &a.danmaku
-	ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "时间偏移").Width(64)
-		for _, step := range []struct {
-			label string
-			delta time.Duration
-		}{
-			{"提前 5s", 5 * time.Second},
-			{"提前 1s", time.Second},
-			{"推迟 1s", -time.Second},
-			{"推迟 5s", -5 * time.Second},
-		} {
-			if glassButton(c, step.label).Label("弹幕时间偏移 "+step.label).FontSize(12).Padding(5, 7).Clicked() {
-				s.offset = clampDanmakuOffset(s.offset + step.delta)
-			}
-		}
-		ui.Text(c, formatDanmakuOffset(s.offset)).FontSize(12).FontFeatures("tnum").TextColor(paletteFor(c).textMuted).
-			TextAlign(ui.End).Grow(1).ContentTransition(ctNumeric)
-		if glassButton(c, "重置").Label("重置弹幕时间偏移").FontSize(12).Padding(5, 9).Disabled(s.offset == 0).Clicked() {
-			s.offset = 0
-		}
-	})
-}
-
-func danmakuFilterChip(c *ui.Context, label string, active bool) ui.Element {
-	tint := ui.RGBA(255, 255, 255, 0.10)
-	if active {
-		tint = ui.RGBA(255, 90, 64, 0.78)
-	}
-	return applyPressPose(ui.Button(c, label).Label(label).Padding(6, 10).Radius(14).
-		Material(glass.Glass{Style: glass.Clear, Tint: tint, Interactive: true}).TextColor(playerText))
-}
-
-func (a *app) danmakuFilterControls(c *ui.Context) {
-	p := &a.preferences.Danmaku
-	changed := false
-	densityIndex := 1
-	switch p.Density {
-	case "low":
-		densityIndex = 0
-	case "high":
-		densityIndex = 2
-	}
-	ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "密度").Width(64)
-		ui.Box(c).Grow(1).Children(func() {
-			if slidingSegmented(c, "danmaku-dialog-density", &densityIndex, "稀疏", "适中", "密集").FillWidth().Label("弹幕密度").Changed() {
-				switch densityIndex {
-				case 0:
-					p.Density = "low"
-				case 2:
-					p.Density = "high"
-				default:
-					p.Density = ""
-				}
-				changed = true
-			}
-		})
-	})
-	ui.Row(c).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
-		for _, toggle := range []struct {
-			label string
-			value *bool
-		}{
-			{"屏蔽顶部", &p.HideTop},
-			{"屏蔽底部", &p.HideBottom},
-			{"屏蔽彩色", &p.HideColor},
-			{"合并刷屏", &p.MergeRepeat},
-			{"防挡字幕", &p.ProtectSubtitle},
-		} {
-			if danmakuFilterChip(c, toggle.label, *toggle.value).Clicked() {
-				*toggle.value = !*toggle.value
-				changed = true
-			}
-		}
-	})
-	ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "屏蔽词").Width(64)
-		if ui.TextInput(c, &p.Blocked).Label("弹幕屏蔽词").Placeholder("逗号或空格分隔，如 剧透,广告").Grow(1).Changed() {
-			changed = true
-		}
-	})
-	if changed {
-		a.refreshDanmakuTrack()
-		a.savePreferences()
-	}
-}
-
-func (a *app) manualDanmaku(c *ui.Context) {
-	s := &a.danmaku
-	ui.Text(c, "留空使用内置国内直连弹幕，也可填写兼容弹弹play的服务地址。").FontSize(12)
-	ui.TextInput(c, &s.address).Label("弹幕服务地址").Placeholder("留空使用内置国内直连服务").FillWidth()
-	if primaryButton(c, "保存并匹配").Clicked() {
-		address := strings.TrimSpace(s.address)
-		_, err := danmaku.NewClient(address)
-		if address != "" && err != nil {
-			s.failed, s.empty = true, false
-			s.message = err.Error()
-		} else {
-			a.cancelDanmakuJob()
-			s.episodes, s.selected, s.comments = nil, nil, nil
-			s.profile, s.profileDuration = nil, 0
-			s.failed, s.empty = false, false
-			s.screen.Reset(nil)
-			a.preferences.Danmaku.API = address
-			a.preferences.Danmaku.Enabled = true
-			s.preferredAnime = ""
-			a.savePreferences()
-			a.loadCurrentDanmaku()
-		}
-	}
-}
-
-func (a *app) danmakuSearchControls(c *ui.Context) {
-	s := &a.danmaku
-	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-		titleInput := ui.TextInput(c, &s.query).Label("弹幕片名").Grow(1)
-		ui.Text(c, "集数").FontSize(13)
-		episodeInput := ui.TextInput(c, &s.episodeQuery).Label("弹幕集数").Placeholder("可留空").Width(80)
-		titleChanged, episodeChanged := titleInput.Changed(), episodeInput.Changed()
-		if titleChanged || episodeChanged {
-			a.cancelDanmakuJob()
-			s.episodes, s.message = nil, ""
-			s.failed, s.empty = false, false
-			if titleChanged {
-				s.preferredAnime = ""
-			}
-		}
-		search := glassButton(c, "搜索弹幕").Disabled(a.running(jobDanmaku)).Clicked()
-		if !a.running(jobDanmaku) && (titleInput.Submitted() || episodeInput.Submitted()) {
-			search = true
-		}
-		if search {
-			a.searchDanmaku(false)
-		}
-	})
 }
 
 var (
@@ -1302,12 +834,10 @@ func (a *app) danmakuHighlightCurve(c *ui.Context, player mediaPlayer, duration 
 	})
 }
 
-func danmakuArea(picture, bounds ui.Rect, fraction float32, avoidControls, protectSubtitle bool) ui.Rect {
-	top, limit := picture.Y+12, picture.Y+picture.H-12
-	if avoidControls {
-		top = max(top, bounds.Y+72)
-		limit = min(limit, bounds.Y+bounds.H-132)
-	}
+func danmakuArea(picture, bounds ui.Rect, fraction, topInset float32, protectSubtitle bool) ui.Rect {
+	// Use the upper letterbox, but keep the bottom edge anchored to the video.
+	top := bounds.Y + max(float32(12), topInset)
+	limit := picture.Y + picture.H - 12
 	if protectSubtitle {
 		subtitleBand := max(float32(48), picture.H*0.14)
 		limit = min(limit, picture.Y+picture.H-subtitleBand)
@@ -1316,47 +846,57 @@ func danmakuArea(picture, bounds ui.Rect, fraction float32, avoidControls, prote
 	return ui.Rect{X: picture.X, Y: top, W: picture.W, H: usable * fraction}
 }
 
-func (a *app) danmakuOverlay(c *ui.Context, player mediaPlayer, avoidControls bool) {
+func (a *app) danmakuOverlay(c *ui.Context, player mediaPlayer) {
 	if !a.preferences.Danmaku.Enabled || len(a.danmaku.comments) == 0 || !a.canUseDanmaku() {
 		return
 	}
-	ui.Box(c).Absolute().Left(0).Right(0).Top(0).Bottom(0).PassThrough().Label("弹幕画面").Draw(func(p *ui.Painter, r ui.Rect) {
-		if player != a.player || !player.Ready() || player.Err() != nil {
+	overlay := ui.Box(c).Absolute().Left(0).Right(0).Top(0).Bottom(0).PassThrough().Label("弹幕画面")
+	titleBottom := c.TitleBar().Bottom
+	if a.fullScreen {
+		titleBottom = 0
+	}
+	overlay.Draw(func(p *ui.Painter, r ui.Rect) {
+		if player != a.player {
 			return
 		}
-		w, h := player.Size()
-		picture := playerPictureRect(r, w, h)
+		w, h, report, moving, ready := danmakuPlayback(player)
+		if !ready {
+			a.danmaku.clock = danmakuClock{}
+			return
+		}
+		picture := r
+		if a.playerExtra.aspect != aspectFill {
+			w, h = effectiveVideoDimensions(w, h, a.playerExtra.aspect, a.playerExtra.rotation)
+			picture = playerPictureRect(r, w, h)
+		}
 		settings := a.preferences.Danmaku.normalized()
-		area := danmakuArea(picture, r, float32(settings.Area), avoidControls, settings.ProtectSubtitle)
+		// Controls float above the track and never change its origin or height.
+		area := danmakuArea(picture, r, float32(settings.Area), titleBottom, settings.ProtectSubtitle)
 		size := float32(settings.Size)
 		if area.W <= 0 || area.H < size*1.4 {
 			return
 		}
-		position := player.Position() + a.danmaku.offset
+		rate := max(player.Rate(), 0.1)
+		position := a.danmaku.clock.sample(p.Now(), report, moving, rate) + a.danmaku.offset
 		a.danmaku.layoutFrame++
+		a.danmaku.newBitmaps = 0
 		sprites := a.danmaku.screen.Frame(position, area.W, area.H, size, float32(settings.Speed), func(text string) float32 {
 			width, _ := a.danmaku.layoutFor(text, size).Size()
 			return width
 		})
 		outline := ui.RGBA(0, 0, 0, float32(settings.Opacity)*0.85)
+		accelerated := p.Accelerated()
 		p.Clip(area, 0, func() {
 			for _, sprite := range sprites {
-				layout := a.danmaku.layoutFor(sprite.Text, size)
 				color := ui.RGBA(uint8(sprite.Color>>16), uint8(sprite.Color>>8), uint8(sprite.Color), float32(settings.Opacity))
-				x, y := area.X+sprite.X, area.Y+sprite.Y
-				p.TextLayout(layout, x-1, y, outline)
-				p.TextLayout(layout, x+1, y, outline)
-				p.TextLayout(layout, x, y-1, outline)
-				p.TextLayout(layout, x, y+1, outline)
-				p.TextLayout(layout, x, y, color)
+				a.danmaku.paintComment(p, sprite.Text, area.X+sprite.X, area.Y+sprite.Y, size, outline, color, accelerated && sprite.Mode == 1)
 			}
 		})
 		a.danmaku.pruneLayouts(len(sprites))
-		if player.Playing() && !player.Buffering() {
+		if moving {
 			if len(sprites) > 0 {
-				p.AnimationFrameRate(60)
+				p.AnimationFrame()
 			} else if next, ok := a.danmaku.screen.Next(); ok && next > position {
-				rate := max(player.Rate(), 0.1)
 				p.After(min(time.Second, time.Duration(float64(next-position)/rate)))
 			}
 		}

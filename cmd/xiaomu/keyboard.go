@@ -48,8 +48,12 @@ func (a *app) handleKeyboard(c *ui.Context) {
 		a.clearArmed()
 		return
 	}
-	if a.player != nil && a.playerPopovers.anyOpen() && c.Shortcut(0, ui.KeyEscape) && !c.ShortcutRepeated() {
+	if a.player != nil && (a.playerPopovers.anyOpen() || a.danmaku.hover.open || a.playerExtra.subHover.open) && c.Shortcut(0, ui.KeyEscape) && !c.ShortcutRepeated() {
 		a.closePlayerPopovers()
+		return
+	}
+	if a.player != nil && a.mediaWorkbenchOpen() && c.Shortcut(0, ui.KeyEscape) && !c.ShortcutRepeated() {
+		a.closeMediaWorkbench()
 		return
 	}
 	if a.player != nil && a.hasSeekPreview() && c.Shortcut(0, ui.KeyEscape) && !c.ShortcutRepeated() {

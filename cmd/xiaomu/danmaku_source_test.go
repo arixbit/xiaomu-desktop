@@ -47,10 +47,8 @@ func TestDanmakuLoadsFromSourceWithoutServiceConfiguration(t *testing.T) {
 		t.Fatal("disabled comments contacted the source")
 	}
 	tt := ui.NewTester(a.view, 1120, 760)
-	for _, label := range []string{"弹幕", "弹幕开关"} {
-		if err := tt.Click(label); err != nil {
-			t.Fatal(err)
-		}
+	if err := tt.Click("弹幕"); err != nil {
+		t.Fatal(err)
 	}
 	if a.preferences.Danmaku.API != "" || len(a.danmaku.comments) != 1 || a.danmaku.comments[0].Text != "/episode-1.xml" || requests.Load() != 1 {
 		t.Fatalf("source comments were not loaded: %+v, requests=%d", a.danmaku.comments, requests.Load())

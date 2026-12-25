@@ -502,6 +502,17 @@ func animateButtonChrome(el ui.Element, _ string, bg, border, fg ui.Color) ui.Co
 // slidingSegmented renders a native-feeling segmented control with a spring-gliding
 // active pill indicator powered by ElementTransition.Match.
 func slidingSegmented(c *ui.Context, groupKey string, selected *int, labels ...string) ui.Element {
+	p := paletteFor(c)
+	return slidingSegmentedStyled(c, groupKey, selected, p.surfaceSelected, p.borderControl, labels...)
+}
+
+// slidingSegmentedAccent renders a segmented control whose active pill uses the
+// warm coral brand accent, matching sliders and toggle switches.
+func slidingSegmentedAccent(c *ui.Context, groupKey string, selected *int, labels ...string) ui.Element {
+	return slidingSegmentedStyled(c, groupKey, selected, ui.RGBA(255, 90, 64, 0.88), ui.RGBA(255, 138, 114, 0.55), labels...)
+}
+
+func slidingSegmentedStyled(c *ui.Context, groupKey string, selected *int, activeBg, activeBorder ui.Color, labels ...string) ui.Element {
 	seg := ui.SegmentedBase(c.Key("seg-"+groupKey), selected, len(labels))
 	p := paletteFor(c)
 	seg.Track.AlignItems(ui.Stretch).Padding(2).Radius(9).Background(p.surfaceSubtle).
@@ -512,7 +523,7 @@ func slidingSegmented(c *ui.Context, groupKey string, selected *int, labels ...s
 				Cursor(ui.CursorPointer).Label(label)
 			fgTarget := p.textMuted
 			if on {
-				fgTarget = p.text
+				fgTarget = ui.RGB(255, 255, 255)
 			} else if opt.Hovered() {
 				fgTarget = ui.RGBA(244, 246, 251, 0.90)
 			}
@@ -521,8 +532,8 @@ func slidingSegmented(c *ui.Context, groupKey string, selected *int, labels ...s
 			opt.Children(func() {
 				if on {
 					ui.Box(c.Key(fmt.Sprintf("seg-thumb-%s-%d", groupKey, i))).Absolute().Fill().Radius(7).
-						Background(p.surfaceSelected).
-						Border(1, p.borderControl).
+						Background(activeBg).
+						Border(1, activeBorder).
 						Transition(transMatchIndicator(segmentedThumbMatch{group: groupKey}, false)).
 						PassThrough()
 				}

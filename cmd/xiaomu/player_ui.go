@@ -115,11 +115,13 @@ func (s *playerPopoverState) closeAll() {
 
 func (a *app) closePlayerPopovers() {
 	a.playerPopovers.closeAll()
+	a.danmaku.hover.close()
+	a.playerExtra.subHover.close()
 }
 
 func (a *app) togglePlayerPopover(target *bool) {
 	was := *target
-	a.playerPopovers.closeAll()
+	a.closePlayerPopovers()
 	*target = !was
 }
 
@@ -356,12 +358,12 @@ func (a *app) playerOverlaysVisible(c *ui.Context, screen ui.Element) bool {
 	if a.fullScreen {
 		x, y, over := screen.PointerPosition()
 		moved := s.pointerElement != screen.ID() || s.pointerOver != over || over && (x != s.pointerX || y != s.pointerY)
-		if s.hideAt.IsZero() || s.keepVisible || a.playerPopovers.anyOpen() || a.share.open || moved {
+		if s.hideAt.IsZero() || s.keepVisible || a.playerPopovers.anyOpen() || a.mediaWorkbenchOpen() || a.danmaku.hover.open || a.playerExtra.subHover.open || a.share.open || moved {
 			s.hideAt = now.Add(playerOverlayIdle)
 		}
 		s.pointerX, s.pointerY, s.pointerOver = x, y, over
 		s.pointerElement = screen.ID()
-	} else if s.hideAt.IsZero() || s.keepVisible || a.playerPopovers.anyOpen() || a.share.open {
+	} else if s.hideAt.IsZero() || s.keepVisible || a.playerPopovers.anyOpen() || a.mediaWorkbenchOpen() || a.danmaku.hover.open || a.playerExtra.subHover.open || a.share.open {
 		// Windowed pointer movement is tracked by the video, header, controls,
 		// and the non-interactive background handler below. Keeping the
 		// DragWindow element free of PointerPosition preserves native dragging.
@@ -520,7 +522,7 @@ func (a *app) playerScreen(c *ui.Context) {
 					p.View(c).Key(p).Fill().Fit(a.playerVideoFit()).Label("视频画面").Focusable().AutoFocus().Bind(&a.playerFocus).
 						HitTest(videoHitTest).HandleInput(func(ev ui.InputEvent) bool { return a.handlePlayerPointer(p, ev) })
 					a.coverLiveStartup(c, p)
-					a.danmakuOverlay(c, p, showControls)
+					a.danmakuOverlay(c, p)
 					failTop := stage.header.Y + stage.header.H + stage.headerGap
 					failBottom := max(float32(16), height-stage.dock.Y+stage.dockGap)
 					if sym := max(failTop, failBottom); height-2*sym >= 150 {
@@ -541,6 +543,7 @@ func (a *app) playerScreen(c *ui.Context) {
 					a.playerOSDPill(c)
 					a.skipUndoPill(c, p, showControls)
 					a.upNextPill(c, p, showControls, panelRightReserve)
+					a.danmakuNudgePill(c, p, showControls)
 				})
 				if showControls {
 					a.playerHeader(c, hasEpisodes, compact, &stage.header)
@@ -558,7 +561,7 @@ func (a *app) playerScreen(c *ui.Context) {
 					p.View(c).Key(p).Fill().Fit(a.playerVideoFit()).Label("视频画面").Focusable().AutoFocus().Bind(&a.playerFocus).
 						HitTest(videoHitTest).HandleInput(func(ev ui.InputEvent) bool { return a.handlePlayerPointer(p, ev) })
 					a.coverLiveStartup(c, p)
-					a.danmakuOverlay(c, p, showControls)
+					a.danmakuOverlay(c, p)
 					if a.playerExtra.miniMode {
 						a.playerMiniDragStrip(c, miniDragH, showControls)
 					}
@@ -594,6 +597,7 @@ func (a *app) playerScreen(c *ui.Context) {
 						upNextReserve = outer + aside + apart
 					}
 					a.upNextPill(c, p, showControls, upNextReserve)
+					a.danmakuNudgePill(c, p, showControls)
 					if showControls {
 						if a.playerExtra.miniMode {
 							a.playerMiniControls(c, p)
@@ -630,8 +634,7 @@ func (a *app) playerScreen(c *ui.Context) {
 					Transition(transSideDrawer)
 			}
 		})
-		a.danmakuDialog(c)
-		a.subtitleDialog(c, p)
+		a.mediaWorkbench(c, p)
 		a.panAuthPromptDialog(c)
 		a.shareDialog(c)
 	})
@@ -680,22 +683,27 @@ func stylePlayerPopoverPanel(panel ui.Element, width float32) ui.Element {
 		Transition(transPopoverUp)
 }
 
-func playerPopoverMenuOpts(open *bool) ui.PopoverMenuButtonOptions {
+func playerPopoverMenuOpts(c *ui.Context, open *bool) ui.PopoverMenuButtonOptions {
+	reduceTransparency := c != nil && c.Preferences().ReduceTransparency
 	return ui.PopoverMenuButtonOptions{
 		At:   ui.AnchorTopEnd,
 		Self: ui.AnchorBottomEnd,
 		Open: open,
 		Panel: func(panel ui.Element) {
-			panel.Background(playerPopoverBg).
-				Border(1, playerPopoverBorder).
+			panel.Border(1, ui.RGBA(255, 255, 255, 0.14)).
 				Radius(14).
 				Padding(6).
 				NoShadow().
-				Shadow(0, 14, 36, 0, ui.RGBA(0, 0, 0, 0.48)).
+				Shadow(0, 16, 40, 0, ui.RGBA(0, 0, 0, 0.56)).
 				Transition(transPopoverUp)
+			if reduceTransparency {
+				panel.Background(ui.RGBA(14, 18, 30, 0.98))
+			} else {
+				panel.Material(glass.Glass{Style: glass.Clear, Tint: ui.RGBA(12, 16, 28, 0.92)})
+			}
 		},
 		Item: func(item ui.Element) {
-			item.Padding(6, 10).Radius(8)
+			item.Padding(7, 10).Radius(8)
 		},
 	}
 }
@@ -2831,7 +2839,7 @@ func (a *app) streamControls(c *ui.Context) {
 				a.switchPlayingStream(i)
 			}
 		}
-	}, playerPopoverMenuOpts(&a.playerPopovers.stream))
+	}, playerPopoverMenuOpts(c, &a.playerPopovers.stream))
 	a.syncMenuPopoverOpen(a.playerPopovers.stream)
 }
 
@@ -2944,7 +2952,7 @@ func (a *app) audioTrackControls(c *ui.Context, p mediaPlayer) {
 				}
 			}
 		}
-	}, playerPopoverMenuOpts(&a.playerPopovers.audio))
+	}, playerPopoverMenuOpts(c, &a.playerPopovers.audio))
 	a.syncMenuPopoverOpen(a.playerPopovers.audio)
 }
 
@@ -2957,7 +2965,6 @@ func (a *app) subtitleTrackControls(c *ui.Context, p mediaPlayer) {
 		return
 	}
 	tracks := tp.SubtitleTracks()
-	visible := tp.SubtitleVisible()
 	hasActive := hasActiveSubtitleTrack(p)
 	if hasActive {
 		for _, tr := range tracks {
@@ -2968,9 +2975,9 @@ func (a *app) subtitleTrackControls(c *ui.Context, p mediaPlayer) {
 		}
 	}
 	btn := ui.ButtonBase(c.Key("player-sub-btn")).Size(34, 34).Radius(10).Center().
-		Cursor(ui.CursorPointer).Label("切换字幕").Tooltip("字幕与在线匹配 ([ / ] 调偏移)")
+		Cursor(ui.CursorPointer).Label("切换字幕").Description("单击开关字幕，悬停或右键打开字幕工作台 ([ / ] 调偏移)")
 	bg := ui.Transparent
-	if a.playerPopovers.subtitle {
+	if a.playerExtra.subOnline.open || a.playerExtra.subHover.open {
 		bg = ui.RGBA(255, 255, 255, 0.14)
 	} else if btn.Hovered() {
 		bg = ui.RGBA(255, 255, 255, 0.12)
@@ -2998,95 +3005,18 @@ func (a *app) subtitleTrackControls(c *ui.Context, p mediaPlayer) {
 				Background(playerCoral).Transition(transMicroBadge).PassThrough()
 		}
 	})
-	if btn.Clicked() {
-		a.togglePlayerPopover(&a.playerPopovers.subtitle)
-	}
-	if a.playerPopovers.subtitle {
-		a.playerOverlay.keepVisible = true
-	}
-	keyedPopover(c, "pop-subtitle", btn, &a.playerPopovers.subtitle, func(panel ui.Element) {
-		stylePlayerPopoverPanel(panel, 288).
-			AttachTo(btn, ui.AnchorTopEnd, ui.AnchorBottomEnd).Margin(0, 0, a.popoverDockOffset(p), 0).AttachEdgeMargin(12)
-		ui.Text(c, "字幕").FontSize(14).Bold()
-		subOn := hasActive
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "显示字幕").FontSize(13).Grow(1)
-			if ui.Switch(c, &subOn).Label("字幕开关").Disabled(len(tracks) == 0).Changed() {
-				a.setSubtitleEnabled(p, subOn)
-			}
-		})
-		ui.Box(c).FillWidth().Height(1).Background(ui.RGBA(255, 255, 255, 0.08)).PassThrough()
+	if btn.RightClicked() {
+		a.playerExtra.subHover.close()
+		a.openSubtitleDialog()
+	} else if btn.Clicked() {
+		a.playerExtra.subHover.close()
 		if len(tracks) == 0 {
-			ui.Text(c, "当前视频无可用字幕轨").FontSize(12).TextColor(playerMutedText)
-		} else {
-			ui.Scroll(c).FillWidth().MaxHeight(168).Gap(4).ScrollbarStyle(danmakuScrollbar).Children(func() {
-				for i, tr := range tracks {
-					selected := tr.Selected && visible
-					label := formatSubtitleTrackLabel(tr, i)
-					row := ui.ButtonBase(c.Key(fmt.Sprintf("sub-pop-%d", tr.ID))).FillWidth().Padding(7, 10).Gap(8).
-						Radius(9).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(label)
-					rowBg := ui.Transparent
-					rowBd := ui.Transparent
-					if selected {
-						rowBg = playerCoralSoft
-						rowBd = playerCoralBorder
-					} else if row.Hovered() {
-						rowBg = ui.RGBA(255, 255, 255, 0.08)
-					}
-					row.Background(row.AnimateColor("sub-row-bg", rowBg, animColor)).
-						Border(1, row.AnimateColor("sub-row-bd", rowBd, animColor))
-					applyPressPose(row)
-					row.Children(func() {
-						dotColor := ui.Transparent
-						if selected {
-							dotColor = playerCoral
-						}
-						ui.Box(c).Size(6, 6).Radius(3).Background(row.AnimateColor("sub-row-dot", dotColor, animColor)).PassThrough()
-						t := ui.Text(c, label).FontSize(12).TextColor(playerText).SingleLine().Grow(1).PassThrough()
-						if selected {
-							t.Bold()
-						}
-					})
-					if row.Clicked() {
-						if err := tp.SelectSubtitleTrack(tr.ID); err != nil {
-							a.status = "切换字幕失败：" + err.Error()
-						} else {
-							a.playerExtra.lastSubID = tr.ID
-							a.showPlayerOSD("字幕：" + label)
-						}
-					}
-				}
-			})
-			if hasActive {
-				ui.Box(c).FillWidth().Height(1).Background(ui.RGBA(255, 255, 255, 0.08)).PassThrough()
-				ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "偏移").FontSize(12).TextColor(playerMutedText)
-					if playerPopoverSmallChip(c, "−0.5s", "字幕提前 0.5s", "字幕提前 0.5 秒 ([)").Clicked() {
-						a.adjustSubtitleDelay(p, -500*time.Millisecond)
-					}
-					ui.Text(c, formatSubtitleDelay(a.playerExtra.subDelay)).FontSize(11).FontFeatures("tnum").TextColor(playerText).
-						TextAlign(ui.Center).Grow(1).SingleLine().ContentTransition(ctNumeric)
-					if playerPopoverSmallChip(c, "+0.5s", "字幕推迟 0.5s", "字幕推迟 0.5 秒 (])").Clicked() {
-						a.adjustSubtitleDelay(p, 500*time.Millisecond)
-					}
-					if a.playerExtra.subDelay != 0 {
-						if playerPopoverSmallChip(c, "重置", "重置字幕偏移", "重置字幕偏移").Clicked() {
-							a.resetSubtitleDelay(p)
-						}
-					}
-					ui.Text(c, "[ / ]").FontSize(10).TextColor(ui.RGBA(248, 249, 255, 0.45)).SingleLine()
-				})
-			}
-		}
-		ui.Box(c).FillWidth().Height(1).Background(ui.RGBA(255, 255, 255, 0.08)).PassThrough()
-		if playerPopoverFooterLink(c, "加载本地外挂字幕…", "选择本地字幕文件").Clicked() {
-			a.closePlayerPopovers()
-			a.openSubtitleFileDialog()
-		}
-		if playerPopoverFooterLink(c, "字号样式与在线匹配…", "调整字幕样式或在线搜索匹配").Clicked() {
 			a.openSubtitleDialog()
+		} else {
+			a.setSubtitleEnabled(p, !hasActive)
 		}
-	})
+	}
+	a.subtitleHoverTray(c, btn, p, tracks, hasActive)
 }
 
 func (a *app) switchPlayingStream(idx int) {

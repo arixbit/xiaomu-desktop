@@ -25,11 +25,17 @@ type Comment struct {
 	Mode  int
 	Color uint32
 	Text  string
+	Likes int
+	dmid  uint64 // Bilibili XML row ID, used only for direct batch lookups.
 }
 
 // Parse accepts Dandanplay JSON or the standard Bilibili XML format.
 // Unsupported animation modes and malformed individual comments are skipped.
 func Parse(data []byte) ([]Comment, error) {
+	return parse(data, false)
+}
+
+func parse(data []byte, collectDMIDs bool) ([]Comment, error) {
 	data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
 	data = bytes.TrimSpace(data)
 	var comments []Comment
@@ -89,6 +95,9 @@ func Parse(data []byte) ([]Comment, error) {
 				return nil, fmt.Errorf("解析弹幕内容：%w", err)
 			}
 			if comment, ok := parseComment(raw.Params, raw.Text, true); ok {
+				if collectDMIDs {
+					comment.dmid = biliDMID(raw.Params)
+				}
 				comments = append(comments, comment)
 			}
 			if len(comments) == maxComments {

@@ -509,9 +509,7 @@ func TestSlidingSegmentedSwitchesCleanlyAndRespectsReduceMotion(t *testing.T) {
 			tt := ui.NewTester(a.view, 1120, 760)
 			tt.SetPreferences(ui.Preferences{ReduceMotion: reduceMotion})
 			tt.Frame()
-			if err := tt.Click("弹幕"); err != nil {
-				t.Fatalf("open danmaku popover: %v", err)
-			}
+			rightClickLabel(t, tt, "弹幕")
 			if err := tt.Click("稀疏"); err != nil {
 				t.Fatalf("select low density: %v", err)
 			}

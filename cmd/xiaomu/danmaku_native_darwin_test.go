@@ -40,6 +40,8 @@ func TestNativeDanmakuOverVideo(t *testing.T) {
 		t.Fatalf("native video is not ready: %v", a.player.Err())
 	}
 	a.player.Pause()
+	// Let the floating controls fade out before comparing overlay pixels.
+	tt.Advance(4 * time.Second)
 	tt.Frame()
 	before := tt.Image()
 	beforePixels := append([]byte(nil), before.Pix...)
@@ -51,10 +53,9 @@ func TestNativeDanmakuOverVideo(t *testing.T) {
 		t.Fatal("video element missing")
 	}
 	w, h := a.player.Size()
-	picture = playerPictureRect(picture, w, h)
-	top := int(max(picture.Y+12, float32(72)))
+	top := int(picture.Y + 12)
 	changed := 0
-	for y := top; y < min(top+50, after.Bounds().Dy()); y++ {
+	for y := top; y < min(top+80, after.Bounds().Dy()); y++ {
 		for x := int(picture.X); x < int(picture.X+picture.W); x++ {
 			i := after.PixOffset(x, y)
 			if after.Pix[i] > 200 && after.Pix[i+1] > 200 && after.Pix[i+2] > 200 && (beforePixels[i] < 150 || beforePixels[i+1] < 150 || beforePixels[i+2] < 150) {

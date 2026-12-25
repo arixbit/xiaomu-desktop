@@ -185,3 +185,46 @@ func TestScreenSetDensityCapsRowsAndGap(t *testing.T) {
 		t.Fatalf("normal density should allow 12 rows: got %d", len(frame))
 	}
 }
+
+func TestScreenLikesAfterMerge(t *testing.T) {
+	raw := []Comment{
+		{Mode: 1, Text: "哈哈哈哈", Likes: 3, Color: 0xff0000},
+		{Mode: 1, Text: "哈哈哈哈", Likes: 1024},
+		{Mode: 1, Text: "哈哈哈哈", Likes: 10},
+		{Mode: 1, Text: "哈哈哈哈"},
+		{Mode: 1, Text: "哈哈哈哈", Likes: 1},
+		{Mode: 1, Text: "原文1024"},
+		{Mode: 5, Text: "零赞"},
+		{Mode: 4, Text: "无效", Likes: -1},
+	}
+	filtered := Filter(raw, FilterOptions{MergeRepeat: true, Blocked: []string{"♡", "1024", "×5"}})
+	var screen Screen
+	screen.Reset(filtered)
+	const want = "哈哈哈哈 ×5 ♡ 1024"
+	frame := screen.Frame(0, 800, 400, 20, 1, func(text string) float32 {
+		if text == want {
+			return 240
+		}
+		return 50
+	})
+	if len(frame) != 3 || frame[0].Text != want || frame[0].Width != 240 || frame[0].Color != 0xff0000 || frame[1].Text != "零赞" || frame[2].Text != "无效" {
+		t.Fatalf("frame: %+v", frame)
+	}
+	if raw[0].Text != "哈哈哈哈" || raw[0].Likes != 3 || filtered[0].Text != "哈哈哈哈 ×5" {
+		t.Fatal("display formatting mutated source")
+	}
+}
+
+func TestScreenLikesPreventCatchUp(t *testing.T) {
+	var screen Screen
+	screen.Reset([]Comment{{Mode: 1, Text: "前"}, {Mode: 1, Text: "后", Likes: 1944, Time: 2 * time.Second}})
+	frame := screen.Frame(2*time.Second, 800, 30, 20, 1, func(text string) float32 {
+		if text == "后 ♡ 1944" {
+			return 300
+		}
+		return 100
+	})
+	if len(frame) != 1 || frame[0].Text != "前" {
+		t.Fatalf("overlap: %+v", frame)
+	}
+}

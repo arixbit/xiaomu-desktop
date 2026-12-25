@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/arixbit/xiaomu-desktop/internal/danmaku"
 	"github.com/egoist/mygo/ui"
@@ -17,12 +18,7 @@ func TestDanmakuSpeedAndAreaControlsPersist(t *testing.T) {
 	a.preferences = defaultPlayerPreferences()
 	a.preferencesPath = filepath.Join(t.TempDir(), "preferences.json")
 	tt := ui.NewTester(a.view, 1120, 760)
-	if err := tt.Click("弹幕"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.Click("屏蔽词与高级弹幕服务…"); err != nil {
-		t.Fatal(err)
-	}
+	rightClickLabel(t, tt, "弹幕")
 	if a.preferences.Danmaku.Speed != 0.5 || a.preferences.Danmaku.Area != 0.5 {
 		t.Fatalf("defaults did not slow comments and limit their area: %+v", a.preferences.Danmaku)
 	}
@@ -45,40 +41,48 @@ func TestDanmakuSpeedAndAreaControlsPersist(t *testing.T) {
 	}
 }
 
-func TestDanmakuAreaFollowsVideoHeightAndAvoidsControls(t *testing.T) {
+func TestDanmakuAreaUsesUpperLetterbox(t *testing.T) {
 	bounds := ui.Rect{X: 20, Y: 10, W: 800, H: 600}
 	picture := ui.Rect{X: 20, Y: 110, W: 800, H: 400}
 	for _, tc := range []struct {
 		fraction float32
 		bottom   float32
 	}{
-		{0.25, 211},
-		{0.5, 300},
-		{0.75, 389},
-		{1, 478},
+		{0.25, 156},
+		{0.5, 270},
+		{0.75, 384},
+		{1, 498},
 	} {
-		got := danmakuArea(picture, bounds, tc.fraction, true, false)
-		if got.X != picture.X || got.W != picture.W || got.Y != 122 || got.Y+got.H != tc.bottom {
+		got := danmakuArea(picture, bounds, tc.fraction, 32, false)
+		if got.X != picture.X || got.W != picture.W || got.Y != 42 || got.Y+got.H != tc.bottom {
 			t.Fatalf("area=%v: got %+v, want bottom=%v", tc.fraction, got, tc.bottom)
 		}
 	}
 
+	// Both windowed and fullscreen comments start
+	// above the actual picture. Subtitle protection stays picture-relative.
+	for _, inset := range []float32{0, 32} {
+		got := danmakuArea(picture, bounds, 1, inset, true)
+		if got.Y != bounds.Y+max(float32(12), inset) || got.Y+got.H != 454 {
+			t.Fatalf("letterbox with inset %v: %+v", inset, got)
+		}
+	}
 	// Minimum window with full-height video must still fit max font size at 25% area.
 	small := ui.Rect{X: 0, Y: 0, W: 640, H: 420}
-	gotSmall := danmakuArea(small, small, 0.25, true, false)
-	if gotSmall.Y != 72 || gotSmall.H < 36*1.4 {
+	gotSmall := danmakuArea(small, small, 0.25, 32, false)
+	if gotSmall.Y != 32 || gotSmall.H < 36*1.4 {
 		t.Fatalf("small window 25%% area too short for max font size: %+v", gotSmall)
 	}
 
-	// Hidden fullscreen controls release the top and bottom control bands.
+	// Fullscreen has no native title bar.
 	full := ui.Rect{X: 0, Y: 0, W: 1440, H: 900}
-	gotHidden := danmakuArea(full, full, 1, false, false)
+	gotHidden := danmakuArea(full, full, 1, 0, false)
 	if gotHidden.Y != 12 || gotHidden.Y+gotHidden.H != 888 {
 		t.Fatalf("hidden controls still deducted control height: %+v", gotHidden)
 	}
 
 	// Subtitle protection reserves the bottom 14% of the picture even in fullscreen.
-	gotProtected := danmakuArea(full, full, 1, false, true)
+	gotProtected := danmakuArea(full, full, 1, 0, true)
 	if gotProtected.Y != 12 || gotProtected.Y+gotProtected.H != 900-900*0.14 {
 		t.Fatalf("subtitle protection did not reserve bottom band: %+v", gotProtected)
 	}
@@ -96,19 +100,14 @@ func TestDanmakuDialogAlignmentAndScrollbarClearance(t *testing.T) {
 	a.danmaku.selected = &a.danmaku.episodes[0]
 	a.danmaku.message = "已加载 471 条弹幕 · 示例剧 · 第10集"
 	tt := ui.NewTester(a.view, 1120, 760)
-	if err := tt.Click("弹幕"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.Click("换集/搜片"); err != nil {
-		t.Fatal(err)
-	}
+	rightClickLabel(t, tt, "弹幕")
 	viewport, ok := tt.Find("弹幕设置内容")
 	if !ok {
 		t.Fatal("scroll viewport missing")
 	}
 
 	// All four sliders must align identically on both left and right edges.
-	sliders := []string{"弹幕字号", "弹幕不透明度", "弹幕滚动速度", "弹幕显示区域"}
+	sliders := []string{"弹幕不透明度", "弹幕显示区域", "弹幕字号", "弹幕滚动速度"}
 	first, ok := tt.Find(sliders[0])
 	if !ok {
 		t.Fatalf("missing slider %s", sliders[0])
@@ -123,8 +122,8 @@ func TestDanmakuDialogAlignmentAndScrollbarClearance(t *testing.T) {
 		}
 	}
 
-	// Rightmost controls inside the scroll container must keep clear of the 10px scrollbar.
-	for _, label := range []string{"弹幕开关", "重置弹幕时间偏移", "搜索弹幕", "弹幕密度", "弹幕屏蔽词"} {
+	// Rightmost controls inside the right settings scroll container must keep clear of the 10px scrollbar.
+	for _, label := range []string{"弹幕密度", "弹幕屏蔽词"} {
 		r, ok := tt.Find(label)
 		if !ok {
 			t.Fatalf("missing control %s", label)
@@ -133,28 +132,20 @@ func TestDanmakuDialogAlignmentAndScrollbarClearance(t *testing.T) {
 			t.Fatalf("control %s (%+v) overlaps scrollbar in viewport %+v", label, r, viewport)
 		}
 	}
-
-	// Segmented density control must span the full remaining width equally.
-	density, ok := tt.Find("弹幕密度")
-	if !ok {
-		t.Fatal("missing density control")
-	}
-	blocked, ok := tt.Find("弹幕屏蔽词")
-	if !ok {
-		t.Fatal("missing blocked keywords input")
-	}
-	if math.Abs(float64(density.X-blocked.X)) > 1 || math.Abs(float64(density.W-blocked.W)) > 1 {
-		t.Fatalf("density segmented (%+v) does not match input width (%+v)", density, blocked)
+	for _, label := range []string{"弹幕开关", "搜索弹幕"} {
+		if _, ok := tt.Find(label); !ok {
+			t.Fatalf("missing workbench control %s", label)
+		}
 	}
 
-	// Episode result buttons must have vertical spacing between items.
-	ep1, ok1 := tt.Find("示例剧 (2026) 【国产剧】 from iqiyi · 第10集 标题示例")
-	ep2, ok2 := tt.Find("示例剧 (2026) 【电视剧】 from 360 · 第10集")
+	// Episode result rows use clean titles (without raw 【国产剧】 from iqiyi) and keep vertical spacing.
+	ep1, ok1 := tt.Find("示例剧 (2026) · 第10集 标题示例")
+	ep2, ok2 := tt.Find("示例剧 (2026) · 第10集")
 	if !ok1 || !ok2 {
-		t.Fatalf("episode buttons missing: ok1=%v ok2=%v", ok1, ok2)
+		t.Fatalf("episode rows missing: ok1=%v ok2=%v texts=%v", ok1, ok2, tt.Texts())
 	}
 	if ep2.Y-(ep1.Y+ep1.H) < 4 {
-		t.Fatalf("episode buttons stick together: ep1=%+v ep2=%+v", ep1, ep2)
+		t.Fatalf("episode rows stick together: ep1=%+v ep2=%+v", ep1, ep2)
 	}
 
 	if dumpDir := os.Getenv("XIAOMU_DANMAKU_DIALOG_DUMP_DIR"); dumpDir != "" {
@@ -260,6 +251,56 @@ func TestDanmakuBadgeGlyphVerticallyCentered(t *testing.T) {
 		if f2 != nil {
 			_ = png.Encode(f2, offImg)
 			_ = f2.Close()
+		}
+	}
+}
+
+func TestDanmakuRowsStayPutWhenControlsToggle(t *testing.T) {
+	for _, full := range []bool{false, true} {
+		a := newPlayerTestApp(t)
+		a.player.Close()
+		a.player = &overlayTestPlayer{unknownSizeMediaPlayer{pos: 3 * time.Second, dur: time.Minute, rate: 1}}
+		a.setFullScreen(full)
+		a.ensurePreferences()
+		a.preferences.Danmaku.Enabled = true
+		// The fourth scrolling row and bottom comment are outside both HUD bars.
+		// Use ASCII markers so the pixel check needs no system CJK fonts.
+		a.applyDanmaku(danmaku.Episode{}, []danmaku.Comment{
+			{Mode: 1, Text: "1"}, {Mode: 1, Text: "2"}, {Mode: 1, Text: "3"},
+			{Mode: 1, Text: "Scroll 4", Color: 0x00ff00, Likes: 23},
+			{Mode: 4, Text: "Bottom 5", Color: 0x00ff00},
+		})
+		tt := ui.NewTester(a.view, 1120, 760)
+		markers := func() image.Rectangle {
+			img := tt.Image()
+			var box image.Rectangle
+			for y := range img.Bounds().Dy() {
+				for x := range img.Bounds().Dx() {
+					c := img.RGBAAt(x, y)
+					if c.G > 170 && c.R < 50 && c.B < 50 {
+						box = box.Union(image.Rect(x, y, x+1, y+1))
+					}
+				}
+			}
+			if box.Dy() < 100 {
+				t.Fatalf("missing test rows: %v", box)
+			}
+			return box
+		}
+		tt.Advance(time.Second)
+		before := markers()
+		tt.Advance(4 * time.Second)
+		if _, ok := tt.Find("返回"); ok {
+			t.Fatal("controls still visible")
+		}
+		hidden := markers()
+		tt.Move(500, 300)
+		tt.Advance(time.Second)
+		if _, ok := tt.Find("返回"); !ok {
+			t.Fatal("controls not restored")
+		}
+		if shown := markers(); shown != before || hidden != before {
+			t.Errorf("fullscreen=%v: rows moved %v -> %v -> %v", full, before, hidden, shown)
 		}
 	}
 }
