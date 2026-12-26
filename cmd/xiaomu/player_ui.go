@@ -489,7 +489,7 @@ func (a *app) playerScreen(c *ui.Context) {
 			}
 			a.panelWasShown = showPanel
 		}
-		if !showControls && !a.playerExtra.miniMode {
+		if !showControls && !a.playerExtra.miniMode && !a.midRecovery.countdownActive && !a.failoverUndo.active {
 			screen.Cursor(ui.CursorNone)
 		}
 		if (!showControls || a.playerExtra.miniMode) && a.hasSeekPreview() {
@@ -541,6 +541,9 @@ func (a *app) playerScreen(c *ui.Context) {
 					a.playbackStatsOverlay(c, p)
 					a.rightHoldBoostPill(c)
 					a.playerOSDPill(c)
+					failoverTop := stage.header.Y + stage.header.H + 10
+					a.failoverCountdownPill(c, p, failoverTop)
+					a.failoverUndoPill(c, p, failoverTop)
 					a.skipUndoPill(c, p, showControls)
 					a.upNextPill(c, p, showControls, panelRightReserve)
 					a.danmakuNudgePill(c, p, showControls)
@@ -590,6 +593,9 @@ func (a *app) playerScreen(c *ui.Context) {
 					a.playbackStatsOverlay(c, p)
 					a.rightHoldBoostPill(c)
 					a.playerOSDPill(c)
+					failoverTop := max(float32(64), c.TitleBar().Bottom+56)
+					a.failoverCountdownPill(c, p, failoverTop)
+					a.failoverUndoPill(c, p, failoverTop)
 					a.skipUndoPill(c, p, showControls)
 					upNextReserve := float32(0)
 					if showPanel && overlayPanel {
@@ -1005,7 +1011,7 @@ func (a *app) playerHeader(c *ui.Context, hasEpisodes, compact bool, floatingRec
 // centered breathing dots + download speed overlay rather than the top
 // status pill or the header speed readout.
 func (a *app) showingBufferingCenter(p mediaPlayer) bool {
-	if p == nil || a.hasPlayerFailureOverlay(p) || a.running(jobPlay) || p.Err() != nil {
+	if p == nil || a.hasPlayerFailureOverlay(p) || a.running(jobPlay) || p.Err() != nil || a.midRecovery.countdownActive {
 		return false
 	}
 	if !p.Ready() && a.isLiveStream() && time.Since(a.live.started) >= 15*time.Second {
@@ -1059,6 +1065,9 @@ func (a *app) playerState(c *ui.Context, p mediaPlayer, availW, availH, safeTop,
 		// returned above with the center overlay.
 		message = a.status
 	case a.status != "" && a.status != "正在播放":
+		if a.midRecovery.countdownActive || a.failoverUndo.active {
+			return
+		}
 		message = a.status
 		dismissible = a.toast.ttl == 0
 	}
@@ -1328,7 +1337,7 @@ func (a *app) playerControls(c *ui.Context, p mediaPlayer, hasEpisodes, compact 
 			if !a.playingLive {
 				if multiEp {
 					if playerIconButton(c, "ep-prev", iconPrev, 16, "上一集", "播放上一集", false, !current || episode == 0).Size(iconBtnSize, iconBtnSize).Clicked() {
-						a.playEpisode(a.title.detail.Sources[source].Name, a.title.detail.Sources[source].Episodes[episode-1])
+						a.playEpisodeWalking(a.title.detail.Sources[source].Name, a.title.detail.Sources[source].Episodes[episode-1], 0)
 					}
 				} else if mediaCount > 1 {
 					if playerIconButton(c, "media-prev", iconPrev, 16, "上一集", "播放上一集", false, mediaIndex <= 0 || a.running(jobPlay)).Size(iconBtnSize, iconBtnSize).Clicked() {
@@ -1380,7 +1389,7 @@ func (a *app) playerControls(c *ui.Context, p mediaPlayer, hasEpisodes, compact 
 			} else {
 				if multiEp {
 					if playerIconButton(c, "ep-next", iconNext, 16, "下一集", "播放下一集", false, !current || episode+1 >= len(a.title.detail.Sources[source].Episodes)).Size(iconBtnSize, iconBtnSize).Clicked() {
-						a.playEpisode(a.title.detail.Sources[source].Name, a.title.detail.Sources[source].Episodes[episode+1])
+						a.playEpisodeWalking(a.title.detail.Sources[source].Name, a.title.detail.Sources[source].Episodes[episode+1], 0)
 					}
 				} else if mediaCount > 1 {
 					if playerIconButton(c, "media-next", iconNext, 16, "下一集", "播放下一集", false, mediaIndex < 0 || mediaIndex+1 >= mediaCount || a.running(jobPlay)).Size(iconBtnSize, iconBtnSize).Clicked() {
@@ -2721,6 +2730,8 @@ func (a *app) leavePlayer() {
 	a.playerPointer = playerPointerState{}
 	a.playbackWait = playbackWait{}
 	a.playbackStarted = false
+	a.midRecovery = midPlaybackRecovery{}
+	a.clearFailoverUndo()
 	a.stopRouteWalk()
 	a.playFailure = nil
 	a.resetFailureUI()

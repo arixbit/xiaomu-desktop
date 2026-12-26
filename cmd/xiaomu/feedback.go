@@ -14,9 +14,10 @@ const (
 	noticeDuration     = 3500 * time.Millisecond
 	undoNoticeDuration = 5000 * time.Millisecond
 	armedConfirmTTL    = 4000 * time.Millisecond
-	playerOSDDuration  = 1100 * time.Millisecond
-	skipUndoDuration   = 4500 * time.Millisecond
-	upNextWindow       = 8 * time.Second
+	playerOSDDuration    = 1100 * time.Millisecond
+	skipUndoDuration     = 4500 * time.Millisecond
+	failoverUndoDuration = 6 * time.Second
+	upNextWindow         = 8 * time.Second
 )
 
 type toastFeedback struct {
@@ -45,6 +46,13 @@ type skipUndoState struct {
 	active  bool
 	seconds int
 	until   time.Time
+}
+
+type failoverUndoState struct {
+	active bool
+	label  string
+	origin failoverOrigin
+	until  time.Time
 }
 
 func (a *app) hasActiveUndo() bool {
@@ -290,6 +298,120 @@ func (a *app) skipUndoPill(c *ui.Context, p mediaPlayer, showControls bool) {
 				p.Seek(0)
 				a.syncNowPlayingState()
 				a.showPlayerOSD("已回到片头")
+			}
+		})
+	})
+}
+
+func (a *app) showFailoverUndo(label string, origin failoverOrigin) {
+	if label == "" {
+		return
+	}
+	a.failoverUndo = failoverUndoState{
+		active: true,
+		label:  label,
+		origin: origin,
+	}
+}
+
+func (a *app) clearFailoverUndo() {
+	a.failoverUndo = failoverUndoState{}
+}
+
+func (a *app) failoverCountdownPill(c *ui.Context, p mediaPlayer, top float32) {
+	m := &a.midRecovery
+	if !m.countdownActive {
+		return
+	}
+	now := c.Now()
+	if m.countdownUntil.IsZero() {
+		m.countdownUntil = now.Add(midFailoverCountdown)
+	}
+	rem := m.countdownUntil.Sub(now)
+	if rem <= 0 {
+		a.executeMidPlaybackFailover()
+		return
+	}
+	c.After(min(time.Second, rem))
+	if a.playerExtra.miniMode {
+		return
+	}
+	secs := max(1, int(math.Ceil(rem.Seconds())))
+	msg := fmt.Sprintf("当前线路异常，%d 秒后切换备用源", secs)
+	if m.targetLabel != "" {
+		msg = fmt.Sprintf("当前线路异常，%d 秒后切换「%s」", secs, m.targetLabel)
+	}
+	ui.Row(c.Key("failover-countdown")).Absolute().Left(24).Right(24).Top(top).Justify(ui.Center).
+		Transition(transFloatingPill).Children(func() {
+		ui.Row(c).Padding(8, 12, 8, 14).Gap(10).Radius(18).MaxWidth(640).
+			Material(glass.Glass{Style: glass.Regular, Tint: ui.RGBA(12, 16, 28, 0.84)}).
+			Border(1, ui.RGBA(255, 255, 255, 0.14)).
+			TextColor(playerText).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, msg).FontSize(13).FontFeatures("tnum").SingleLine().ContentTransition(ctCountdown)
+			nowBtn := ui.Button(c, "立即切换").Label("立即切换备用源").Radius(9).Padding(5, 11).Bold().TextColor(ui.RGB(255, 255, 255))
+			nowBg := playerCoral
+			if nowBtn.Hovered() {
+				nowBg = ui.RGB(255, 108, 82)
+			}
+			nowBtn.Background(nowBtn.AnimateColor("fcdn-bg", nowBg, animColor))
+			applyPressPose(nowBtn)
+			if nowBtn.Clicked() {
+				a.executeMidPlaybackFailover()
+			}
+			cancelBtn := ui.Button(c, "取消").Label("取消自动换源").Radius(12).Padding(5, 10).
+				Material(glass.Glass{Style: glass.Clear, Interactive: true}).TextColor(playerText)
+			applyPressPose(cancelBtn)
+			if cancelBtn.Clicked() {
+				a.cancelMidPlaybackCountdownToFailure(p)
+			}
+		})
+	})
+}
+
+func (a *app) failoverUndoPill(c *ui.Context, p mediaPlayer, top float32) {
+	u := &a.failoverUndo
+	if !u.active {
+		return
+	}
+	now := c.Now()
+	if u.until.IsZero() {
+		u.until = now.Add(failoverUndoDuration)
+	}
+	if !now.Before(u.until) {
+		a.clearFailoverUndo()
+		return
+	}
+	c.After(u.until.Sub(now))
+	if a.playerExtra.miniMode {
+		return
+	}
+	canRevert := u.origin.title == a.title && u.origin.line != "" && (u.origin.episode.Name != "" || u.origin.episode.ID != "")
+	ui.Row(c.Key("failover-undo")).Absolute().Left(24).Right(24).Top(top).Justify(ui.Center).
+		Transition(transFloatingPill).Children(func() {
+		ui.Row(c).Padding(8, 10, 8, 14).Gap(10).Radius(18).MaxWidth(640).
+			Material(glass.Glass{Style: glass.Regular, Tint: ui.RGBA(12, 16, 28, 0.82)}).
+			Border(1, ui.RGBA(255, 255, 255, 0.14)).
+			TextColor(playerText).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, u.label).FontSize(13).SingleLine()
+			if canRevert {
+				revertBtn := ui.Button(c, "撤回原源").Label("撤回原源").Radius(12).Padding(4, 10).
+					Material(glass.Glass{Style: glass.Clear, Interactive: true}).TextColor(playerText)
+				applyPressPose(revertBtn)
+				if revertBtn.Clicked() {
+					origin := u.origin
+					pos := origin.at
+					if p != nil && p.Position() > 0 {
+						pos = p.Position()
+					}
+					a.clearFailoverUndo()
+					a.revertToFailoverOrigin(origin, pos)
+				}
+			}
+			closeBtn := ui.Button(c, "关闭").Label("关闭换源提示").Radius(12).Padding(4, 9).
+				Material(glass.Glass{Style: glass.Clear, Interactive: true}).TextColor(playerMutedText)
+			applyPressPose(closeBtn)
+			if closeBtn.Clicked() {
+				a.clearFailoverUndo()
 			}
 		})
 	})

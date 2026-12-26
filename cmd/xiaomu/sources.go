@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/arixbit/xiaomu-desktop/internal/iptv"
 	"github.com/arixbit/xiaomu-desktop/internal/library"
@@ -688,6 +689,28 @@ func (a *app) sourcesSitesOverviewSection(c *ui.Context, stats sourcesSiteStats)
 				})
 			})
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				if !a.sourcesSitesCollapsed && a.sourcesSiteFilter == sourcesFilterFailed && stats.failed > 0 {
+					recoverAllBtn := ui.ButtonBase(c.Key("sources-recover-all")).Padding(4, 10).Radius(7).Cursor(ui.CursorPointer).Label("全部恢复")
+					rBg := p.surfaceSubtle
+					rBorder := p.border
+					rFg := p.textMuted
+					if recoverAllBtn.Hovered() {
+						rBg = p.surfaceHover
+						rBorder = p.borderControl
+						rFg = p.text
+					}
+					animRFg := animateButtonChrome(recoverAllBtn, "src-rec-all", rBg, rBorder, rFg)
+					applyPressPose(recoverAllBtn)
+					recoverAllBtn.Children(func() {
+						ui.Text(c, "全部恢复").FontSize(11.5).TextColor(animRFg).SingleLine().PassThrough()
+					})
+					if recoverAllBtn.Clicked() {
+						count := stats.failed
+						a.clearSiteHealth()
+						a.sourcesSiteFilter = sourcesFilterAll
+						a.setNotice(fmt.Sprintf("已恢复 %d 个失效站点", count))
+					}
+				}
 				if !a.sourcesSitesCollapsed && stats.healthy > 1 && a.sourcesSiteFilter != sourcesFilterFailed {
 					sortText := "默认顺序"
 					if a.sourcesSortByLatency {
@@ -736,6 +759,23 @@ func (a *app) sourcesSitesOverviewSection(c *ui.Context, stats sourcesSiteStats)
 
 		multiLine := len(l.documents) > 1
 		renderedSites := 0
+		if a.sourcesSiteFilter == sourcesFilterFailed && stats.failed > 0 {
+			now := time.Now()
+			minRemain := 30 * time.Second
+			for i := range l.documents {
+				doc := &l.documents[i]
+				for _, site := range doc.doc.Sites {
+					if site.Kind.Unsupported() {
+						continue
+					}
+					entry := library.Entry{Site: site, Config: doc.doc, Line: doc.line}
+					if _, rem, failed := a.siteHealthInfo(entry.Key(), now); failed && rem < minRemain {
+						minRemain = rem
+					}
+				}
+			}
+			c.After(max(time.Second, minRemain))
+		}
 		ui.Column(c).FillWidth().Gap(14).Children(func() {
 			for i := range l.documents {
 				renderedSites += a.documentSites(c, &l.documents[i], cols, multiLine)
@@ -849,18 +889,40 @@ func (a *app) documentSites(c *ui.Context, document *libraryDocument, cols int, 
 					for i := start; i < end; i++ {
 						entry := visible[i]
 						key := entry.Key()
-						failed := a.isSiteFailed(key)
+						info, rem, failed := a.siteHealthInfo(key, time.Now())
 						isPan := isPanSiteKind(entry.Site.Kind)
+						tileKey := fmt.Sprintf("site-%d-%s", i, entry.Site.Key)
+						if failed {
+							statusText := "失效"
+							if info.Streak > 0 {
+								statusText = fmt.Sprintf("失败%d次", info.Streak)
+								if remText := formatCooldownRemaining(rem); remText != "" {
+									statusText += " · " + remText
+								}
+							}
+							tip := fmt.Sprintf("%s · %s", entry.Site.Name, siteHealthReasonLabel(info.Reason))
+							if info.Streak > 0 {
+								tip += fmt.Sprintf("（连续 %d 次）", info.Streak)
+							}
+							if remText := formatCooldownRemaining(rem); remText != "" {
+								tip += " · 约 " + remText + " 后自动复检"
+							}
+							openClicked, recoverClicked := sourceFailedSiteTile(c, tileKey, entry.Site.Name, isPan, statusText, tip)
+							if recoverClicked {
+								a.markSiteHealthy(key)
+								a.setNotice("已恢复站点「" + entry.Site.Name + "」")
+							} else if openClicked {
+								a.openSite(entry)
+							}
+							continue
+						}
 						latencyText := ""
 						tier := 0
-						if failed {
-							latencyText = "失效"
-						} else if d, ok := a.latency.get(key); ok {
+						if d, ok := a.latency.get(key); ok {
 							latencyText = formatLatency(d)
 							tier = latencyTier(d.Milliseconds())
 						}
-						tileKey := fmt.Sprintf("site-%d-%s", i, entry.Site.Key)
-						if sourceQuietSiteTile(c, tileKey, entry.Site.Name, isPan, latencyText, tier, failed).Clicked() {
+						if sourceQuietSiteTile(c, tileKey, entry.Site.Name, isPan, latencyText, tier, false).Clicked() {
 							a.openSite(entry)
 						}
 					}
@@ -952,4 +1014,54 @@ func sourceQuietSiteTile(c *ui.Context, key, name string, isPan bool, latencyTex
 		}
 	})
 	return applyPressPose(btn)
+}
+
+func sourceFailedSiteTile(c *ui.Context, key, name string, isPan bool, statusText, tooltip string) (openClicked, recoverClicked bool) {
+	p := paletteFor(c)
+	row := ui.Row(c.Key(key+"-row")).Grow(1).MinWidth(0).Height(35).Padding(0, 5, 0, 10).Gap(6).Radius(8).
+		AlignItems(ui.Center).Background(ui.RGBA(239, 68, 68, 0.08)).Border(1, ui.Transparent)
+	if row.Hovered() {
+		row.Background(ui.RGBA(239, 68, 68, 0.14)).Border(1, p.dangerBorder)
+	}
+	row.Children(func() {
+		openBtn := ui.ButtonBase(c.Key(key)).Grow(1).MinWidth(0).FillHeight().Gap(7).
+			AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(name).Tooltip(tooltip)
+		nameColor := p.dangerLightText
+		if openBtn.Hovered() {
+			nameColor = p.text
+		}
+		animName := openBtn.AnimateColor("site-failed-fg", nameColor, animColor)
+		openBtn.Children(func() {
+			ui.Box(c).Size(6, 6).Radius(3).Background(p.danger).Shrink(0).PassThrough()
+			ui.Row(c).Grow(1).MinWidth(0).Gap(5).AlignItems(ui.Center).PassThrough().Children(func() {
+				ui.Text(c, name).FontSize(12).TextColor(animName).SingleLine().PassThrough()
+				if isPan {
+					ui.Text(c, "网盘").Padding(1, 5).Radius(4).FontSize(9.5).Bold().
+						Background(p.accentSoft).TextColor(p.accentLightText).SingleLine().PassThrough()
+				}
+			})
+			if statusText != "" {
+				ui.Text(c, statusText).FontSize(10.5).FontFeatures("tnum").
+					TextColor(p.dangerLightText).SingleLine().Shrink(0).PassThrough()
+			}
+		})
+		openClicked = applyPressPose(openBtn).Clicked()
+
+		recBtn := ui.ButtonBase(c.Key(key+"-recover")).Height(24).Padding(0, 8).Radius(6).
+			AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).Label("恢复 " + name).Tooltip("移出失效列表并允许搜索")
+		rBg := ui.RGBA(255, 255, 255, 0.08)
+		rBorder := ui.RGBA(255, 255, 255, 0.12)
+		rFg := p.textMuted
+		if recBtn.Hovered() {
+			rBg = ui.RGBA(255, 255, 255, 0.18)
+			rBorder = p.borderControl
+			rFg = p.text
+		}
+		animRFg := animateButtonChrome(recBtn, "site-rec", rBg, rBorder, rFg)
+		recBtn.Children(func() {
+			ui.Text(c, "恢复").FontSize(11).TextColor(animRFg).SingleLine().PassThrough()
+		})
+		recoverClicked = applyPressPose(recBtn).Clicked()
+	})
+	return openClicked, recoverClicked
 }
