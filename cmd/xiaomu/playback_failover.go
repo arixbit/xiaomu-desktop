@@ -92,13 +92,16 @@ func (a *app) beginRouteWalkWithOrigin(origin failoverOrigin) {
 	a.playbackStarted = false
 }
 
-func (a *app) beginMidPlaybackRouteWalk(origin failoverOrigin) {
+func (a *app) beginMidPlaybackRouteWalk(origin failoverOrigin, now time.Time) {
+	if now.IsZero() {
+		now = time.Now()
+	}
 	a.routeWalk = routeWalk{
 		on:          true,
 		maxHops:     midFailoverMaxWalkHops,
 		midPlayback: true,
 		tried:       map[string]struct{}{},
-		deadline:    time.Now().Add(midFailoverWalkLimit),
+		deadline:    now.Add(midFailoverWalkLimit),
 		origin:      origin,
 	}
 	a.playbackStarted = false

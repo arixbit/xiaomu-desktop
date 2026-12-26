@@ -329,7 +329,7 @@ func (a *app) failoverCountdownPill(c *ui.Context, p mediaPlayer, top float32) {
 	}
 	rem := m.countdownUntil.Sub(now)
 	if rem <= 0 {
-		a.executeMidPlaybackFailover()
+		a.executeMidPlaybackFailover(now)
 		return
 	}
 	c.After(min(time.Second, rem))
@@ -356,7 +356,7 @@ func (a *app) failoverCountdownPill(c *ui.Context, p mediaPlayer, top float32) {
 			nowBtn.Background(nowBtn.AnimateColor("fcdn-bg", nowBg, animColor))
 			applyPressPose(nowBtn)
 			if nowBtn.Clicked() {
-				a.executeMidPlaybackFailover()
+				a.executeMidPlaybackFailover(now)
 			}
 			cancelBtn := ui.Button(c, "取消").Label("取消自动换源").Radius(12).Padding(5, 10).
 				Material(glass.Glass{Style: glass.Clear, Interactive: true}).TextColor(playerText)

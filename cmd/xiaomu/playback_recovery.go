@@ -36,6 +36,7 @@ type midPlaybackRecovery struct {
 	failedLine        string
 	failedEpisode     catalog.Episode
 	failedAt          time.Duration
+	countdownPos      time.Duration
 	cause             error
 }
 
@@ -66,6 +67,7 @@ func (a *app) syncMidRecoveryEpisode(episode catalog.Episode) {
 func (a *app) cancelMidPlaybackPending() {
 	a.midRecovery.countdownActive = false
 	a.midRecovery.countdownUntil = time.Time{}
+	a.midRecovery.countdownPos = 0
 	a.midRecovery.targetLabel = ""
 	a.midRecovery.refreshing = false
 	a.midRecovery.refreshCause = nil
@@ -101,12 +103,17 @@ func (a *app) startMidPlaybackCountdown(line string, episode catalog.Episode, at
 	m.failedLine = line
 	m.failedEpisode = episode
 	m.failedAt = at
+	m.countdownPos = at
+	if a.player != nil {
+		m.countdownPos = a.player.Position()
+	}
 	m.cause = cause
 	m.refreshing = false
+	a.clearStatus()
 	return true
 }
 
-func (a *app) executeMidPlaybackFailover() {
+func (a *app) executeMidPlaybackFailover(now time.Time) {
 	m := &a.midRecovery
 	if !m.countdownActive || a.title == nil {
 		return
@@ -118,11 +125,15 @@ func (a *app) executeMidPlaybackFailover() {
 	}
 	m.countdownActive = false
 	m.countdownUntil = time.Time{}
+	m.countdownPos = 0
 	m.targetLabel = ""
 	m.refreshing = false
 	m.autoSwitchCount++
 	a.clearFailoverUndo()
-	a.beginMidPlaybackRouteWalk(origin)
+	if a.player != nil {
+		a.player.Pause()
+	}
+	a.beginMidPlaybackRouteWalk(origin, now)
 	a.hopOrFail(line, episode, at, cause, cause, false)
 }
 
@@ -134,6 +145,7 @@ func (a *app) cancelMidPlaybackCountdownToFailure(p mediaPlayer) {
 	line, episode, at, cause := m.failedLine, m.failedEpisode, m.failedAt, m.cause
 	m.countdownActive = false
 	m.countdownUntil = time.Time{}
+	m.countdownPos = 0
 	m.targetLabel = ""
 	m.suppressed = true
 	if cause == nil {
@@ -210,13 +222,19 @@ func (a *app) checkPlayback(c *ui.Context, p mediaPlayer) {
 		if a.midRecovery.countdownUntil.IsZero() {
 			a.midRecovery.countdownUntil = now.Add(midFailoverCountdown)
 		}
-		if p.Err() == nil && p.Ready() && !p.Buffering() && p.Playing() && p.Position() != a.midRecovery.failedAt {
+		ready := p.Ready()
+		if mpv, ok := p.(*mpvMediaPlayer); ok && !a.playbackStarted {
+			ready = ready && mpv.firstFrameReady()
+		}
+		if p.Err() == nil && ready && !p.Buffering() && p.Playing() && p.Position() != a.midRecovery.countdownPos {
 			a.cancelMidPlaybackPending()
+			a.playbackStarted = true
+			a.playbackWait = playbackWait{}
 			a.showPlayerOSD("播放已恢复")
 			return
 		}
 		if !now.Before(a.midRecovery.countdownUntil) {
-			a.executeMidPlaybackFailover()
+			a.executeMidPlaybackFailover(now)
 			return
 		}
 		c.After(min(time.Second, a.midRecovery.countdownUntil.Sub(now)))
@@ -267,7 +285,6 @@ func (a *app) checkPlayback(c *ui.Context, p mediaPlayer) {
 			if pos <= 0 {
 				pos = p.Position()
 			}
-			p.Pause()
 			a.notePlaybackFailureHealth(a.title.item, err)
 			a.midRecovery.refreshing = false
 			if a.startMidPlaybackCountdown(source.Name, source.Episodes[episode], pos, err, now) {
@@ -275,6 +292,7 @@ func (a *app) checkPlayback(c *ui.Context, p mediaPlayer) {
 				return
 			}
 			a.playFailure = &episodeFailure{line: source.Name, episode: source.Episodes[episode], at: pos, err: err}
+			p.Pause()
 			a.playerOverlay = playerOverlayState{}
 			return
 		}
@@ -296,7 +314,6 @@ func (a *app) checkPlayback(c *ui.Context, p mediaPlayer) {
 					a.midRecovery.refreshing = true
 					a.midRecovery.refreshOrigin = failoverOrigin{title: a.title, item: a.title.item, line: source.Name, episode: ep, at: pos}
 					a.midRecovery.refreshCause = err
-					p.Pause()
 					a.clearFailoverUndo()
 					a.showPlayerOSD("正在刷新当前线路…")
 					a.loadEpisode(source.Name, ep, pos, true)
@@ -304,7 +321,6 @@ func (a *app) checkPlayback(c *ui.Context, p mediaPlayer) {
 					return
 				}
 				if a.startMidPlaybackCountdown(source.Name, ep, pos, err, now) {
-					p.Pause()
 					a.playerOverlay = playerOverlayState{}
 					return
 				}
