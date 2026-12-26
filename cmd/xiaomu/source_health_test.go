@@ -22,7 +22,7 @@ func TestSiteHealthWriterRetriesFailedSnapshotOnFlush(t *testing.T) {
 	}
 	w := &siteHealthWriter{
 		path:    filepath.Join(parent, "source-health.json"),
-		pending: map[string]time.Time{"failed": time.Now()},
+		pending: map[string]siteHealthEntry{"failed": {FailedAt: time.Now(), CooldownUntil: time.Now().Add(5 * time.Minute), Streak: 1}},
 		dirty:   true,
 		stop:    make(chan struct{}),
 		done:    make(chan struct{}),
@@ -40,7 +40,7 @@ func TestSiteHealthWriterRetriesFailedSnapshotOnFlush(t *testing.T) {
 		t.Fatalf("close flush did not retry the pending snapshot: %v", err)
 	}
 	saved, err := readSiteHealth(w.path)
-	if err != nil || !saved["failed"].Equal(w.pending["failed"]) {
+	if err != nil || !saved["failed"].FailedAt.Equal(w.pending["failed"].FailedAt) || saved["failed"].Streak != 1 {
 		t.Fatalf("recovered snapshot mismatch: %v, err=%v", saved, err)
 	}
 }
@@ -174,7 +174,7 @@ func TestSiteHealthTTLReMarksAfterCooldown(t *testing.T) {
 
 	key := "https://example.com/line.json\x00flaky"
 	expired := time.Now().Add(-siteHealthTTL - time.Minute)
-	a.siteHealth.failed = map[string]time.Time{key: expired}
+	a.siteHealth.failed = map[string]siteHealthEntry{key: {FailedAt: expired, CooldownUntil: expired.Add(siteHealthTTL), Streak: 1}}
 
 	if a.isSiteFailed(key) {
 		t.Fatal("expired site should have cooled down and recovered")
@@ -183,34 +183,167 @@ func TestSiteHealthTTLReMarksAfterCooldown(t *testing.T) {
 		t.Fatalf("snapshotKeys included expired site: %+v", snap)
 	}
 
-	// Failing again after TTL cooldown must refresh the timestamp and re-enable filtering.
+	// Failing again after TTL cooldown must refresh the timestamp and escalate streak.
 	a.markSiteFailed(key)
 
 	if !a.isSiteFailed(key) {
 		t.Fatal("site that failed again after TTL cooldown was not re-marked failed")
 	}
 	refreshed := a.siteHealth.failed[key]
-	if !refreshed.After(expired) || time.Since(refreshed) >= time.Minute {
-		t.Fatalf("timestamp was not refreshed: old=%v new=%v", expired, refreshed)
+	if !refreshed.FailedAt.After(expired) || time.Since(refreshed.FailedAt) >= time.Minute || refreshed.Streak != 2 {
+		t.Fatalf("timestamp/streak not refreshed: old=%v new=%+v", expired, refreshed)
 	}
 	if snap := a.siteHealth.snapshotKeys(); !snap[key] {
 		t.Fatalf("snapshotKeys omitted re-failed site: %+v", snap)
 	}
 	saved, err := readSiteHealth(healthPath)
-	if err != nil || !saved[key].After(expired) {
+	if err != nil || !saved[key].FailedAt.After(expired) || saved[key].Streak != 2 {
 		t.Fatalf("refreshed failure was not persisted: saved=%+v err=%v", saved, err)
 	}
 
 	// Re-marking an expired entry at capacity must overwrite in place without evicting others.
 	for i := len(a.siteHealth.failed); i < siteHealthStoreLimit; i++ {
-		a.siteHealth.failed[fmt.Sprintf("site-%d", i)] = time.Now()
+		now := time.Now()
+		a.siteHealth.failed[fmt.Sprintf("site-%d", i)] = siteHealthEntry{FailedAt: now, CooldownUntil: now.Add(5 * time.Minute), Streak: 1}
 	}
-	a.siteHealth.failed[key] = expired
+	a.siteHealth.failed[key] = siteHealthEntry{FailedAt: expired, CooldownUntil: expired.Add(siteHealthTTL), Streak: 1}
 	a.markSiteFailed(key)
 	if len(a.siteHealth.failed) != siteHealthStoreLimit {
 		t.Fatalf("len(failed) = %d, want %d", len(a.siteHealth.failed), siteHealthStoreLimit)
 	}
 	if !a.isSiteFailed(key) {
 		t.Fatal("expired key at capacity was not refreshed")
+	}
+}
+
+func TestReadSiteHealthMigratesLegacyTimestampJSON(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "source-health.json")
+	ts := time.Now().Add(-10 * time.Minute).Truncate(time.Second).UTC()
+	raw := fmt.Sprintf(`{"legacy-site":%q}`, ts.Format(time.RFC3339))
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readSiteHealth(path)
+	if err != nil {
+		t.Fatalf("readSiteHealth failed on legacy JSON: %v", err)
+	}
+	e, ok := got["legacy-site"]
+	if !ok || !e.FailedAt.Equal(ts) || e.Streak != 1 || !e.CooldownUntil.Equal(ts.Add(siteHealthTTL)) {
+		t.Fatalf("unexpected migrated entry: %+v", e)
+	}
+}
+
+func TestSiteHealthTieredCooldownProgressionAndIdempotency(t *testing.T) {
+	a := &app{}
+	key := "https://example.com/line.json\x00tiered"
+	wantDurations := []time.Duration{5 * time.Minute, 30 * time.Minute, 2 * time.Hour, 24 * time.Hour, 24 * time.Hour}
+	for i, want := range wantDurations {
+		a.markSiteFailedWithReason(key, siteHealthReasonSpeedTest)
+		e := a.siteHealth.failed[key]
+		wantStreak := min(i+1, siteHealthMaxStreak)
+		if e.Streak != wantStreak || e.Reason != siteHealthReasonSpeedTest {
+			t.Fatalf("step %d: got entry %+v, want streak=%d", i, e, wantStreak)
+		}
+		gotDur := e.CooldownUntil.Sub(e.FailedAt)
+		if gotDur != want {
+			t.Fatalf("step %d: cooldown=%v, want %v", i, gotDur, want)
+		}
+		// Repeated failures while still cooling down must not escalate streak.
+		a.markSiteFailedWithReason(key, siteHealthReasonOpen)
+		if got := a.siteHealth.failed[key]; got.Streak != wantStreak || got.Reason != siteHealthReasonSpeedTest {
+			t.Fatalf("step %d: active cooldown escalated prematurely: %+v", i, got)
+		}
+		// Expire cooldown so next iteration tests the next tier.
+		e.CooldownUntil = time.Now().Add(-time.Second)
+		a.siteHealth.failed[key] = e
+	}
+}
+
+func TestSitePlaybackFailureIsolationAndEscalation(t *testing.T) {
+	a := &app{}
+	key := "https://example.com/line.json\x00vod"
+	now := time.Now()
+
+	// Multiple failures on a single title never trigger site-level cooldown or hiding.
+	a.recordSitePlaybackFailure(key, "示例剧A", now)
+	a.recordSitePlaybackFailure(key, "示例剧A", now.Add(time.Second))
+	if a.isSitePlayCooling(key, now) || a.isSiteFailed(key) {
+		t.Fatalf("single-title failures cooled site prematurely: %+v", a.siteHealth.failed[key])
+	}
+
+	// Second distinct title enters playback cool-down but stays visible to search.
+	a.recordSitePlaybackFailure(key, "示例剧B", now)
+	if !a.isSitePlayCooling(key, now) || a.isSiteFailed(key) {
+		t.Fatalf("2-title failure state mismatch: %+v", a.siteHealth.failed[key])
+	}
+	if snap := a.siteHealth.snapshotKeys(); snap[key] {
+		t.Fatalf("playback cool-down leaked into search skip snapshotKeys: %+v", snap)
+	}
+
+	// Third distinct title stays in playback cool-down without hiding from search.
+	a.recordSitePlaybackFailure(key, "示例剧C", now)
+	if !a.isSitePlayCooling(key, now) || a.isSiteFailed(key) {
+		t.Fatalf("3-title failure state mismatch: %+v", a.siteHealth.failed[key])
+	}
+
+	// Fourth distinct title escalates to site-level failure (hidden from search).
+	a.recordSitePlaybackFailure(key, "示例剧D", now)
+	if !a.isSiteFailed(key) || a.siteHealth.failed[key].Reason != siteHealthReasonPlayback {
+		t.Fatalf("4-title failure did not escalate: %+v", a.siteHealth.failed[key])
+	}
+	if snap := a.siteHealth.snapshotKeys(); !snap[key] {
+		t.Fatalf("escalated playback failure missing from snapshotKeys: %+v", snap)
+	}
+
+	// One real playback success clears the record completely.
+	a.markSiteHealthy(key)
+	if a.isSitePlayCooling(key, now) || a.isSiteFailed(key) || len(a.siteHealth.failed) != 0 {
+		t.Fatalf("recovery did not clear site health: %+v", a.siteHealth.failed)
+	}
+}
+
+func TestSourcesPageFailedTabShowsCooldownAndOneClickRecover(t *testing.T) {
+	doc := &config.Config{
+		URL: "https://example.com/line.json",
+		Sites: []config.Site{
+			{Key: "ok", Name: "正常站点", Type: 1, API: "https://example.com/ok", Kind: config.KindJSON},
+			{Key: "bad1", Name: "故障一", Type: 1, API: "https://example.com/bad1", Kind: config.KindJSON},
+			{Key: "bad2", Name: "故障二", Type: 1, API: "https://example.com/bad2", Kind: config.KindJSON},
+		},
+	}
+	a := &app{nav: []routeKind{routeSources}}
+	defer a.close()
+	a.library.root = doc
+	a.library.documents = []libraryDocument{{doc: doc, line: "主线", open: true}}
+	k1 := library.Entry{Site: doc.Sites[1], Config: doc, Line: "主线"}.Key()
+	k2 := library.Entry{Site: doc.Sites[2], Config: doc, Line: "主线"}.Key()
+	now := time.Now()
+	a.siteHealth.failed = map[string]siteHealthEntry{
+		k1: {FailedAt: now, CooldownUntil: now.Add(28 * time.Minute), Streak: 2, Reason: siteHealthReasonSpeedTest},
+		k2: {FailedAt: now, CooldownUntil: now.Add(5 * time.Minute), Streak: 1, Reason: siteHealthReasonHome},
+	}
+
+	tt := ui.NewTester(a.view, 1120, 760)
+	if err := tt.Click("失效"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("失败2次") || !tt.HasText("失败1次") || !tt.HasText("全部恢复") {
+		t.Fatalf("failed tab missing cooldown info or recover-all button: %v", tt.Texts())
+	}
+
+	// Single-site recover restores only bad1.
+	if err := tt.Click("恢复 故障一"); err != nil {
+		t.Fatal(err)
+	}
+	if a.isSiteFailed(k1) || !a.isSiteFailed(k2) {
+		t.Fatalf("single recover mismatch: k1=%v k2=%v", a.isSiteFailed(k1), a.isSiteFailed(k2))
+	}
+
+	// Recover-all clears the remaining site and returns to all tab.
+	if err := tt.Click("全部恢复"); err != nil {
+		t.Fatal(err)
+	}
+	if a.isSiteFailed(k2) || a.sourcesSiteFilter != sourcesFilterAll {
+		t.Fatalf("recover-all mismatch: k2=%v filter=%d", a.isSiteFailed(k2), a.sourcesSiteFilter)
 	}
 }

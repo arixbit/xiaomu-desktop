@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -44,26 +45,30 @@ type stalledMediaPlayer struct {
 	mediaPlayer
 	ready     bool
 	buffering bool
+	position  time.Duration
 }
 
-func (p *stalledMediaPlayer) Ready() bool           { return p.ready }
-func (p *stalledMediaPlayer) Buffering() bool       { return p.buffering }
-func (*stalledMediaPlayer) Playing() bool           { return true }
-func (*stalledMediaPlayer) Position() time.Duration { return 0 }
+func (p *stalledMediaPlayer) Ready() bool             { return p.ready }
+func (p *stalledMediaPlayer) Buffering() bool         { return p.buffering }
+func (*stalledMediaPlayer) Playing() bool             { return true }
+func (p *stalledMediaPlayer) Position() time.Duration { return p.position }
 
 func TestPlaybackWaitRoutesOnlyAutomaticStartupToBackup(t *testing.T) {
 	for _, tc := range []struct {
-		name       string
-		automatic  bool
-		started    bool
-		wantBackup bool
+		name            string
+		automatic       bool
+		started         bool
+		disableFailover bool
+		wantBackup      bool
 	}{
 		{name: "automatic startup", automatic: true, wantBackup: true},
 		{name: "explicit line"},
-		{name: "after playback started", automatic: true, started: true},
+		{name: "after playback started with failover disabled", automatic: true, started: true, disableFailover: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := newPlayerTestApp(t)
+			a.preferences = defaultPlayerPreferences()
+			a.preferences.DisableAutoFailover = tc.disableFailover
 			a.title.detail.Sources = append(a.title.detail.Sources, catalog.Source{
 				Name: "备用", Episodes: []catalog.Episode{{Name: "02", ID: "backup"}},
 			})
@@ -308,5 +313,169 @@ func TestLinePanelRecoversRequestedEpisodeInsteadOfPreviousVideo(t *testing.T) {
 	}
 	if requested != "备用/02" || a.playbackPosition() < 25*time.Second || a.playFailure != nil {
 		t.Fatalf("panel played %q at %s, failure=%v", requested, a.playbackPosition(), a.playFailure)
+	}
+}
+
+func TestMidPlaybackStallRefreshesThenCountsDownAndSwitches(t *testing.T) {
+	a := newPlayerTestApp(t)
+	a.title.detail.Sources = append(a.title.detail.Sources, catalog.Source{
+		Name: "备用线", Episodes: []catalog.Episode{{Name: "01", ID: "https://example.com/backup.mp4"}},
+	})
+	var requests []string
+	var refreshShouldFail bool
+	a.title.session = &recoverySession{play: func(_ context.Context, line string, e catalog.Episode) (catalog.Playback, error) {
+		requests = append(requests, line+"/"+e.Name)
+		if line == "线路" && refreshShouldFail {
+			return catalog.Playback{}, errors.New("刷新仍失效")
+		}
+		return catalog.Playback{URL: "https://example.com/video.mp4"}, nil
+	}}
+	a.open = func(string) (*ui.VideoPlayer, error) { return ui.NewVideoPlayer(&timedVideo{}) }
+	a.playbackStarted = true
+	a.lastPosition = 42 * time.Second
+	stalled := &stalledMediaPlayer{mediaPlayer: a.player, ready: true, buffering: true, position: 42 * time.Second}
+	a.player = stalled
+	tt := ui.NewTester(a.view, 1120, 760)
+	tt.Frame()
+
+	// Step 1: 30s stall triggers silent in-place refresh first (stays on same line).
+	tt.Advance(playbackWaitLimit)
+	tt.Frame()
+	if len(requests) != 1 || requests[0] != "线路/第1集" || a.playingSource != "线路" || a.midRecovery.countdownActive {
+		t.Fatalf("first stall did not silently refresh: requests=%v source=%s countdown=%v", requests, a.playingSource, a.midRecovery.countdownActive)
+	}
+	if a.playbackPosition() != 42*time.Second {
+		t.Fatalf("refresh lost position: %s", a.playbackPosition())
+	}
+
+	// Step 2: if refresh fails and stalls again, switch after 5s countdown on a fresh episode.
+	b := newPlayerTestApp(t)
+	b.title.detail.Sources = append(b.title.detail.Sources, catalog.Source{
+		Name: "备用线", Episodes: []catalog.Episode{{Name: "01", ID: "https://example.com/backup.mp4"}},
+	})
+	requests = nil
+	refreshShouldFail = true
+	b.title.session = &recoverySession{play: func(_ context.Context, line string, e catalog.Episode) (catalog.Playback, error) {
+		requests = append(requests, line+"/"+e.Name)
+		if line == "线路" && refreshShouldFail {
+			return catalog.Playback{}, errors.New("刷新仍失效")
+		}
+		return catalog.Playback{URL: e.ID}, nil
+	}}
+	b.open = func(string) (*ui.VideoPlayer, error) { return ui.NewVideoPlayer(&timedVideo{}) }
+	b.playbackStarted = true
+	b.lastPosition = 55 * time.Second
+	b.player = &stalledMediaPlayer{mediaPlayer: b.player, ready: true, buffering: true, position: 55 * time.Second}
+	btt := ui.NewTester(b.view, 1120, 760)
+	btt.Frame()
+	btt.Advance(playbackWaitLimit)
+	btt.Frame()
+	if !b.midRecovery.countdownActive || !btt.HasText("立即切换") || !btt.HasText("取消") {
+		t.Fatalf("failed refresh did not show countdown pill: countdown=%v texts=%v", b.midRecovery.countdownActive, btt.Texts())
+	}
+	btt.Advance(midFailoverCountdown)
+	btt.Frame()
+	if b.playingSource != "备用线" || b.playingEpisode != "01" || b.playbackPosition() != 55*time.Second || b.playFailure != nil {
+		t.Fatalf("countdown did not switch to backup with position: source=%s ep=%s pos=%s failure=%v", b.playingSource, b.playingEpisode, b.playbackPosition(), b.playFailure)
+	}
+	btt.Frame()
+	if !btt.HasText("撤回原源") {
+		t.Fatalf("post-switch undo pill missing: %v", btt.Texts())
+	}
+}
+
+func TestMidPlaybackCountdownCancelImmediateAndSelfRecovery(t *testing.T) {
+	newMidApp := func(t *testing.T) (*app, *stalledMediaPlayer, *[]string) {
+		t.Helper()
+		a := newPlayerTestApp(t)
+		a.title.detail.Sources = append(a.title.detail.Sources, catalog.Source{
+			Name: "备用线", Episodes: []catalog.Episode{{Name: "01", ID: "https://example.com/backup.mp4"}},
+		})
+		var requests []string
+		a.title.session = &recoverySession{play: func(_ context.Context, line string, e catalog.Episode) (catalog.Playback, error) {
+			requests = append(requests, line+"/"+e.Name)
+			if line == "线路" {
+				return catalog.Playback{}, errors.New("刷新失败")
+			}
+			return catalog.Playback{URL: e.ID}, nil
+		}}
+		a.open = func(string) (*ui.VideoPlayer, error) { return ui.NewVideoPlayer(&timedVideo{}) }
+		a.playbackStarted = true
+		a.lastPosition = 30 * time.Second
+		sp := &stalledMediaPlayer{mediaPlayer: a.player, ready: true, buffering: true}
+		a.player = sp
+		return a, sp, &requests
+	}
+
+	t.Run("cancel suppresses further auto failover", func(t *testing.T) {
+		a, _, _ := newMidApp(t)
+		tt := ui.NewTester(a.view, 1120, 760)
+		tt.Frame()
+		tt.Advance(playbackWaitLimit)
+		tt.Frame()
+		if !a.midRecovery.countdownActive {
+			t.Fatal("countdown did not start")
+		}
+		if err := tt.Click("取消自动换源"); err != nil {
+			t.Fatal(err)
+		}
+		if a.midRecovery.countdownActive || !a.midRecovery.suppressed || a.playFailure == nil {
+			t.Fatalf("cancel mismatch: countdown=%v suppressed=%v failure=%v", a.midRecovery.countdownActive, a.midRecovery.suppressed, a.playFailure)
+		}
+	})
+
+	t.Run("immediate switch runs before countdown ends", func(t *testing.T) {
+		a, _, requests := newMidApp(t)
+		tt := ui.NewTester(a.view, 1120, 760)
+		tt.Frame()
+		tt.Advance(playbackWaitLimit)
+		tt.Frame()
+		if err := tt.Click("立即切换备用源"); err != nil {
+			t.Fatal(err)
+		}
+		if a.playingSource != "备用线" || len(*requests) != 2 {
+			t.Fatalf("immediate switch mismatch: source=%s requests=%v", a.playingSource, *requests)
+		}
+	})
+
+	t.Run("self recovery cancels countdown", func(t *testing.T) {
+		a, _, _ := newMidApp(t)
+		a.midRecovery.countdownActive = true
+		a.midRecovery.countdownUntil = time.Now().Add(midFailoverCountdown)
+		a.midRecovery.failedAt = 0
+		a.midRecovery.targetLabel = "备用线"
+		a.player = &stalledMediaPlayer{mediaPlayer: a.player, ready: true, buffering: false, position: 5 * time.Second}
+		tt := ui.NewTester(a.view, 1120, 760)
+		tt.Frame()
+		if a.midRecovery.countdownActive || a.playerOSD.text != "播放已恢复" {
+			t.Fatalf("self recovery did not cancel countdown: active=%v osd=%q", a.midRecovery.countdownActive, a.playerOSD.text)
+		}
+	})
+}
+
+func TestMidPlaybackAutoFailoverToggleDisablesRecovery(t *testing.T) {
+	a := newPlayerTestApp(t)
+	a.preferencesPath = filepath.Join(t.TempDir(), "preferences.json")
+	a.title.detail.Sources = append(a.title.detail.Sources, catalog.Source{
+		Name: "备用线", Episodes: []catalog.Episode{{Name: "01", ID: "https://example.com/backup.mp4"}},
+	})
+	tt := ui.NewTester(a.view, 1120, 760)
+	if err := tt.Click("更多播放控制"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("卡顿自动换源"); err != nil {
+		t.Fatalf("choose auto failover toggle failed: %v (menu=%v)", err, tt.Menu())
+	}
+	prefs, err := readPlayerPreferences(a.preferencesPath)
+	if err != nil || !prefs.DisableAutoFailover {
+		t.Fatalf("toggle did not persist disable_auto_failover: %+v err=%v", prefs, err)
+	}
+	a.playbackStarted = true
+	a.player = &stalledMediaPlayer{mediaPlayer: a.player, ready: true, buffering: true}
+	tt.Frame()
+	tt.Advance(playbackWaitLimit)
+	tt.Frame()
+	if a.midRecovery.countdownActive || a.midRecovery.refreshing || a.playFailure == nil {
+		t.Fatalf("disabled failover still triggered recovery: mid=%+v failure=%v", a.midRecovery, a.playFailure)
 	}
 }

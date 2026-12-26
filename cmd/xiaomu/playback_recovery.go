@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/arixbit/xiaomu-desktop/internal/catalog"
@@ -9,7 +11,154 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-const playbackWaitLimit = 30 * time.Second
+const (
+	playbackWaitLimit      = 30 * time.Second
+	midFailoverCountdown   = 5 * time.Second
+	midFailoverMaxWalkHops = 2
+	midFailoverWalkLimit   = 45 * time.Second
+	midFailoverMaxPerEp    = 2
+)
+
+// midPlaybackRecovery tracks per-episode recovery after playback has already
+// begun: one silent in-place refresh, followed by a cancellable countdown to
+// bounded alternate route switching.
+type midPlaybackRecovery struct {
+	episodeKey        string
+	refreshedRouteKey string
+	refreshing        bool
+	refreshOrigin     failoverOrigin
+	refreshCause      error
+	autoSwitchCount   int
+	suppressed        bool
+	countdownActive   bool
+	countdownUntil    time.Time
+	targetLabel       string
+	failedLine        string
+	failedEpisode     catalog.Episode
+	failedAt          time.Duration
+	cause             error
+}
+
+func normalizedEpisodeKey(name string) string {
+	if n := episodeMatchNumber(name); n > 0 {
+		return fmt.Sprintf("ep#%d", n)
+	}
+	return titleKey(name)
+}
+
+func (a *app) midRecoveryEpisodeKey(episode catalog.Episode) string {
+	if a.title == nil {
+		return ""
+	}
+	return titleKey(a.title.name) + "\x00" + normalizedEpisodeKey(episode.Name)
+}
+
+func (a *app) syncMidRecoveryEpisode(episode catalog.Episode) {
+	key := a.midRecoveryEpisodeKey(episode)
+	if key == "" {
+		return
+	}
+	if a.midRecovery.episodeKey != key {
+		a.midRecovery = midPlaybackRecovery{episodeKey: key}
+	}
+}
+
+func (a *app) cancelMidPlaybackPending() {
+	a.midRecovery.countdownActive = false
+	a.midRecovery.countdownUntil = time.Time{}
+	a.midRecovery.targetLabel = ""
+	a.midRecovery.refreshing = false
+	a.midRecovery.refreshCause = nil
+}
+
+func (a *app) canMidPlaybackRecover(cause error) bool {
+	if !a.hasEpisodes() || !a.autoFailoverEnabled() || a.midRecovery.suppressed ||
+		a.midRecovery.autoSwitchCount >= midFailoverMaxPerEp || cause == nil ||
+		errors.Is(cause, context.Canceled) {
+		return false
+	}
+	_, needAuth := pan.AuthRequiredProvider(cause)
+	return !needAuth
+}
+
+func (a *app) startMidPlaybackCountdown(line string, episode catalog.Episode, at time.Duration, cause error, now time.Time) bool {
+	if !a.canMidPlaybackRecover(cause) {
+		return false
+	}
+	targetLabel, ok := a.peekNextWalkTarget(line, episode)
+	if !ok {
+		return false
+	}
+	a.clearFailoverUndo()
+	m := &a.midRecovery
+	m.countdownActive = true
+	if now.IsZero() {
+		m.countdownUntil = time.Time{}
+	} else {
+		m.countdownUntil = now.Add(midFailoverCountdown)
+	}
+	m.targetLabel = targetLabel
+	m.failedLine = line
+	m.failedEpisode = episode
+	m.failedAt = at
+	m.cause = cause
+	m.refreshing = false
+	return true
+}
+
+func (a *app) executeMidPlaybackFailover() {
+	m := &a.midRecovery
+	if !m.countdownActive || a.title == nil {
+		return
+	}
+	line, episode, at, cause := m.failedLine, m.failedEpisode, m.failedAt, m.cause
+	origin := m.refreshOrigin
+	if origin.title != a.title || origin.line == "" {
+		origin = failoverOrigin{title: a.title, item: a.title.item, line: line, episode: episode, at: at}
+	}
+	m.countdownActive = false
+	m.countdownUntil = time.Time{}
+	m.targetLabel = ""
+	m.refreshing = false
+	m.autoSwitchCount++
+	a.clearFailoverUndo()
+	a.beginMidPlaybackRouteWalk(origin)
+	a.hopOrFail(line, episode, at, cause, cause, false)
+}
+
+func (a *app) cancelMidPlaybackCountdownToFailure(p mediaPlayer) {
+	m := &a.midRecovery
+	if !m.countdownActive {
+		return
+	}
+	line, episode, at, cause := m.failedLine, m.failedEpisode, m.failedAt, m.cause
+	m.countdownActive = false
+	m.countdownUntil = time.Time{}
+	m.targetLabel = ""
+	m.suppressed = true
+	if cause == nil {
+		cause = errors.New("当前线路播不了")
+	}
+	a.playFailure = &episodeFailure{line: line, episode: episode, at: at, err: cause}
+	if p != nil {
+		p.Pause()
+	}
+	a.playerOverlay = playerOverlayState{}
+}
+
+func (a *app) toggleAutoFailover(p mediaPlayer) {
+	a.ensurePreferences()
+	a.preferences.DisableAutoFailover = !a.preferences.DisableAutoFailover
+	a.savePreferences()
+	if a.autoFailoverEnabled() {
+		a.showPlayerOSD("卡顿自动换源已开")
+		return
+	}
+	if a.midRecovery.countdownActive {
+		a.cancelMidPlaybackCountdownToFailure(p)
+	}
+	a.showPlayerOSD("卡顿自动换源已关")
+}
 
 // playbackWait measures a continuous wait, not time spent paused or playing.
 type playbackWait struct {
@@ -56,8 +205,24 @@ func (a *app) checkPlayback(c *ui.Context, p mediaPlayer) {
 	if !a.hasEpisodes() || a.playFailure != nil || a.running(jobPlay) {
 		return
 	}
-	err := p.Err()
 	now := c.Now()
+	if a.midRecovery.countdownActive {
+		if a.midRecovery.countdownUntil.IsZero() {
+			a.midRecovery.countdownUntil = now.Add(midFailoverCountdown)
+		}
+		if p.Err() == nil && p.Ready() && !p.Buffering() && p.Playing() && p.Position() != a.midRecovery.failedAt {
+			a.cancelMidPlaybackPending()
+			a.showPlayerOSD("播放已恢复")
+			return
+		}
+		if !now.Before(a.midRecovery.countdownUntil) {
+			a.executeMidPlaybackFailover()
+			return
+		}
+		c.After(min(time.Second, a.midRecovery.countdownUntil.Sub(now)))
+		return
+	}
+	err := p.Err()
 	if err == nil {
 		ready, buffering, playing := p.Ready(), p.Buffering(), p.Playing()
 		position := p.Position()
@@ -71,6 +236,8 @@ func (a *app) checkPlayback(c *ui.Context, p mediaPlayer) {
 		}
 		if !a.playbackStarted && ready && !buffering && playing {
 			a.playbackStarted = true
+			a.midRecovery.refreshing = false
+			a.flushWalkPendingHealth()
 			a.stopRouteWalk()
 		}
 		err = a.playbackWait.check(now, ready, buffering, playing, position)
@@ -87,7 +254,27 @@ func (a *app) checkPlayback(c *ui.Context, p mediaPlayer) {
 				pos = p.Position()
 			}
 			p.Pause()
+			a.recordWalkFailureHealth(a.title.item, err)
 			a.hopOrFail(source.Name, source.Episodes[episode], pos, err, err, false)
+			a.playerOverlay = playerOverlayState{}
+			return
+		}
+	}
+	if err != nil && a.midRecovery.refreshing && !a.playbackStarted {
+		if line, episode, ok := a.currentEpisode(); ok {
+			source := a.title.detail.Sources[line]
+			pos := a.playbackPosition()
+			if pos <= 0 {
+				pos = p.Position()
+			}
+			p.Pause()
+			a.notePlaybackFailureHealth(a.title.item, err)
+			a.midRecovery.refreshing = false
+			if a.startMidPlaybackCountdown(source.Name, source.Episodes[episode], pos, err, now) {
+				a.playerOverlay = playerOverlayState{}
+				return
+			}
+			a.playFailure = &episodeFailure{line: source.Name, episode: source.Episodes[episode], at: pos, err: err}
 			a.playerOverlay = playerOverlayState{}
 			return
 		}
@@ -99,6 +286,30 @@ func (a *app) checkPlayback(c *ui.Context, p mediaPlayer) {
 			if pos <= 0 {
 				pos = p.Position()
 			}
+			a.notePlaybackFailureHealth(a.title.item, err)
+			if a.playbackStarted && a.canMidPlaybackRecover(err) {
+				ep := source.Episodes[episode]
+				a.syncMidRecoveryEpisode(ep)
+				routeKey := routeTryKey(a.title.item, source.Name)
+				if a.midRecovery.refreshedRouteKey != routeKey && a.title.session != nil {
+					a.midRecovery.refreshedRouteKey = routeKey
+					a.midRecovery.refreshing = true
+					a.midRecovery.refreshOrigin = failoverOrigin{title: a.title, item: a.title.item, line: source.Name, episode: ep, at: pos}
+					a.midRecovery.refreshCause = err
+					p.Pause()
+					a.clearFailoverUndo()
+					a.showPlayerOSD("正在刷新当前线路…")
+					a.loadEpisode(source.Name, ep, pos, true)
+					a.playerOverlay = playerOverlayState{}
+					return
+				}
+				if a.startMidPlaybackCountdown(source.Name, ep, pos, err, now) {
+					p.Pause()
+					a.playerOverlay = playerOverlayState{}
+					return
+				}
+			}
+			a.clearFailoverUndo()
 			a.playFailure = &episodeFailure{line: source.Name, episode: source.Episodes[episode], at: pos, err: err}
 			p.Pause()
 			a.playerOverlay = playerOverlayState{}
@@ -141,6 +352,8 @@ func (a *app) retryEpisode() {
 	if a.isRetryingFailure() {
 		return
 	}
+	a.cancelMidPlaybackPending()
+	a.clearFailoverUndo()
 	if choice := a.panelChoice; choice != nil && choice.failed {
 		a.failureUI.retrying = true
 		a.failureUI.retryJobGen = 0

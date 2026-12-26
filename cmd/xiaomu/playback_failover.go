@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/arixbit/xiaomu-desktop/internal/catalog"
@@ -22,19 +24,39 @@ const routeWalkMax = 3
 // automatic attempts, including resolving their URLs, share this budget.
 const routeWalkLimit = 60 * time.Second
 
+// offlineErrorStreakLimit stops automatic failover early when consecutive hops
+// look like local network loss, avoiding penalizing healthy sites.
+const offlineErrorStreakLimit = 2
+
 var errRouteWalkTimeout = fmt.Errorf("自动尝试播放超过 %d 秒，可重试或换一条线路", routeWalkLimit/time.Second)
+
+// failoverOrigin captures the exact line/source before automatic failover so
+// the undo pill can revert cleanly without restarting automatic failover.
+type failoverOrigin struct {
+	title   *titlePage
+	item    library.Item
+	line    string
+	episode catalog.Episode
+	at      time.Duration
+}
 
 // routeWalk follows a play request that means "play this episode", not
 // "play this exact line". It tries the next matching line, then another
 // known source, and stops at the first open that succeeds.
 type routeWalk struct {
-	on       bool
-	hops     int
-	tried    map[string]struct{}
-	deadline time.Time
-	line     string
-	episode  catalog.Episode
-	at       time.Duration
+	on                   bool
+	hops                 int
+	maxHops              int
+	midPlayback          bool
+	tried                map[string]struct{}
+	deadline             time.Time
+	line                 string
+	episode              catalog.Episode
+	at                   time.Duration
+	origin               failoverOrigin
+	consecutiveNetErrors int
+	offlineAborted       bool
+	pendingHealth        []library.Item
 }
 
 func routeTryKey(item library.Item, line string) string {
@@ -45,19 +67,47 @@ func routeSourceKey(item library.Item) string {
 	return "src\x00" + sourceMemoryItemKey(item)
 }
 
+func (w *routeWalk) hopLimit() int {
+	if w.maxHops > 0 {
+		return w.maxHops
+	}
+	return routeWalkMax
+}
+
 func (a *app) stopRouteWalk() {
 	a.routeWalk = routeWalk{}
 }
 
 func (a *app) beginRouteWalk() {
-	a.routeWalk = routeWalk{on: true, tried: map[string]struct{}{}, deadline: time.Now().Add(routeWalkLimit)}
+	a.beginRouteWalkWithOrigin(failoverOrigin{})
+}
+
+func (a *app) beginRouteWalkWithOrigin(origin failoverOrigin) {
+	a.routeWalk = routeWalk{
+		on:       true,
+		tried:    map[string]struct{}{},
+		deadline: time.Now().Add(routeWalkLimit),
+		origin:   origin,
+	}
+	a.playbackStarted = false
+}
+
+func (a *app) beginMidPlaybackRouteWalk(origin failoverOrigin) {
+	a.routeWalk = routeWalk{
+		on:          true,
+		maxHops:     midFailoverMaxWalkHops,
+		midPlayback: true,
+		tried:       map[string]struct{}{},
+		deadline:    time.Now().Add(midFailoverWalkLimit),
+		origin:      origin,
+	}
 	a.playbackStarted = false
 }
 
 // armRouteWalk continues a walk that already rejected some lines while
 // resolving a saved episode. The opened line is remembered so a later
 // startup error does not retry it.
-func (a *app) armRouteWalk(item library.Item, line string, episode catalog.Episode, at time.Duration, exhausted []string, deadline time.Time) {
+func (a *app) armRouteWalk(item library.Item, line string, episode catalog.Episode, at time.Duration, exhausted []string, deadline time.Time, origin failoverOrigin) {
 	tried := make(map[string]struct{}, len(exhausted)+1)
 	for _, name := range exhausted {
 		tried[routeTryKey(item, name)] = struct{}{}
@@ -65,7 +115,16 @@ func (a *app) armRouteWalk(item library.Item, line string, episode catalog.Episo
 	if line != "" {
 		tried[routeTryKey(item, line)] = struct{}{}
 	}
-	a.routeWalk = routeWalk{on: true, hops: len(exhausted), tried: tried, deadline: deadline, line: line, episode: episode, at: at}
+	a.routeWalk = routeWalk{
+		on:       true,
+		hops:     len(exhausted),
+		tried:    tried,
+		deadline: deadline,
+		line:     line,
+		episode:  episode,
+		at:       at,
+		origin:   origin,
+	}
 	a.playbackStarted = false
 }
 
@@ -83,7 +142,7 @@ func (a *app) rememberWalkEpisode(line string, episode catalog.Episode, at time.
 }
 
 func (w *routeWalk) canAdvance(cause error) bool {
-	if !w.on || w.hops >= routeWalkMax || cause == nil || errors.Is(cause, context.Canceled) ||
+	if !w.on || w.offlineAborted || w.hops >= w.hopLimit() || cause == nil || errors.Is(cause, context.Canceled) ||
 		errors.Is(cause, errRouteWalkTimeout) || w.expired(time.Now()) {
 		return false
 	}
@@ -93,6 +152,136 @@ func (w *routeWalk) canAdvance(cause error) bool {
 
 func (w *routeWalk) expired(now time.Time) bool {
 	return w.on && !now.Before(w.deadline)
+}
+
+func isLikelyNetworkError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, syscall.ECONNREFUSED) ||
+		errors.Is(err, syscall.ENETUNREACH) ||
+		errors.Is(err, syscall.EHOSTUNREACH) {
+		return true
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return true
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	for _, token := range []string{
+		"no such host",
+		"network is unreachable",
+		"connection refused",
+		"i/o timeout",
+		"tls handshake timeout",
+		"connection reset by peer",
+	} {
+		if strings.Contains(msg, token) {
+			return true
+		}
+	}
+	return false
+}
+
+// recordWalkFailureHealth tracks consecutive network-layer failures during an
+// active walk and buffers them so an offline storm does not penalize healthy
+// sites. Outside a walk (or for non-network failures) it records immediately.
+func (a *app) recordWalkFailureHealth(item library.Item, cause error) {
+	if a.title == nil || cause == nil || errors.Is(cause, context.Canceled) {
+		return
+	}
+	if _, needAuth := pan.AuthRequiredProvider(cause); needAuth {
+		return
+	}
+	if !a.routeWalk.on {
+		a.notePlaybackFailureHealth(item, cause)
+		return
+	}
+	if isLikelyNetworkError(cause) {
+		a.routeWalk.consecutiveNetErrors++
+		a.routeWalk.pendingHealth = append(a.routeWalk.pendingHealth, item)
+		if a.routeWalk.consecutiveNetErrors >= offlineErrorStreakLimit {
+			a.routeWalk.offlineAborted = true
+			a.routeWalk.pendingHealth = nil
+		}
+		return
+	}
+	a.routeWalk.consecutiveNetErrors = 0
+	a.notePlaybackFailureHealth(item, cause)
+}
+
+func (a *app) flushWalkPendingHealth() {
+	if a.routeWalk.offlineAborted || len(a.routeWalk.pendingHealth) == 0 {
+		a.routeWalk.pendingHealth = nil
+		return
+	}
+	items := a.routeWalk.pendingHealth
+	a.routeWalk.pendingHealth = nil
+	if a.title == nil {
+		return
+	}
+	for _, item := range items {
+		a.recordSitePlaybackFailure(entryKey(item.Entry), a.title.name, time.Now())
+	}
+}
+
+func (a *app) notePlaybackFailureHealth(item library.Item, cause error) {
+	if a.title == nil || cause == nil || errors.Is(cause, context.Canceled) || a.routeWalk.offlineAborted {
+		return
+	}
+	if _, needAuth := pan.AuthRequiredProvider(cause); needAuth {
+		return
+	}
+	a.recordSitePlaybackFailure(entryKey(item.Entry), a.title.name, time.Now())
+}
+
+// peekNextWalkTarget returns the label of the next matching alternate line or
+// source without mutating walk state, used before showing a countdown prompt.
+func (a *app) peekNextWalkTarget(failedLine string, episode catalog.Episode) (label string, ok bool) {
+	t := a.title
+	if t == nil {
+		return "", false
+	}
+	current := t.line
+	if t.detail != nil {
+		for i, src := range t.detail.Sources {
+			if src.Name == failedLine {
+				current = i
+				break
+			}
+		}
+	}
+	savedWalk := a.routeWalk
+	tried := map[string]struct{}{routeTryKey(t.item, failedLine): {}, routeSourceKey(t.item): {}}
+	a.routeWalk.tried = tried
+	a.routeWalk.hops = 0
+	a.routeWalk.maxHops = midFailoverMaxWalkHops
+	defer func() { a.routeWalk = savedWalk }()
+
+	if line, _, found := a.nextWalkLine(t.item, t.detail, current, episode); found {
+		name := strings.TrimSpace(t.detail.Sources[line].Name)
+		if name == "" {
+			name = fmt.Sprintf("线路 %d", line+1)
+		}
+		return name, true
+	}
+	if item, found := a.nextWalkSource(); found {
+		lbl := strings.TrimSpace(item.Entry.Label())
+		if lbl == "" {
+			lbl = "备用来源"
+		}
+		return lbl, true
+	}
+	return "", false
 }
 
 // advanceRouteWalk starts the next matching line or source.
@@ -193,23 +382,38 @@ func (a *app) nextWalkLine(item library.Item, detail *catalog.Detail, current in
 }
 
 func (a *app) nextWalkSource() (library.Item, bool) {
-	if a.title == nil || a.routeWalk.hops >= routeWalkMax {
+	if a.title == nil || a.routeWalk.hops >= a.routeWalk.hopLimit() {
 		return library.Item{}, false
 	}
-	for _, item := range a.candidates() {
+	candidates := a.candidates()
+	now := time.Now()
+	eligible := func(item library.Item) bool {
 		if a.title.isCurrent(item) {
-			continue
+			return false
 		}
 		if _, seen := a.routeWalk.tried[routeSourceKey(item)]; seen {
-			continue
+			return false
 		}
 		if a.title.failed[itemKey(item)] != "" {
-			continue
+			return false
 		}
 		if item.Entry.Config == nil && item.Entry.Site.API == "" && item.Video.ID == "" {
+			return false
+		}
+		return true
+	}
+	// First pass: skip sources currently in playback/site cool-down.
+	for _, item := range candidates {
+		if !eligible(item) || a.isSitePlayCooling(entryKey(item.Entry), now) {
 			continue
 		}
 		return item, true
+	}
+	// Second pass: fall back to cooling sources if nothing else remains.
+	for _, item := range candidates {
+		if eligible(item) {
+			return item, true
+		}
 	}
 	return library.Item{}, false
 }
@@ -289,15 +493,24 @@ func (a *app) hopOrFail(line string, episode catalog.Episode, at time.Duration, 
 	if a.advanceRouteWalk(line, episode, at, cause) {
 		return true
 	}
+	offlineAborted := a.routeWalk.offlineAborted
+	hops := a.routeWalk.hops
+	expired := a.routeWalk.expired(time.Now())
+	a.flushWalkPendingHealth()
 	if shown == nil {
 		shown = cause
 	}
-	if errors.Is(cause, context.DeadlineExceeded) && a.routeWalk.expired(time.Now()) {
-		shown = errRouteWalkTimeout
+	if offlineAborted && shown != nil {
+		shown = fmt.Errorf("网络可能异常，已停止自动换源，%w", shown)
+	} else {
+		if errors.Is(cause, context.DeadlineExceeded) && expired {
+			shown = errRouteWalkTimeout
+		}
+		if hops > 0 && shown != nil {
+			shown = fmt.Errorf("已自动换过 %d 条线路，%w", hops, shown)
+		}
 	}
-	if a.routeWalk.hops > 0 && shown != nil {
-		shown = fmt.Errorf("已自动换过 %d 条线路，%w", a.routeWalk.hops, shown)
-	}
+	a.clearFailoverUndo()
 	a.playFailure = &episodeFailure{line: line, episode: episode, at: at, err: shown, retried: retried}
 	a.stopRouteWalk()
 	if a.player != nil {
