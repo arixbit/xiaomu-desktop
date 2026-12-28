@@ -41,6 +41,76 @@ func TestDirectEpisodeIDParsing(t *testing.T) {
 	}
 }
 
+func TestDirectMovieMissingFromFullTitle(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch kw := r.URL.Query().Get("kw"); kw {
+		case "示例电影新篇":
+			io.WriteString(w, `{"data":{"longData":{"rows":[
+				{"titleTxt":"《示例电影新篇》专访","cat_name":"电影","playlinks":{"youku":"https://example.com/video?vid=X123456"}}
+			]}}}`)
+		case "示例电影":
+			io.WriteString(w, `{"data":{"longData":{"rows":[
+				{"titleTxt":"示例电影旧篇","cat_name":"电影","playlinks":{"qq":"https://example.com/x/page/a00112233aa.html"}},
+				{"titleTxt":"示例电影新篇","cat_name":"电影","en_id":"movie1","year":2026,
+				 "playlinks":{"qq":"https://example.com/x/page/a00112233bc.html","imgo":"https://example.com/b/123456/654321.html"}},
+				{"titleTxt":"《示例电影新篇》专访","cat_name":"电影","playlinks":{"youku":"https://example.com/video?vid=X123456"}}
+			]}}}`)
+		default:
+			t.Errorf("unexpected query %q", kw)
+		}
+	}))
+	defer server.Close()
+	p := &directProvider{http: server.Client(), endpoints: directEndpoints{so360: server.URL}}
+	episodes, err := p.Search(t.Context(), "示例电影新篇", "")
+	if err != nil || len(episodes) != 3 || episodes[0].ID != "qq:a00112233bc" || episodes[0].Name != "【腾讯】 正片" ||
+		episodes[1].ID != "imgo:123456:654321" || episodes[2].ID != "youku:X123456" {
+		t.Fatalf("movie results = %+v, err=%v", episodes, err)
+	}
+}
+
+func TestDirectMovieRelatedTitles(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("kw") != "示例电影" {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		io.WriteString(w, `{"data":{"longData":{"rows":[
+			{"titleTxt":"《示例电影》独家幕后记录","cat_name":"电影","playlinks":{"youku":"https://example.com/video?vid=X123456"}},
+			{"titleTxt":"星映话·《示例电影》专访","cat_name":"电影","playlinks":{"youku":"https://example.com/video?vid=X123457"}},
+			{"titleTxt":"《示例电影》深度解读","cat_name":"电影","playlinks":{"youku":"https://example.com/video?vid=X123458"}}
+		]}}}`)
+	}))
+	defer server.Close()
+	p := &directProvider{http: server.Client(), endpoints: directEndpoints{so360: server.URL}}
+	episodes, err := p.Search(t.Context(), "示例电影", "")
+	if err != nil || len(episodes) != 3 {
+		t.Fatalf("related movies = %+v, err=%v", episodes, err)
+	}
+	for _, ep := range episodes {
+		if ep.Name != "【优酷】 相关视频" {
+			t.Errorf("related title labeled as feature: %+v", ep)
+		}
+	}
+}
+
+func TestDirectMovieExactSkipsRetry(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if kw := r.URL.Query().Get("kw"); kw != "示例电影" {
+			t.Errorf("unexpected extra search %q", kw)
+		}
+		io.WriteString(w, `{"data":{"longData":{"rows":[
+			{"titleTxt":"《示例电影》专访","cat_name":"电影","playlinks":{"youku":"https://example.com/video?vid=X123456"}},
+			{"titleTxt":"《示例电影》","cat_name":"电影","playlinks":{"qq":"https://example.com/x/page/a00112233bc.html"}}
+		]}}}`)
+	}))
+	defer server.Close()
+	p := &directProvider{http: server.Client(), endpoints: directEndpoints{so360: server.URL}}
+	episodes, err := p.Search(t.Context(), "示例电影", "")
+	if err != nil || len(episodes) != 2 || episodes[0].Name != "【腾讯】 正片" || episodes[1].Name != "【优酷】 相关视频" {
+		t.Fatalf("exact movie = %+v, err=%v", episodes, err)
+	}
+}
+
 func TestDirectProviderSearchAndCommentsOffline(t *testing.T) {
 	var iqiyiCompressed bytes.Buffer
 	zw := zlib.NewWriter(&iqiyiCompressed)
