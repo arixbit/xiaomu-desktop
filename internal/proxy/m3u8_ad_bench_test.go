@@ -77,6 +77,7 @@ func BenchmarkAdFilter2400Scaling(b *testing.B) {
 
 func TestAdFilterLatencyPercentiles(t *testing.T) {
 	policy := AdPolicy{Enabled: true, SiteID: "site:bench", Version: 1}
+	now := adLatencyClock(t)
 	measure := func(label string, segCount int, multiHit bool, wantStatus AdStatus) (p50, p95 time.Duration, allocs float64) {
 		raw := buildSyntheticVOD(segCount, multiHit)
 		// Warmup
@@ -89,9 +90,9 @@ func TestAdFilterLatencyPercentiles(t *testing.T) {
 		const samples = 1000
 		durs := make([]time.Duration, samples)
 		for i := 0; i < samples; i++ {
-			start := time.Now()
+			start := now()
 			_, plan := FilterVODPlaylist(raw, testAdBaseURL, "perf", policy)
-			durs[i] = time.Since(start)
+			durs[i] = now() - start
 			if plan.Status != wantStatus {
 				t.Fatalf("%s sample %d status=%s reason=%s", label, i, plan.Status, plan.BypassReason)
 			}
