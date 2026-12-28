@@ -315,6 +315,7 @@ func (a *app) close() {
 	_ = a.siteHealth.flush()
 	a.closeSite()
 	a.closeOpenList()
+	a.cancelPendingAdRestore()
 	a.clearTitle()
 	a.closeCurrentPlayer()
 	a.syncNowPlaying()

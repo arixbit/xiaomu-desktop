@@ -994,18 +994,27 @@ func selectPlaybackStream(play catalog.Playback) (catalog.Stream, int, bool) {
 // An open episode panel stays in place across line and source changes,
 // including in compact windows and fullscreen.
 func (a *app) openEpisodeMedia(play catalog.Playback) bool {
+	var entry library.Entry
+	if a.title != nil {
+		entry = a.title.item.Entry
+	}
+	return a.openEpisodeMediaForEntry(play, entry)
+}
+
+func (a *app) openEpisodeMediaForEntry(play catalog.Playback, entry library.Entry) bool {
 	replacing := a.player != nil
 	open, touched := a.panelOpen, a.panelTouched
 	skipOpen, wasShown := a.panelSkipOpen, a.panelWasShown
 	closeRecoveryPanel := a.failureUI.panelFromRecovery
+	opts := a.episodeAdOptionsForEntry(entry)
 	if stream, idx, ok := selectPlaybackStream(play); ok {
-		if !a.openPlaybackStream(stream, replacing) {
+		if !a.openPlaybackStreamWithOptions(stream, replacing, opts) {
 			return false
 		}
 		a.playingStreams = append([]catalog.Stream(nil), play.Streams...)
 		a.playingStreamIdx = idx
 	} else {
-		if !a.openPlaybackURL(play.URL, play.Headers, replacing) {
+		if !a.openPlaybackURLWithOptions(play.URL, play.Headers, replacing, opts) {
 			return false
 		}
 	}
@@ -1024,7 +1033,8 @@ func (a *app) openEpisodeMedia(play catalog.Playback) bool {
 
 func (a *app) notePlayingEpisode(line string, episode catalog.Episode, at time.Duration) *episodeOpening {
 	t := a.title
-	a.playingSource, a.playingEpisode, a.resumeAt = line, episode.Name, at
+	a.playingSource, a.playingEpisode = line, episode.Name
+	a.stageEpisodeResume(at)
 	a.syncMidRecoveryEpisode(episode)
 	opening := a.beginEpisodeOpening("", line, episode.Name)
 	opening.player = a.player

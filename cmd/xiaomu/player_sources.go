@@ -504,7 +504,7 @@ func (a *app) playPanelEpisodeInternal(line int, episode catalog.Episode, at tim
 				return
 			}
 			a.flushHistory()
-			if !a.openEpisodeMedia(play) {
+			if !a.openEpisodeMediaForEntry(play, choice.item.Entry) {
 				fail(errors.New(a.status), a.status)
 				return
 			}

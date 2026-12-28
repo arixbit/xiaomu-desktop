@@ -296,7 +296,10 @@ func (a *app) skipUndoPill(c *ui.Context, p mediaPlayer, showControls bool) {
 			if btn.Clicked() {
 				a.skipUndo = skipUndoState{}
 				a.resumeAt, a.resumeIssued = 0, false
+				a.adFilter.hasResumeOrig = false
+				a.adFilter.resumeTargetOrig = 0
 				p.Seek(0)
+				a.noteAdPlayerSeek(0, a.adNow(c.Now()))
 				a.syncNowPlayingState()
 				a.showPlayerOSD("已回到片头")
 			}
@@ -404,7 +407,7 @@ func (a *app) failoverUndoPill(c *ui.Context, p mediaPlayer, top float32) {
 					origin := u.origin
 					pos := origin.at
 					if p != nil && p.Position() > 0 {
-						pos = p.Position()
+						pos = a.playbackToOrigForPlayer(p, p.Position())
 					}
 					a.clearFailoverUndo()
 					a.revertToFailoverOrigin(origin, pos)
@@ -430,7 +433,7 @@ func (a *app) upNextTarget(p mediaPlayer) (nextName string, playNext func(), rem
 		p == nil || !p.Ready() || !p.Playing() || p.Buffering() || p.Err() != nil {
 		return "", nil, 0, false
 	}
-	dur := p.Duration()
+	dur := a.playbackContentDuration(p.Duration())
 	if dur <= 15*time.Second {
 		return "", nil, 0, false
 	}
@@ -440,7 +443,7 @@ func (a *app) upNextTarget(p mediaPlayer) (nextName string, playNext func(), rem
 			endTarget = dur - time.Duration(rule.Ending)*time.Second
 		}
 	}
-	rem := endTarget - p.Position()
+	rem := endTarget - a.playbackToContent(p.Position())
 	if rem <= 0 || rem > upNextWindow {
 		return "", nil, 0, false
 	}

@@ -147,13 +147,18 @@ type seriesSkipPlayback struct {
 
 func (a *app) applyOpeningSkip(p mediaPlayer) {
 	key, _ := a.activeSkipKey()
-	if key == "" || a.running(jobPlay) {
+	if key == "" || a.running(jobPlay) || a.adFilter.hasPendingOrig {
 		return
 	}
 	if a.skipPlayback.player != p {
 		a.skipPlayback = seriesSkipPlayback{player: p}
 	}
-	if a.skipPlayback.openingHandled || p.Duration() <= 0 {
+	if a.adFilter.suppressOpeningSkip {
+		a.skipPlayback.openingHandled = true
+		return
+	}
+	contentDur := a.playbackContentDuration(p.Duration())
+	if a.skipPlayback.openingHandled || contentDur <= 0 {
 		return
 	}
 	rule := a.seriesSkips.get(key)
@@ -161,8 +166,10 @@ func (a *app) applyOpeningSkip(p mediaPlayer) {
 		return
 	}
 	a.skipPlayback.openingHandled = true
-	if target := rule.openingTarget(p.Position(), a.resumeAt, p.Duration()); target > 0 {
-		a.resumeAt, a.resumeIssued = target, false
+	posContent := a.playbackToContent(p.Position())
+	resumeContent := a.playbackToContent(a.resumeAt)
+	if target := rule.openingTarget(posContent, resumeContent, contentDur); target > 0 {
+		a.resumeAt, a.resumeIssued = a.contentToPlayback(target), false
 		a.showSkipUndo(target)
 	}
 }
@@ -170,13 +177,15 @@ func (a *app) applyOpeningSkip(p mediaPlayer) {
 func (a *app) skipEndingReady(p mediaPlayer) bool {
 	key, _ := a.activeSkipKey()
 	return key != "" && p.Ready() && p.Playing() && !p.Buffering() && p.Err() == nil &&
-		a.resumeAt == 0 && a.seriesSkips.get(key).inEnding(p.Position(), p.Duration())
+		a.resumeAt == 0 && !a.adFilter.hasPendingOrig &&
+		a.seriesSkips.get(key).inEnding(a.playbackToContent(p.Position()), a.playbackContentDuration(p.Duration()))
 }
 
 // Skipping the credits completes this episode even if the next episode's
 // resolution fails. Resuming later must then select the following episode.
 func (a *app) recordEpisodeCompletion(p mediaPlayer) {
-	if !a.hasEpisodes() || p.Duration() <= 0 {
+	origDur := a.playbackOrigDuration(p.Duration())
+	if !a.hasEpisodes() || origDur <= 0 {
 		return
 	}
 	t := a.title
@@ -185,7 +194,7 @@ func (a *app) recordEpisodeCompletion(p mediaPlayer) {
 		Name: t.name, Pic: t.detail.Pic, ConfigURL: configURL(t.item.Entry),
 		EntryKey: entryKey(t.item.Entry), SiteKey: t.item.Entry.Site.Key, Kind: historyKindSite, Origin: t.item.Entry.Label(),
 		VideoID: string(t.item.Video.ID), Line: a.playingSource, Episode: a.playingEpisode,
-		Position: p.Duration().Seconds(), Duration: p.Duration().Seconds(), Updated: now,
+		Position: origDur.Seconds(), Duration: origDur.Seconds(), Updated: now,
 	})
 	a.history.noted = now
 	a.flushHistory()
@@ -414,7 +423,7 @@ func (a *app) panelSeriesSkipsInline(c *ui.Context, panelContentH float32) {
 							}
 						}
 						if skipStampButton(c, "skip-mark-intro", "片头到这", "将当前播放位置设为跳过片头时长", !canStamp, medium, compact).Clicked() {
-							pos := min(int(math.Round(a.player.Position().Seconds())), maxSeriesSkipSeconds)
+							pos := min(int(math.Round(a.playbackToContent(a.player.Position()).Seconds())), maxSeriesSkipSeconds)
 							if pos > 0 {
 								rule.Opening, rule.Enabled, changed, stampedOpening = pos, true, true, true
 								a.showPlayerOSD(fmt.Sprintf("已设片头 %d 秒", pos))
@@ -430,7 +439,8 @@ func (a *app) panelSeriesSkipsInline(c *ui.Context, panelContentH float32) {
 							}
 						}
 						if skipStampButton(c, "skip-mark-outro", "片尾从这", "将当前位置到片尾的剩余时长设为跳过片尾", !canStamp, medium, compact).Clicked() {
-							rem := min(int(math.Round((dur - a.player.Position()).Seconds())), maxSeriesSkipSeconds)
+							contentDur := a.playbackContentDuration(dur)
+							rem := min(int(math.Round((contentDur - a.playbackToContent(a.player.Position())).Seconds())), maxSeriesSkipSeconds)
 							if rem > 0 {
 								rule.Ending, rule.Enabled, changed = rem, true, true
 								a.showPlayerOSD(fmt.Sprintf("已设片尾 %d 秒", rem))
