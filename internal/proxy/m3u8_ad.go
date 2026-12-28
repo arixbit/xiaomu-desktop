@@ -338,7 +338,6 @@ type adSegment struct {
 	dir              string
 	file             string
 	rawQuery         string
-	pathTemplate     string
 	hasStrongAdDir   bool
 	dur              time.Duration
 	start            time.Duration
@@ -607,8 +606,9 @@ func parseHLSForAdFilter(body, baseURL string, resolveMeta bool) parsedPlaylist 
 		baseDirPrefix      string
 		baseDirHasStrongAd bool
 	)
+	// Verification also records every segment to check URI order and seams.
+	p.segments = make([]adSegment, 0, lineCount/2)
 	if resolveMeta {
-		p.segments = make([]adSegment, 0, lineCount/2)
 		if strings.TrimSpace(baseURL) != "" {
 			if bu, err := url.Parse(strings.TrimSpace(baseURL)); err == nil {
 				baseParsed = bu
@@ -1116,7 +1116,6 @@ func populateSegmentMeta(seg *adSegment, baseURL string, baseParsed *url.URL, ba
 		seg.file = rawURI
 		seg.rawQuery = ""
 		seg.hasStrongAdDir = baseDirHasStrongAd
-		seg.pathTemplate = normalizePathTemplate(seg.urlPath)
 		return
 	}
 	if baseParsed != nil && baseParsed.Scheme != "" && baseParsed.Host != "" &&
@@ -1159,7 +1158,6 @@ func finishSegmentPathMeta(seg *adSegment) {
 	seg.dir = path.Dir(p)
 	seg.file = path.Base(p)
 	seg.hasStrongAdDir = dirHasStrongAdToken(seg.dir)
-	seg.pathTemplate = normalizePathTemplate(p)
 }
 
 func dirHasStrongAdToken(dir string) bool {
@@ -1283,7 +1281,10 @@ func buildRepeatKey(segs []adSegment) string {
 		return ""
 	}
 	var b strings.Builder
-	for i, s := range segs {
+	var digits [20]byte
+	b.Grow(len(segs) * 48)
+	for i := range segs {
+		s := &segs[i]
 		if i > 0 {
 			b.WriteByte('\n')
 		}
@@ -1291,7 +1292,7 @@ func buildRepeatKey(segs []adSegment) string {
 		b.WriteByte(0)
 		b.WriteString(s.urlPath)
 		b.WriteByte(0)
-		b.WriteString(strconv.FormatInt(int64(s.dur), 10))
+		b.Write(strconv.AppendInt(digits[:0], int64(s.dur), 10))
 	}
 	return b.String()
 }
@@ -1355,7 +1356,7 @@ func isUniformMultiCDN(segs []adSegment) bool {
 		if _, ok := majorHosts[h]; !ok {
 			continue
 		}
-		tpl := segs[i].pathTemplate
+		tpl := normalizePathTemplate(segs[i].urlPath)
 		st := byTpl[tpl]
 		if st == nil {
 			st = &tplState{
@@ -1380,6 +1381,16 @@ func isUniformMultiCDN(segs []adSegment) bool {
 }
 
 func queryDeterminesIdentity(segs []adSegment) bool {
+	hasQuery := false
+	for i := range segs {
+		if segs[i].rawQuery != "" {
+			hasQuery = true
+			break
+		}
+	}
+	if !hasQuery {
+		return false
+	}
 	type hpKey struct {
 		host string
 		path string
