@@ -460,7 +460,6 @@ func (a *app) applyConfigFull(raw string, doc *config.Config, restoring, refresh
 	}
 	if !restoring {
 		a.clearSiteHealth()
-		a.showFailedSites = false
 	}
 	a.applyLibraryConfigMode(raw, doc, nil, nil, nil, keepRoute)
 	if !restoring {
@@ -530,7 +529,6 @@ func (a *app) removeConfig() {
 	a.closeSite()
 	a.clearTitle()
 	a.clearSiteHealth()
-	a.showFailedSites = false
 	a.resetLibrary(nil)
 	a.browser.configURL = ""
 	if a.live.url == "" {
@@ -582,7 +580,7 @@ func (a *app) openSite(entry library.Entry) {
 			}
 		}}, nil
 	}, func(err error) {
-		a.markSiteFailed(entry.Key())
+		a.markSiteFailedWithReason(entry.Key(), siteHealthReasonOpen)
 		msg := jobError("打开站点", err)
 		b.siteErr = msg
 		a.status = msg

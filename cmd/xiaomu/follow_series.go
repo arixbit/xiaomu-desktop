@@ -449,12 +449,13 @@ func (a *app) openFollowing(e favoriteEntry) {
 			return jobResult{}, fmt.Errorf("暂时没有可播放的分集")
 		}
 		from := detail.Sources[line].Name
+		fromEp := episode
 		play, line, episode, exhausted, err := resolvePlayableLine(ctx, session, resolve.Resolver{Sniff: sniff, Parsers: entryParsers(item.Entry)}, detail, line, episode)
 		if err != nil {
 			session.Close()
 			return jobResult{}, err
 		}
-		t := &titlePage{name: e.Name, pic: e.Pic, item: item, session: session, detail: &detail, line: line, routeNote: noteSwitchedLine(detail, from, line), routeExhausted: exhausted}
+		t := &titlePage{name: e.Name, pic: e.Pic, item: item, session: session, detail: &detail, line: line, routeNote: noteSwitchedLine(detail, from, line), routeExhausted: exhausted, routeOriginLine: from, routeOriginEpisode: fromEp}
 		return a.savedEpisodeResult(t, play, episode, at, deadline), nil
 	}, nil)
 }

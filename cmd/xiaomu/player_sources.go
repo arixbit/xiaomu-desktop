@@ -26,10 +26,28 @@ func (a *app) savedEpisodeResult(t *titlePage, play catalog.Playback, episode ca
 		}
 		note := t.routeNote
 		exhausted := t.routeExhausted
+		originLine := t.routeOriginLine
+		originEp := t.routeOriginEpisode
 		t.routeNote, t.routeExhausted = "", nil
-		a.armRouteWalk(t.item, lineName, episode, at, exhausted, deadline)
+		t.routeOriginLine, t.routeOriginEpisode = "", catalog.Episode{}
+		if originLine == "" {
+			originLine = lineName
+		}
+		if originEp.Name == "" && originEp.ID == "" {
+			originEp = episode
+		}
+		origin := failoverOrigin{title: t, item: t.item, line: originLine, episode: originEp, at: at}
+		a.armRouteWalk(t.item, lineName, episode, at, exhausted, deadline, origin)
 		if opening := a.startEpisode(play, lineName, episode, at); note != "" && opening != nil {
 			opening.confirmation = note
+			opening.autoFailover = true
+			opening.failoverOrigin = origin
+			multi := t.detail != nil && len(t.detail.Sources) > 1
+			if switched := formatRouteLabel(t.item.Entry, lineName, multi); switched != "" {
+				opening.failoverLabel = "已自动换到 " + switched
+			} else {
+				opening.failoverLabel = note
+			}
 		}
 		if a.player == nil && a.route() != routeDetail && !(a.routeWalk.on && a.running(jobPlay)) {
 			a.clearTitle()
@@ -46,13 +64,16 @@ func (a *app) savedEpisodeResult(t *titlePage, play catalog.Playback, episode ca
 // currently on screen. The resolver uses its job generation, and startup
 // uses the identity of the newly adopted player.
 type episodeOpening struct {
-	title        *titlePage
-	sourceLabel  string
-	line         string
-	episode      string
-	jobGen       uint64
-	player       mediaPlayer
-	confirmation string
+	title          *titlePage
+	sourceLabel    string
+	line           string
+	episode        string
+	jobGen         uint64
+	player         mediaPlayer
+	confirmation   string
+	autoFailover   bool
+	failoverLabel  string
+	failoverOrigin failoverOrigin
 }
 
 func (a *app) beginEpisodeOpening(sourceLabel, line, episode string) *episodeOpening {
@@ -105,6 +126,10 @@ func (a *app) finishEpisodeOpening(p mediaPlayer) {
 		return
 	}
 	a.episodeOpening = nil
+	if opening.autoFailover && opening.failoverLabel != "" {
+		a.showFailoverUndo(opening.failoverLabel, opening.failoverOrigin)
+		return
+	}
 	a.showPlayerOSD(opening.confirmation)
 }
 
@@ -155,8 +180,98 @@ func (a *app) singleMovieMatch(currentLine int, requested catalog.Episode, targe
 }
 
 func (a *app) switchSource(item library.Item) {
+	a.cancelMidPlaybackPending()
+	a.clearFailoverUndo()
 	a.stopRouteWalk()
 	a.switchSourceInternal(item, false)
+}
+
+func (a *app) revertToFailoverOrigin(origin failoverOrigin, pos time.Duration) {
+	t := a.title
+	if t == nil || origin.title != t {
+		return
+	}
+	a.cancelMidPlaybackPending()
+	a.clearFailoverUndo()
+	a.stopRouteWalk()
+	a.midRecovery.suppressed = true
+	if t.isCurrent(origin.item) || (origin.item.Entry.Config == nil && origin.item.Entry.Site.API == "") {
+		a.playEpisodeAt(origin.line, origin.episode, pos)
+	} else {
+		a.switchToSpecificRoute(origin.item, origin.line, origin.episode, pos)
+	}
+	a.showPlayerOSD("已切回原线路")
+}
+
+func (a *app) switchToSpecificRoute(item library.Item, lineName string, episode catalog.Episode, at time.Duration) {
+	t := a.title
+	if t == nil {
+		return
+	}
+	a.cancelJob(jobPlay)
+	a.clearPanelChoice()
+	a.cancelJob(jobTitle)
+	choice := &playerSourceChoice{item: item, message: "正在切回原来源…"}
+	a.panelChoice = choice
+	opening := a.beginEpisodeOpening(item.Entry.Label(), "", "")
+	assets := strings.TrimSpace(a.browser.assets)
+	a.run(jobPlay, "读取来源", func(ctx context.Context) (jobResult, error) {
+		session, detail, err := openItem(ctx, item, assets)
+		if err != nil {
+			return jobResult{}, err
+		}
+		return jobResult{discard: session.Close, apply: func() {
+			if a.title != t || a.panelChoice != choice {
+				session.Close()
+				return
+			}
+			a.episodeOpening = nil
+			choice.session, choice.detail = session, &detail
+			choice.failed = false
+			if len(detail.Sources) == 0 {
+				choice.failed = true
+				choice.message = "原来源已没有可播放线路"
+				a.showPlayerOSD("切回原来源失败")
+				return
+			}
+			lineIdx := 0
+			for i, src := range detail.Sources {
+				if src.Name == lineName {
+					lineIdx = i
+					break
+				}
+			}
+			a.panelSource = lineIdx
+			only := catalog.Detail{Sources: detail.Sources[lineIdx : lineIdx+1]}
+			if _, ep, ok := matchEpisode(only, episode.Name, -1); ok {
+				a.playPanelEpisodeInternal(lineIdx, ep, at, false)
+				return
+			}
+			curLine := t.line
+			if singleEp, ok := a.singleMovieMatch(curLine, episode, detail.Sources[lineIdx]); ok {
+				a.playPanelEpisodeInternal(lineIdx, singleEp, at, false)
+				return
+			}
+			for _, candidate := range detail.Sources[lineIdx].Episodes {
+				if candidate.ID == episode.ID && episode.ID != "" {
+					a.playPanelEpisodeInternal(lineIdx, candidate, at, false)
+					return
+				}
+			}
+			choice.message = "请选择要播放的分集"
+			a.showPlayerOSD("未匹配原分集，请在右侧选集")
+		}}, nil
+	}, func(err error) {
+		if a.panelChoice != choice {
+			return
+		}
+		a.episodeOpening = nil
+		choice.failed = true
+		choice.message = jobError("读取来源", err)
+		a.status = ""
+		a.showPlayerOSD("切回原来源失败")
+	})
+	opening.jobGen = a.jobGen(jobPlay)
 }
 
 func (a *app) switchSourceInternal(item library.Item, isRetry bool) {
@@ -265,6 +380,7 @@ func (a *app) switchSourceInternal(item library.Item, isRetry bool) {
 		a.failureUI.copied = false
 		a.failureUI.copyFailed = false
 		_ = a.sourceMemory.record(t.name, item, "", 0, false, time.Now())
+		a.recordWalkFailureHealth(item, err)
 		if a.continueRouteWalk(err) {
 			return
 		}
@@ -318,6 +434,8 @@ func (a *app) selectPanelLine(detail *catalog.Detail, line int) {
 }
 
 func (a *app) playPanelEpisode(line int, episode catalog.Episode, at time.Duration) {
+	a.cancelMidPlaybackPending()
+	a.clearFailoverUndo()
 	a.stopRouteWalk()
 	a.playPanelEpisodeInternal(line, episode, at, false)
 }
@@ -349,6 +467,7 @@ func (a *app) playPanelEpisodeInternal(line int, episode catalog.Episode, at tim
 		a.failureUI.copySeq++
 		a.failureUI.copied = false
 		a.failureUI.copyFailed = false
+		a.recordWalkFailureHealth(choice.item, cause)
 		if a.routeWalk.canAdvance(cause) {
 			a.routeWalk.tried[routeTryKey(choice.item, name)] = struct{}{}
 			if next, matched, ok := a.nextWalkLine(choice.item, choice.detail, line, episode); ok {
@@ -401,7 +520,14 @@ func (a *app) playPanelEpisodeInternal(line int, episode catalog.Episode, at tim
 			a.sourceAttempt.started = start
 			started := a.notePlayingEpisode(name, episode, at)
 			started.sourceLabel = opening.sourceLabel
-			if switched := formatRouteLabel(t.item.Entry, name, true); switched != "" {
+			if a.routeWalk.on && a.routeWalk.hops > 0 {
+				if switched := formatRouteLabel(t.item.Entry, name, true); switched != "" {
+					started.autoFailover = true
+					started.failoverLabel = "已自动换到 " + switched
+					started.failoverOrigin = a.routeWalk.origin
+					started.confirmation = started.failoverLabel
+				}
+			} else if switched := formatRouteLabel(t.item.Entry, name, true); switched != "" {
 				started.confirmation = "已切换：" + switched
 			}
 		}}, nil

@@ -40,6 +40,7 @@ type playerPreferences struct {
 	TMDBToken string              `json:"tmdb_token,omitempty"`
 
 	DisableAutoLocalPoster bool `json:"disable_auto_local_poster,omitempty"`
+	DisableAutoFailover    bool `json:"disable_auto_failover,omitempty"`
 	SidebarCollapsed       bool `json:"sidebar_collapsed,omitempty"`
 }
 
@@ -98,7 +99,9 @@ func (a *app) restorePreferences() {
 
 func (a *app) ensurePreferences() {
 	if a.preferences.Rate == 0 {
+		disableFailover := a.preferences.DisableAutoFailover
 		a.preferences = defaultPlayerPreferences()
+		a.preferences.DisableAutoFailover = disableFailover
 	}
 	a.preferences.Danmaku = a.preferences.Danmaku.normalized()
 	a.preferences.Subtitle = a.preferences.Subtitle.normalized()
@@ -119,6 +122,10 @@ func (a *app) savePreferences() error {
 		}
 	}
 	return nil
+}
+
+func (a *app) autoFailoverEnabled() bool {
+	return !a.preferences.DisableAutoFailover
 }
 
 func (a *app) applyPlayerPreferences(p mediaPlayer) {

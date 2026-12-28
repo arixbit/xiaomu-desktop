@@ -60,7 +60,6 @@ func (a *app) activateSourceProfile(live bool, profile sourceProfile) {
 			}
 			a.browser.assets = profile.Assets
 			a.clearSiteHealth()
-			a.showFailedSites = false
 			if a.sourcesSiteFilter == 3 {
 				a.sourcesSiteFilter = 0
 			}

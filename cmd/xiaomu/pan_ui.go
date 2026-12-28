@@ -261,7 +261,7 @@ func (a *app) panSiteEntries() []library.Entry {
 			if seen[key] {
 				continue
 			}
-			if !a.showFailedSites && a.isSiteFailed(key) {
+			if a.isSiteFailed(key) {
 				continue
 			}
 			seen[key] = true

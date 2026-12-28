@@ -237,6 +237,9 @@ func (a *app) recordSourceAttempt(success bool, now time.Time) {
 	}
 	// Best effort, like interface timing: storage errors never interrupt video.
 	_ = a.sourceMemory.record(s.title.name, s.item, s.line, now.Sub(s.started), success, now)
+	if success {
+		a.markSiteHealthy(entryKey(s.item.Entry))
+	}
 }
 
 func (a *app) failSourceAttempt() {

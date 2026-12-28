@@ -689,7 +689,7 @@ func (a *app) appendLibraryEvent(s *libraryScan, event library.Event, reserve in
 	if s.query == "" {
 		if event.Duration > 0 {
 			if event.Err != nil || result.Target.Page <= 1 && len(result.Page.Videos) == 0 {
-				a.markSiteFailed(entryKey)
+				a.markSiteFailedWithReason(entryKey, siteHealthReasonHome)
 			} else if len(result.Page.Videos) > 0 {
 				a.markSiteHealthy(entryKey)
 			}

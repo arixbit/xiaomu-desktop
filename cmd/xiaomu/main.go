@@ -98,7 +98,6 @@ type app struct {
 	searchFocus       ui.Handle
 	latency           latencyStore
 	siteHealth        siteHealthStore
-	showFailedSites   bool
 	homeResumeIdx     int
 	homeResumeDir     int
 	homeResumeCheck   string
@@ -123,6 +122,7 @@ type app struct {
 	playbackWait      playbackWait
 	playbackStarted   bool
 	routeWalk         routeWalk
+	midRecovery       midPlaybackRecovery
 	playFailure       *episodeFailure
 	failureUI         playerFailureUIState
 	linkOpen          bool
@@ -137,10 +137,11 @@ type app struct {
 	dispatch        func(func())
 	availableUpdate string
 
-	toast     toastFeedback
-	armed     armedConfirmState
-	playerOSD playerOSDState
-	skipUndo  skipUndoState
+	toast        toastFeedback
+	armed        armedConfirmState
+	playerOSD    playerOSDState
+	skipUndo     skipUndoState
+	failoverUndo failoverUndoState
 
 	playingLive       bool
 	playingDirect     bool

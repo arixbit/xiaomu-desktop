@@ -292,7 +292,7 @@ func (a *app) startSourceSpeedTest() {
 					a.markSiteHealthy(key)
 					a.speedTest.okCount++
 				} else {
-					a.markSiteFailed(key)
+					a.markSiteFailedWithReason(key, siteHealthReasonSpeedTest)
 					a.speedTest.failCount++
 				}
 				a.speedTest.done++

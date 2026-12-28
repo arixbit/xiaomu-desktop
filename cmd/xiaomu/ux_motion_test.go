@@ -306,8 +306,9 @@ func TestDiscoverSiblingSubtitlesFindsMatchingTracks(t *testing.T) {
 func TestSiteHealthExpiresAfterTTL(t *testing.T) {
 	a := &app{}
 	key := "https://example.com/config\x00site1"
-	a.siteHealth.failed = map[string]time.Time{
-		key: time.Now().Add(-siteHealthTTL - time.Minute),
+	expired := time.Now().Add(-siteHealthTTL - time.Minute)
+	a.siteHealth.failed = map[string]siteHealthEntry{
+		key: {FailedAt: expired, CooldownUntil: expired.Add(siteHealthTTL), Streak: 1},
 	}
 	if a.isSiteFailed(key) {
 		t.Fatal("expired site failure should automatically recover")

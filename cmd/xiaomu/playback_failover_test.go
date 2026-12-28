@@ -282,7 +282,7 @@ func TestSavedEpisodeWalkSharesHopBudgetAcrossResolutionAndOpen(t *testing.T) {
 	if err != nil || len(exhausted) != routeWalkMax {
 		t.Fatalf("initial resolution exhausted=%v err=%v", exhausted, err)
 	}
-	a.armRouteWalk(a.title.item, lines[line].Name, episode, 0, exhausted, time.Now().Add(routeWalkLimit))
+	a.armRouteWalk(a.title.item, lines[line].Name, episode, 0, exhausted, time.Now().Add(routeWalkLimit), failoverOrigin{})
 	a.startEpisode(play, lines[line].Name, episode, 0)
 	if len(resolved) != routeWalkMax+1 || opened != 1 || a.playFailure == nil {
 		t.Fatalf("saved episode resolved routes=%v, media opens=%d, failure=%v", resolved, opened, a.playFailure)
@@ -339,7 +339,124 @@ func TestResumeWalksPastUnplayableLine(t *testing.T) {
 	}
 	tt := ui.NewTester(a.view, 1120, 760)
 	tt.Frame()
-	if !tt.HasText("已换到能播的线路：备用") {
-		t.Fatalf("missing switch confirmation: %v", tt.Texts())
+	if !tt.HasText("已自动换到 来源甲 · 备用") || !tt.HasText("撤回原源") {
+		t.Fatalf("missing switch undo pill: %v", tt.Texts())
+	}
+}
+
+func TestPrevNextEpisodeButtonsWalkOnStartupFailure(t *testing.T) {
+	a := newPlayerTestApp(t)
+	a.title.detail.Sources = append(a.title.detail.Sources, catalog.Source{
+		Name: "备用",
+		Episodes: []catalog.Episode{
+			{Name: "01", ID: "https://example.com/1.mp4"},
+			{Name: "02", ID: "https://example.com/2.mp4"},
+		},
+	})
+	var requests []string
+	a.title.session = &recoverySession{play: func(_ context.Context, line string, e catalog.Episode) (catalog.Playback, error) {
+		requests = append(requests, line+"/"+e.Name)
+		if line == "线路" {
+			return catalog.Playback{}, errors.New("主线失效")
+		}
+		return catalog.Playback{URL: e.ID}, nil
+	}}
+	a.open = func(string) (*ui.VideoPlayer, error) { return ui.NewVideoPlayer(&timedVideo{}) }
+	tt := ui.NewTester(a.view, 1120, 760)
+	tt.Frame()
+	if err := tt.Click("下一集"); err != nil {
+		t.Fatal(err)
+	}
+	if a.playingSource != "备用" || a.playingEpisode != "02" || a.playFailure != nil {
+		t.Fatalf("next button did not walk: source=%s ep=%s failure=%v requests=%v", a.playingSource, a.playingEpisode, a.playFailure, requests)
+	}
+	if err := tt.Click("上一集"); err != nil {
+		t.Fatal(err)
+	}
+	if a.playingSource != "备用" || a.playingEpisode != "01" || a.playFailure != nil {
+		t.Fatalf("prev button failed: source=%s ep=%s failure=%v requests=%v", a.playingSource, a.playingEpisode, a.playFailure, requests)
+	}
+}
+
+func TestStartupAutoFailoverShowsUndoPillAndRevertsWithoutLoop(t *testing.T) {
+	a := newPlayerTestApp(t)
+	a.title.detail.Sources = append(a.title.detail.Sources, catalog.Source{
+		Name: "备用",
+		Episodes: []catalog.Episode{
+			{Name: "01", ID: "https://example.com/one.mp4"},
+			{Name: "02", ID: "https://example.com/two.mp4"},
+		},
+	})
+	var requests []string
+	a.title.session = &recoverySession{play: func(_ context.Context, line string, e catalog.Episode) (catalog.Playback, error) {
+		requests = append(requests, line+"/"+e.Name)
+		if line == "线路" && len(requests) == 1 {
+			return catalog.Playback{}, errors.New("首跳失败")
+		}
+		target := e.ID
+		if !strings.HasPrefix(target, "https://") {
+			target = "https://example.com/" + target + ".mp4"
+		}
+		return catalog.Playback{URL: target}, nil
+	}}
+	a.open = func(string) (*ui.VideoPlayer, error) { return ui.NewVideoPlayer(&stillVideo{}) }
+	a.playEpisodeWalking("线路", a.title.detail.Sources[0].Episodes[1], 15*time.Second)
+	tt := ui.NewTester(a.view, 1120, 760)
+	tt.Frame()
+	if !tt.HasText("撤回原源") || !tt.HasText("已自动换到 备用") {
+		t.Fatalf("undo pill missing: %v", tt.Texts())
+	}
+	if err := tt.Click("撤回原源"); err != nil {
+		t.Fatal(err)
+	}
+	if a.playingSource != "线路" || a.playingEpisode != "第2集" || !a.midRecovery.suppressed {
+		t.Fatalf("revert mismatch: source=%s ep=%s suppressed=%v", a.playingSource, a.playingEpisode, a.midRecovery.suppressed)
+	}
+	// Triggering a later playback error on the reverted episode must stay on the failure card instead of looping.
+	a.playbackStarted = true
+	a.title.session = &recoverySession{play: func(_ context.Context, _ string, _ catalog.Episode) (catalog.Playback, error) {
+		return catalog.Playback{}, errors.New("再次失败")
+	}}
+	player := &stalledMediaPlayer{mediaPlayer: a.player, ready: true, buffering: true}
+	a.player = player
+	tt.Frame()
+	tt.Advance(playbackWaitLimit)
+	tt.Frame()
+	if a.midRecovery.countdownActive || a.playFailure == nil {
+		t.Fatalf("reverted episode looped back into auto failover: countdown=%v failure=%v", a.midRecovery.countdownActive, a.playFailure)
+	}
+}
+
+func TestOfflineStormAbortsWalkWithoutPenalizingSiteHealth(t *testing.T) {
+	doc := &config.Config{URL: "https://example.com/config.json", Sites: []config.Site{
+		{Key: "a", Name: "来源甲", Type: 1, Kind: config.KindJSON, API: "https://example.com/a"},
+		{Key: "b", Name: "来源乙", Type: 1, Kind: config.KindJSON, API: "https://example.com/b"},
+		{Key: "c", Name: "来源丙", Type: 1, Kind: config.KindJSON, API: "https://example.com/c"},
+	}}
+	a := newPlayerTestApp(t)
+	a.title.item = library.Item{Entry: library.Entry{Site: doc.Sites[0], Config: doc}, Video: catalog.Video{ID: "1", Name: "示例片"}}
+	a.title.seeds = []library.Item{
+		a.title.item,
+		{Entry: library.Entry{Site: doc.Sites[1], Config: doc}, Video: catalog.Video{ID: "2", Name: "示例片"}},
+		{Entry: library.Entry{Site: doc.Sites[2], Config: doc}, Video: catalog.Video{ID: "3", Name: "示例片"}},
+	}
+	a.title.detail.Sources = append(a.title.detail.Sources, catalog.Source{
+		Name: "备用线",
+		Episodes: []catalog.Episode{{Name: "第2集", ID: "https://example.com/ep2.mp4"}},
+	})
+	var calls int
+	a.title.session = &recoverySession{play: func(context.Context, string, catalog.Episode) (catalog.Playback, error) {
+		calls++
+		return catalog.Playback{}, errors.New("dial tcp: lookup example.com: no such host")
+	}}
+	a.playEpisodeWalking("线路", a.title.detail.Sources[0].Episodes[1], 0)
+	if calls != offlineErrorStreakLimit {
+		t.Fatalf("offline storm made %d calls, want %d", calls, offlineErrorStreakLimit)
+	}
+	if a.playFailure == nil || !strings.Contains(a.playFailure.err.Error(), "网络可能异常") {
+		t.Fatalf("missing offline storm message: %v", a.playFailure)
+	}
+	if len(a.siteHealth.failed) != 0 {
+		t.Fatalf("offline storm penalized healthy sites: %+v", a.siteHealth.failed)
 	}
 }
