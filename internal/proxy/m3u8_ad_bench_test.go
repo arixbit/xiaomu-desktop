@@ -78,39 +78,51 @@ func BenchmarkAdFilter2400Scaling(b *testing.B) {
 func TestAdFilterLatencyPercentiles(t *testing.T) {
 	policy := AdPolicy{Enabled: true, SiteID: "site:bench", Version: 1}
 	now := adLatencyClock(t)
-	measure := func(label string, segCount int, multiHit bool, wantStatus AdStatus) (p50, p95 time.Duration, allocs float64) {
-		raw := buildSyntheticVOD(segCount, multiHit)
-		// Warmup
-		for i := 0; i < 100; i++ {
-			_, plan := FilterVODPlaylist(raw, testAdBaseURL, "warm", policy)
-			if plan.Status != wantStatus {
-				t.Fatalf("%s warmup status=%s reason=%s", label, plan.Status, plan.BypassReason)
-			}
-		}
-		const samples = 1000
-		durs := make([]time.Duration, samples)
-		for i := 0; i < samples; i++ {
+	const warmup, samples = 100, 1000
+	type workload struct {
+		label string
+		raw   []byte
+		want  AdStatus
+		durs  []time.Duration
+	}
+	cases := []workload{
+		{label: "600-no-hit", raw: buildSyntheticVOD(600, false), want: AdStatusNoAds},
+		{label: "600-multi-hit", raw: buildSyntheticVOD(600, true), want: AdStatusFiltered},
+		{label: "2400-multi-hit", raw: buildSyntheticVOD(2400, true), want: AdStatusFiltered},
+	}
+	for i := range cases {
+		cases[i].durs = make([]time.Duration, samples)
+	}
+	// Interleave sizes so their percentiles cover the same runner load.
+	// Rotate the first case to avoid always measuring one size after another.
+	for i := range warmup + samples {
+		for j := range cases {
+			c := &cases[(i+j)%len(cases)]
 			start := now()
-			_, plan := FilterVODPlaylist(raw, testAdBaseURL, "perf", policy)
-			durs[i] = now() - start
-			if plan.Status != wantStatus {
-				t.Fatalf("%s sample %d status=%s reason=%s", label, i, plan.Status, plan.BypassReason)
+			_, plan := FilterVODPlaylist(c.raw, testAdBaseURL, "perf", policy)
+			elapsed := now() - start
+			if plan.Status != c.want {
+				t.Fatalf("%s iteration %d status=%s reason=%s", c.label, i, plan.Status, plan.BypassReason)
+			}
+			if i >= warmup {
+				c.durs[i-warmup] = elapsed
 			}
 		}
-		slices.Sort(durs)
-		p50 = durs[samples/2]
-		p95 = durs[(samples*95)/100]
-		allocs = testing.AllocsPerRun(50, func() {
-			_, _ = FilterVODPlaylist(raw, testAdBaseURL, "perf", policy)
+	}
+	percentiles := func(c workload) time.Duration {
+		slices.Sort(c.durs)
+		p50, p95 := c.durs[samples/2], c.durs[(samples*95)/100]
+		allocs := testing.AllocsPerRun(50, func() {
+			_, _ = FilterVODPlaylist(c.raw, testAdBaseURL, "perf", policy)
 		})
 		t.Logf("%s: go=%s os/arch=%s/%s cpus=%d samples=%d p50=%s p95=%s allocs=%.0f",
-			label, runtime.Version(), runtime.GOOS, runtime.GOARCH, runtime.NumCPU(), samples, p50, p95, allocs)
-		return p50, p95, allocs
+			c.label, runtime.Version(), runtime.GOOS, runtime.GOARCH, runtime.NumCPU(), samples, p50, p95, allocs)
+		return p95
 	}
 
-	_, p95NoHit, _ := measure("600-no-hit", 600, false, AdStatusNoAds)
-	_, p95Multi, _ := measure("600-multi-hit", 600, true, AdStatusFiltered)
-	_, p95Long, _ := measure("2400-multi-hit", 2400, true, AdStatusFiltered)
+	p95NoHit := percentiles(cases[0])
+	p95Multi := percentiles(cases[1])
+	p95Long := percentiles(cases[2])
 
 	if !testRaceEnabled {
 		if p95NoHit >= 2*time.Millisecond {

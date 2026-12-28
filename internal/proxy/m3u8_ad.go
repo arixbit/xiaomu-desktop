@@ -6,6 +6,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/arixbit/xiaomu-desktop/internal/urljoin"
@@ -354,6 +355,30 @@ type adSegment struct {
 	hasKeyNonePrefix bool
 }
 
+// Parsing and verification each need a separate array of segment metadata.
+// Bound the retained capacity and clear all URI and tag references before reuse.
+const maxPooledAdSegments = 4096
+
+var adSegmentPool sync.Pool
+
+func takeAdSegments(n int) []adSegment {
+	if n <= maxPooledAdSegments {
+		if buf, ok := adSegmentPool.Get().(*[]adSegment); ok && cap(*buf) >= n {
+			return *buf
+		}
+	}
+	return make([]adSegment, 0, n)
+}
+
+func recycleAdSegments(segs []adSegment) {
+	if cap(segs) > maxPooledAdSegments {
+		return
+	}
+	clear(segs)
+	segs = segs[:0]
+	adSegmentPool.Put(&segs)
+}
+
 type parsedPlaylist struct {
 	lines            []adLine
 	headerLines      []int
@@ -429,6 +454,7 @@ func FilterVODPlaylist(raw []byte, baseURL, playbackID string, policy AdPolicy) 
 	}
 
 	parsed := parseHLSForAdFilter(string(raw), baseURL, true)
+	defer recycleAdSegments(parsed.segments)
 	if parsed.bypassReason != "" {
 		return string(raw), bypassPlan(playbackID, policy.Version, parsed.bypassReason, parsed.totalDuration, len(parsed.segments))
 	}
@@ -607,7 +633,7 @@ func parseHLSForAdFilter(body, baseURL string, resolveMeta bool) parsedPlaylist 
 		baseDirHasStrongAd bool
 	)
 	// Verification also records every segment to check URI order and seams.
-	p.segments = make([]adSegment, 0, lineCount/2)
+	p.segments = takeAdSegments(lineCount / 2)
 	if resolveMeta {
 		if strings.TrimSpace(baseURL) != "" {
 			if bu, err := url.Parse(strings.TrimSpace(baseURL)); err == nil {
@@ -1914,6 +1940,7 @@ func verifyRewrittenPlaylist(
 	hasExpectedDiscontSeq bool,
 ) bool {
 	check := parseHLSForAdFilter(out, baseURL, false)
+	defer recycleAdSegments(check.segments)
 	if check.bypassReason != "" || !check.hasEndlist {
 		return false
 	}
