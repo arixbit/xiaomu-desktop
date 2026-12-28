@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  小幕是一款免费、开源的原生桌面播放器，支持 macOS、Windows 和 Linux。无需导入片源，即可播放本地视频，连接自己的 Emby / Jellyfin 媒体库，或访问 SMB、OpenList 和 WebDAV 服务器。导入自备的 TVBox 配置和 IPTV 列表后，还可以跨站搜索、选集播放，播放中随时换源。小幕不内置片源或默认配置，所有片源均由用户自行提供。
+  小幕是一款免费、开源的原生桌面播放器，支持 macOS、Windows 和 Linux。无需导入片源，即可播放本地视频，连接自己的 Emby / Jellyfin 媒体库，或访问 SMB、OpenList 和 WebDAV 服务器。导入自备的 TVBox、猫影视 CatVodOpen 配置和 IPTV 列表后，还可以跨站搜索、选集播放，播放中随时换源。小幕不内置片源或默认配置，所有片源均由用户自行提供。
 </p>
 
 <p align="center">
