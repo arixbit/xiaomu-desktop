@@ -623,8 +623,11 @@ func (a *app) commitSeekTarget(p mediaPlayer, target, duration time.Duration) {
 		target = duration
 	}
 	a.resumeAt, a.resumeIssued = 0, false
+	a.adFilter.hasResumeOrig = false
+	a.adFilter.resumeTargetOrig = 0
 	a.episodeEnd = playbackEnd{}
 	p.Seek(target)
+	a.noteAdPlayerSeek(target, a.adNow(time.Time{}))
 	a.syncNowPlayingState()
 }
 

@@ -380,12 +380,14 @@ func (a *app) playerOverlaysVisible(c *ui.Context, screen ui.Element) bool {
 // playerScreen keeps the system video in one view and paints the controls
 // over it. All VideoPlayer calls stay on MyGo's UI thread.
 func (a *app) playerScreen(c *ui.Context) {
+	a.stepAdRestore(c)
 	a.advanceLive(a.player)
 	p := a.player
 	if p == nil {
 		return
 	}
 	a.trackPlayback(c, p)
+	a.maybeShowAdFilteredOSD(p)
 	a.checkPlayback(c, p)
 	// Recovery can start another episode's player before this frame continues.
 	p = a.player
@@ -519,6 +521,7 @@ func (a *app) playerScreen(c *ui.Context) {
 					showPanel, a.hasDanmakuHighlightCurve(p),
 				)
 				ui.Box(c.Key("player-picture-stage")).Fill().Clip().Background(ui.RGB(0, 0, 0)).Children(func() {
+					a.renderStagedAdRestoreView(c, p)
 					p.View(c).Key(p).Fill().Fit(a.playerVideoFit()).Label("视频画面").Focusable().AutoFocus().Bind(&a.playerFocus).
 						HitTest(videoHitTest).HandleInput(func(ev ui.InputEvent) bool { return a.handlePlayerPointer(p, ev) })
 					a.coverLiveStartup(c, p)
@@ -561,6 +564,7 @@ func (a *app) playerScreen(c *ui.Context) {
 			}
 			ui.Row(c).Fill().Children(func() {
 				ui.Box(c).Grow(1).FillHeight().Clip().Children(func() {
+					a.renderStagedAdRestoreView(c, p)
 					p.View(c).Key(p).Fill().Fit(a.playerVideoFit()).Label("视频画面").Focusable().AutoFocus().Bind(&a.playerFocus).
 						HitTest(videoHitTest).HandleInput(func(ev ui.InputEvent) bool { return a.handlePlayerPointer(p, ev) })
 					a.coverLiveStartup(c, p)
@@ -2554,19 +2558,53 @@ func (a *app) hasEpisodes() bool {
 // trackPlayback seeks to where a resumed episode stopped, then keeps the
 // position for the play history and for changing line or source.
 func (a *app) trackPlayback(c *ui.Context, p mediaPlayer) {
+	if a.adFilter.restore.active {
+		return
+	}
 	if !p.Ready() || p.Err() != nil || a.playFailure != nil || a.autoNextPending {
 		return
 	}
+	a.syncAdPlanFromProxy()
+	if a.checkAdClockHealth(c, p) {
+		return
+	}
+	if a.adFilter.hasPendingOrig {
+		if !a.adFilter.planReady {
+			if c != nil {
+				c.After(50 * time.Millisecond)
+			}
+			return
+		}
+		orig := a.adFilter.pendingOrigResume
+		target := a.resolveResumeTarget(orig)
+		a.adFilter.hasPendingOrig = false
+		a.adFilter.pendingOrigResume = 0
+		a.adFilter.hasResumeOrig = target > 0
+		a.adFilter.resumeTargetOrig = orig
+		a.resumeAt = target
+		a.resumeIssued = false
+	}
 	a.maybeAutoSelectChineseSubtitle(p)
+	resumeBeforeSkip := a.resumeAt
 	a.applyOpeningSkip(p)
+	if a.resumeAt != resumeBeforeSkip {
+		a.adFilter.hasResumeOrig = false
+		a.adFilter.resumeTargetOrig = 0
+	}
 	if a.resumeAt > 0 {
 		if !a.resumeIssued {
 			if duration := p.Duration(); duration > 0 {
 				a.resumeAt = min(a.resumeAt, max(0, duration-time.Second))
 			}
 			p.Seek(a.resumeAt)
+			a.noteAdPlayerSeek(a.resumeAt, a.adNow(c.Now()))
 			a.syncNowPlayingState()
-			a.lastPosition, a.resumeIssued = a.resumeAt, true
+			if a.adFilter.hasResumeOrig {
+				a.lastPosition = a.adFilter.resumeTargetOrig
+			} else {
+				a.lastPosition = a.playbackToOrigForPlayer(p, a.resumeAt)
+			}
+			a.resumeIssued = true
 			return
 		}
 		// AVPlayer seeks asynchronously. Keep the intended position until it
@@ -2575,8 +2613,10 @@ func (a *app) trackPlayback(c *ui.Context, p mediaPlayer) {
 			return
 		}
 		a.resumeAt, a.resumeIssued = 0, false
+		a.adFilter.hasResumeOrig = false
+		a.adFilter.resumeTargetOrig = 0
 	}
-	a.lastPosition = p.Position()
+	a.lastPosition = a.playbackToOrigForPlayer(p, p.Position())
 	a.recordHistory(p, c.Now())
 }
 
@@ -2585,6 +2625,7 @@ func (a *app) advanceEpisode(p mediaPlayer, now time.Time) {
 		a.episodeEnd = playbackEnd{}
 		if _, isAdv := p.(advancedMediaPlayer); !isAdv && p.Ended() {
 			p.Seek(0)
+			a.noteAdPlayerSeek(0, a.adNow(now))
 			p.Play()
 		}
 		return
@@ -2735,6 +2776,7 @@ func (a *app) leavePlayer() {
 	a.stopRouteWalk()
 	a.playFailure = nil
 	a.resetFailureUI()
+	a.adFilter = adPlaybackState{nowFn: a.adFilter.nowFn}
 	a.status = ""
 	// A title played from the history has no page to go back to.
 	if a.route() != routeDetail {
@@ -3041,13 +3083,17 @@ func (a *app) switchPlayingStream(idx int) {
 	srcIdx, epIdx := a.playingSourceIdx, a.playingEpisodeIdx
 	danmakuURL := a.danmaku.sourceURL
 	open, touched := a.panelOpen, a.panelTouched
-	if !a.openPlaybackStream(s, true) {
+	var opts openPlaybackOptions
+	if a.hasEpisodes() {
+		opts = a.episodeAdOptions()
+	}
+	if !a.openPlaybackStreamWithOptions(s, true, opts) {
 		return
 	}
 	a.playingStreams, a.playingStreamIdx = streams, idx
 	a.playingSource, a.playingEpisode = line, ep
 	a.playingSourceIdx, a.playingEpisodeIdx = srcIdx, epIdx
-	a.resumeAt = at
+	a.stageEpisodeResume(at)
 	a.panelOpen, a.panelTouched = open, touched
 	a.danmaku.sourceURL = danmakuURL
 	a.syncNowPlaying()

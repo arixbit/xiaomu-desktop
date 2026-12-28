@@ -292,8 +292,8 @@ func TestPlayerSwitchesFromPan4KFilenameToCMS1080PEpisode(t *testing.T) {
 	if a.title.item.Entry.Site.Key != "乙站" || a.playingSource != "1080P线路" || a.playingEpisode != "第02集" {
 		t.Fatalf("unexpected playback after switch: site=%q line=%q ep=%q", a.title.item.Entry.Site.Key, a.playingSource, a.playingEpisode)
 	}
-	if a.resumeAt != 42*time.Second || a.panelChoice != nil {
-		t.Fatalf("expected resume at 42s and cleared panelChoice, got resumeAt=%s choice=%+v", a.resumeAt, a.panelChoice)
+	if a.playbackPosition() != 42*time.Second || a.panelChoice != nil {
+		t.Fatalf("expected resume at 42s and cleared panelChoice, got pos=%s choice=%+v", a.playbackPosition(), a.panelChoice)
 	}
 }
 
@@ -315,8 +315,8 @@ func TestPlayerSwitchesSingleMovieFromPan4KToCMS1080P(t *testing.T) {
 	if a.player == old || a.title.item.Entry.Site.Key != "乙站" || a.playingSource != "1080P线路" || a.playingEpisode != "HD1080P" {
 		t.Fatalf("single-episode movie did not auto-switch: site=%q line=%q ep=%q choice=%+v", a.title.item.Entry.Site.Key, a.playingSource, a.playingEpisode, a.panelChoice)
 	}
-	if a.resumeAt != 120*time.Second {
-		t.Fatalf("resumeAt = %s, want 120s", a.resumeAt)
+	if a.playbackPosition() != 120*time.Second {
+		t.Fatalf("playbackPosition = %s, want 120s", a.playbackPosition())
 	}
 }
 

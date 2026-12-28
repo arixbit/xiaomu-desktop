@@ -207,8 +207,14 @@ type episodeFailure struct {
 }
 
 func (a *app) playbackPosition() time.Duration {
+	if a.adFilter.hasPendingOrig {
+		return a.adFilter.pendingOrigResume
+	}
 	if a.resumeAt > 0 {
-		return a.resumeAt
+		if a.adFilter.hasResumeOrig {
+			return a.adFilter.resumeTargetOrig
+		}
+		return a.playbackToOrigForPlayer(a.player, a.resumeAt)
 	}
 	return a.lastPosition
 }
@@ -269,7 +275,7 @@ func (a *app) checkPlayback(c *ui.Context, p mediaPlayer) {
 			source := a.title.detail.Sources[line]
 			pos := a.playbackPosition()
 			if pos <= 0 {
-				pos = p.Position()
+				pos = a.playbackToOrigForPlayer(p, p.Position())
 			}
 			p.Pause()
 			a.recordWalkFailureHealth(a.title.item, err)
@@ -283,7 +289,7 @@ func (a *app) checkPlayback(c *ui.Context, p mediaPlayer) {
 			source := a.title.detail.Sources[line]
 			pos := a.playbackPosition()
 			if pos <= 0 {
-				pos = p.Position()
+				pos = a.playbackToOrigForPlayer(p, p.Position())
 			}
 			a.notePlaybackFailureHealth(a.title.item, err)
 			a.midRecovery.refreshing = false
@@ -302,7 +308,7 @@ func (a *app) checkPlayback(c *ui.Context, p mediaPlayer) {
 			source := a.title.detail.Sources[line]
 			pos := a.playbackPosition()
 			if pos <= 0 {
-				pos = p.Position()
+				pos = a.playbackToOrigForPlayer(p, p.Position())
 			}
 			a.notePlaybackFailureHealth(a.title.item, err)
 			if a.playbackStarted && a.canMidPlaybackRecover(err) {

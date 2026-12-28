@@ -318,7 +318,9 @@ func (a *app) playerMiniControls(c *ui.Context, p mediaPlayer) {
 					a.playerOverlay.keepVisible = true
 				}
 				if sl.Changed() {
-					p.Seek(time.Duration(pos * float64(time.Second)))
+					target := time.Duration(pos * float64(time.Second))
+					p.Seek(target)
+					a.noteAdPlayerSeek(target, a.adNow(c.Now()))
 					a.syncNowPlayingState()
 				}
 			} else {
@@ -478,7 +480,9 @@ func (a *app) handleRightKeyHold(c *ui.Context, p mediaPlayer, pressed, repeated
 		return
 	}
 	*rh = rightHoldState{}
-	p.Seek(min(max(p.Position()+10*time.Second, 0), p.Duration()))
+	target := min(max(p.Position()+10*time.Second, 0), p.Duration())
+	p.Seek(target)
+	a.noteAdPlayerSeek(target, a.adNow(c.Now()))
 	a.syncNowPlayingState()
 	a.showPlayerOSD("快进 10 秒")
 	a.playerOverlay.hideAt = c.Now().Add(playerOverlayIdle)
@@ -773,13 +777,21 @@ func (a *app) playbackStatsOverlay(c *ui.Context, p mediaPlayer) {
 	if bar := c.TitleBar(); bar.Bottom+56 > top {
 		top = bar.Bottom + 56
 	}
-	ui.Column(c.Key("playback-stats")).Absolute().Top(top).Left(left).Padding(10, 14).Gap(4).Radius(14).
+	panel := ui.Column(c.Key("playback-stats")).Absolute().Top(top).Left(left).Padding(10, 14).Gap(4).Radius(14).
 		Material(glass.Glass{Style: glass.Regular, Tint: ui.RGBA(10, 14, 26, 0.80)}).
-		TextColor(playerText).PassThrough().Label("播放信息浮层").Transition(transOSD).Children(func() {
+		TextColor(playerText).Label("播放信息浮层").Transition(transOSD)
+	interactiveStats := a.hasEpisodes() && a.adFilter.active
+	if !interactiveStats {
+		panel.PassThrough()
+	} else if panel.Hovered() {
+		a.playerOverlay.keepVisible = true
+	}
+	panel.Children(func() {
 		ui.Text(c, "播放信息").FontSize(12).Bold().TextColor(ui.RGBA(248, 249, 255, 0.92))
 		for _, line := range a.playerExtra.statsCache.lines {
 			ui.Text(c, line).FontSize(11).FontFeatures("tnum").TextColor(ui.RGBA(228, 234, 250, 0.86)).SingleLine()
 		}
+		a.adFilterStatsSection(c)
 		ui.Text(c, "按 I 键关闭").FontSize(10).TextColor(ui.RGBA(200, 210, 235, 0.56)).SingleLine()
 	})
 }
@@ -1312,6 +1324,7 @@ func (a *app) morePlayerControls(c *ui.Context, p mediaPlayer) {
 				Checked(failoverOn).Chosen() {
 				a.toggleAutoFailover(p)
 			}
+			a.adFilterMenuSection(m, p, iconTint)
 		}
 		sleepTrailing := "已关"
 		if badge := a.sleepTimerBadge(c.Now()); badge != "" {

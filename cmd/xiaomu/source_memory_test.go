@@ -139,7 +139,7 @@ func TestResumePrefersSuccessfulSourceAndFallsBackWithoutChangingEpisode(t *test
 			if a.player == nil || a.title.item.Entry.Site.Key != tc.wantSite || a.playingEpisode != tc.wantEpisode {
 				t.Fatalf("resume target site=%v episode=%s status=%s", a.title, a.playingEpisode, a.status)
 			}
-			if !tc.finished && a.resumeAt != 25*time.Second {
+			if !tc.finished && a.playbackPosition() != 25*time.Second {
 				t.Fatal("preferred fallback lost resume time")
 			}
 		})

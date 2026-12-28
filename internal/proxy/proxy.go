@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -174,11 +175,17 @@ func (p *Proxy) wrapWithSID(sid, target string) string {
 // so replacing an active playback stream can reuse the same Proxy and upstream
 // connection pool without mutating the current player's headers prematurely.
 func (p *Proxy) RegisterWrapSession(target string, headers map[string]string) (id, localURL string) {
-	id, _ = p.RegisterSession(SessionConfig{
+	return p.RegisterWrapSessionWithConfig(SessionConfig{
 		URL:     target,
 		Headers: headers,
 	})
-	return id, p.wrapWithSID(id, target)
+}
+
+// RegisterWrapSessionWithConfig mounts an isolated /u?sid=<id>&url=... session
+// with playback kind and immutable smart ad-filter policy snapshot.
+func (p *Proxy) RegisterWrapSessionWithConfig(cfg SessionConfig) (id, localURL string) {
+	id, s := p.newSession(cfg, true)
+	return id, p.wrapWithSID(id, s.targetURL)
 }
 
 // SetHeaders replaces the headers injected on later requests. The set is
@@ -229,8 +236,16 @@ func (p *Proxy) Close() error {
 		p.hlsPrefetch.close()
 	}
 	p.mu.Lock()
+	sessions := make([]*proxySession, 0, len(p.sessions))
+	for _, s := range p.sessions {
+		sessions = append(sessions, s)
+	}
+	p.sessions = nil
 	p.playlists = nil
 	p.mu.Unlock()
+	for _, s := range sessions {
+		s.closeAndRelease()
+	}
 	if p.srv == nil {
 		return nil
 	}
@@ -250,6 +265,16 @@ func isCacheablePlaylist(raw []byte) bool {
 	return bytes.Contains(raw, []byte("#EXT-X-ENDLIST")) || bytes.Contains(raw, []byte("#EXT-X-STREAM-INF:"))
 }
 
+func sessionPlaylistCacheKey(scope string, policyVersion uint64, target string) string {
+	return scope + "|v" + strconv.FormatUint(policyVersion, 10) + "|" + target
+}
+
+func writePlaylistBody(w http.ResponseWriter, body string) {
+	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, body)
+}
+
 func (p *Proxy) serveCachedPlaylist(w http.ResponseWriter, method, key string) bool {
 	if method != http.MethodGet || key == "" {
 		return false
@@ -261,9 +286,7 @@ func (p *Proxy) serveCachedPlaylist(w http.ResponseWriter, method, key string) b
 	if !ok || now.After(entry.expires) {
 		return false
 	}
-	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
-	w.WriteHeader(http.StatusOK)
-	_, _ = io.WriteString(w, entry.body)
+	writePlaylistBody(w, entry.body)
 	return true
 }
 
@@ -338,21 +361,49 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	reqCtx := r.Context()
 	sid := r.URL.Query().Get("sid")
+	var sess *proxySession
+	var rootTarget string
 	var sessHeaders boundHeaders
+	var policyVer uint64
 	if sid != "" {
-		sess, found := p.session(sid)
+		var found bool
+		sess, found = p.session(sid)
 		if !found {
 			http.NotFound(w, r)
 			return
 		}
-		_, sessHeaders = sess.snapshot()
+		rootTarget, sessHeaders = sess.snapshot()
+		policyVer = sess.policyVersion()
 		reqCtx = context.WithValue(reqCtx, sessionHeadersKey{}, sessHeaders)
 	}
-	cacheKey := "u:" + sid + "|" + target
+	isRoot := sess != nil && target == rootTarget
+	isSingleVariant := sess != nil && !isRoot && sess.isAllowedSingleVariant(target)
+	eligibleForAdPlan := isRoot || isSingleVariant
+	isPreview := isPreviewRequest(r)
+	if sess != nil && r.Method == http.MethodGet {
+		if frozen, ok := sess.frozenBodyFor(target); ok {
+			writePlaylistBody(w, frozen)
+			return
+		}
+	}
+	noPlanMutation := isPreview && sess != nil && sess.adFilterActive()
+	var releaseFlight func()
+	if sess != nil && eligibleForAdPlan && r.Method == http.MethodGet && !noPlanMutation && sess.adFilterActive() {
+		if frozen, hit, rel, aborted := sess.acquireAdFlight(reqCtx, target); aborted {
+			return
+		} else if hit {
+			writePlaylistBody(w, frozen)
+			return
+		} else {
+			releaseFlight = rel
+			defer releaseFlight()
+		}
+	}
+	cacheKey := sessionPlaylistCacheKey("u:"+sid, policyVer, target)
 	if p.serveCachedPlaylist(w, r.Method, cacheKey) {
 		return
 	}
-	if r.Method == http.MethodGet && r.Header.Get("Range") == "" && !isPreviewRequest(r) && !playlist("", u.Path) {
+	if !isSingleVariant && r.Method == http.MethodGet && r.Header.Get("Range") == "" && !isPreview && !playlist("", u.Path) {
 		var bh boundHeaders
 		if sid != "" {
 			bh = sessHeaders
@@ -366,7 +417,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	reqLimit := time.Duration(0)
-	if isPreviewRequest(r) {
+	if isPreview {
 		reqLimit = previewIdleTimeout
 	}
 	req, err := http.NewRequestWithContext(reqCtx, r.Method, u.String(), nil)
@@ -396,28 +447,34 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if sid != "" {
 		wrap = func(raw string) string { return p.wrapWithSID(sid, raw) }
 	}
-	p.writeMediaResponse(w, r, resp, u, cacheKey, sessHeaders, sid != "", wrap, reqLimit)
+	p.writeMediaResponseWithSession(w, r, resp, u, target, cacheKey, sess, sessHeaders, sid != "", eligibleForAdPlan, isSingleVariant, wrap, reqLimit, noPlanMutation, releaseFlight)
 }
 
-func (p *Proxy) writeMediaResponse(w http.ResponseWriter, r *http.Request, resp *http.Response, base *url.URL, cacheKey string, sessHeaders boundHeaders, hasSession bool, wrap func(string) string, timeoutLimit time.Duration) {
+func (p *Proxy) writeMediaResponseWithSession(w http.ResponseWriter, r *http.Request, resp *http.Response, base *url.URL, reqTarget, cacheKey string, sess *proxySession, sessHeaders boundHeaders, hasSession, eligibleForAdPlan, isSingleVariant bool, wrap func(string) string, timeoutLimit time.Duration, noPlanMutation bool, releaseFlight func()) {
 	defer resp.Body.Close()
 	if resp.Request != nil && resp.Request.URL != nil {
 		base = resp.Request.URL
 	}
 
 	if r.Method == http.MethodHead {
+		if releaseFlight != nil {
+			releaseFlight()
+		}
 		copyMediaHeaders(w.Header(), resp.Header)
 		w.WriteHeader(resp.StatusCode)
 		return
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		if releaseFlight != nil {
+			releaseFlight()
+		}
 		copyMediaHeaders(w.Header(), resp.Header)
 		w.WriteHeader(resp.StatusCode)
 		_, _ = io.Copy(w, resp.Body)
 		return
 	}
 	if playlist(resp.Header.Get("Content-Type"), base.Path) {
-		p.writePlaylistWith(w, resp, base.String(), cacheKey, r.Context(), sessHeaders, hasSession, wrap, timeoutLimit)
+		p.writePlaylistWithSession(w, resp, base.String(), reqTarget, cacheKey, r.Context(), sess, sessHeaders, hasSession, eligibleForAdPlan, isSingleVariant, wrap, timeoutLimit, noPlanMutation, releaseFlight)
 		return
 	}
 	// Sniff a short prefix so a playlist without a useful content type
@@ -425,16 +482,35 @@ func (p *Proxy) writeMediaResponse(w http.ResponseWriter, r *http.Request, resp 
 	buf := make([]byte, 64)
 	n, readErr := io.ReadFull(resp.Body, buf)
 	if readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
+		if releaseFlight != nil {
+			releaseFlight()
+		}
 		http.Error(w, readErr.Error(), http.StatusBadGateway)
 		return
 	}
-	if n > 0 && bytes.HasPrefix(bytes.TrimSpace(buf[:n]), []byte("#EXTM3U")) {
+	if hasEXTM3UPrefix(buf[:n]) {
 		if resp.StatusCode == http.StatusPartialContent {
-			p.writePlaylistWith(w, resp, base.String(), cacheKey, r.Context(), sessHeaders, hasSession, wrap, timeoutLimit)
+			p.writePlaylistWithSession(w, resp, base.String(), reqTarget, cacheKey, r.Context(), sess, sessHeaders, hasSession, eligibleForAdPlan, isSingleVariant, wrap, timeoutLimit, noPlanMutation, releaseFlight)
 			return
 		}
-		p.writeRewrittenPlaylist(w, base.String(), cacheKey, io.MultiReader(bytes.NewReader(buf[:n]), resp.Body), resp.ContentLength, wrap)
+		p.writeRewrittenPlaylistWithSession(w, base.String(), reqTarget, cacheKey, io.MultiReader(bytes.NewReader(buf[:n]), resp.Body), resp.ContentLength, sess, eligibleForAdPlan, isSingleVariant, wrap, noPlanMutation, releaseFlight)
 		return
+	}
+	if eligibleForAdPlan && !noPlanMutation && sess != nil && sess.adFilterActive() {
+		startsAtZero, truncated := responseStartsAtZero(resp, n, len(buf))
+		if isDefiniteNonHLSContentType(resp.Header.Get("Content-Type")) || (startsAtZero && !couldBeM3U8Prefix(buf[:n], truncated)) {
+			plan, onPlan, published := sess.publishNonHLSBypass()
+			if releaseFlight != nil {
+				releaseFlight()
+			}
+			if published && onPlan != nil {
+				onPlan(plan)
+			}
+		} else if releaseFlight != nil {
+			releaseFlight()
+		}
+	} else if releaseFlight != nil {
+		releaseFlight()
 	}
 	copyMediaHeaders(w.Header(), resp.Header)
 	w.WriteHeader(resp.StatusCode)
@@ -471,7 +547,7 @@ func copyFlushing(dst io.Writer, src io.Reader, rc *http.ResponseController) {
 	}
 }
 
-func (p *Proxy) writePlaylistWith(w http.ResponseWriter, resp *http.Response, playlistURL, cacheKey string, ctx context.Context, sessHeaders boundHeaders, hasSession bool, wrap func(string) string, timeoutLimit time.Duration) {
+func (p *Proxy) writePlaylistWithSession(w http.ResponseWriter, resp *http.Response, playlistURL, reqTarget, cacheKey string, ctx context.Context, sess *proxySession, sessHeaders boundHeaders, hasSession, eligibleForAdPlan, isSingleVariant bool, wrap func(string) string, timeoutLimit time.Duration, noPlanMutation bool, releaseFlight func()) {
 	if resp.StatusCode == http.StatusPartialContent {
 		// Extensionless playlist endpoints can only be identified after the
 		// response. Retry without the player's range before rewriting.
@@ -484,49 +560,278 @@ func (p *Proxy) writePlaylistWith(w http.ResponseWriter, resp *http.Response, pl
 		_ = resp.Body.Close()
 		full, err := p.doWithTimeout(req, timeoutLimit)
 		if err != nil {
+			if releaseFlight != nil {
+				releaseFlight()
+			}
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
 		defer full.Body.Close()
 		if full.StatusCode != http.StatusOK {
+			if releaseFlight != nil {
+				releaseFlight()
+			}
 			http.Error(w, "upstream did not return a complete playlist", http.StatusBadGateway)
 			return
 		}
 		resp = full
 		playlistURL = full.Request.URL.String()
 	}
-	p.writeRewrittenPlaylist(w, playlistURL, cacheKey, resp.Body, resp.ContentLength, wrap)
+	p.writeRewrittenPlaylistWithSession(w, playlistURL, reqTarget, cacheKey, resp.Body, resp.ContentLength, sess, eligibleForAdPlan, isSingleVariant, wrap, noPlanMutation, releaseFlight)
 }
 
-func (p *Proxy) writeRewrittenPlaylist(w http.ResponseWriter, playlistURL, cacheKey string, reader io.Reader, contentLength int64, wrap func(string) string) {
+func (p *Proxy) writeRewrittenPlaylistWithSession(w http.ResponseWriter, playlistURL, reqTarget, cacheKey string, reader io.Reader, contentLength int64, sess *proxySession, eligibleForAdPlan, isSingleVariant bool, wrap func(string) string, noPlanMutation bool, releaseFlight func()) {
 	body, exceeded, err := httpx.ReadLimit(reader, contentLength, playlistLimit)
 	if err != nil {
+		if releaseFlight != nil {
+			releaseFlight()
+		}
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
 	if exceeded {
+		if releaseFlight != nil {
+			releaseFlight()
+		}
 		http.Error(w, "upstream HLS playlist exceeds size limit", http.StatusBadGateway)
 		return
 	}
-	if !bytes.HasPrefix(bytes.TrimSpace(body), []byte("#EXTM3U")) {
+	if !hasEXTM3UPrefix(body) {
+		if releaseFlight != nil {
+			releaseFlight()
+		}
 		http.Error(w, "upstream returned a page instead of an HLS playlist", http.StatusBadGateway)
 		return
 	}
-	out, segments := rewriteM3U8WithSegments(string(body), playlistURL, wrap)
-	p.storePlaylist(cacheKey, out, body)
-	if p.hlsPrefetch != nil && isVODMediaPlaylist(body) && len(segments) > 1 {
-		scope, _, _ := strings.Cut(cacheKey, "|")
-		p.hlsPrefetch.registerPlaylist(scope, segments)
+
+	// Preview requests arriving before the main playback publishes its plan
+	// must not create/overwrite plans, cache entries, or prefetch registrations.
+	if noPlanMutation {
+		if releaseFlight != nil {
+			releaseFlight()
+		}
+		out, _ := rewriteM3U8WithSegments(string(body), playlistURL, wrap)
+		writePlaylistBody(w, out)
+		return
 	}
-	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
-	w.WriteHeader(http.StatusOK)
-	_, _ = io.WriteString(w, out)
+
+	if sess != nil && sess.isClosed() {
+		if releaseFlight != nil {
+			releaseFlight()
+		}
+		http.Error(w, "session closed", http.StatusNotFound)
+		return
+	}
+
+	if sess == nil || !sess.adFilterActive() || !eligibleForAdPlan {
+		if releaseFlight != nil {
+			releaseFlight()
+		}
+		out, segments := rewriteM3U8WithSegments(string(body), playlistURL, wrap)
+		p.storePlaylist(cacheKey, out, body)
+		if p.hlsPrefetch != nil && isVODMediaPlaylist(body) && len(segments) > 1 {
+			scope, _, _ := strings.Cut(cacheKey, "|")
+			p.hlsPrefetch.registerPlaylist(scope, segments)
+		}
+		writePlaylistBody(w, out)
+		return
+	}
+
+	sess.mu.RLock()
+	masterSeen := sess.adMasterSeen
+	policy := sess.adPolicy
+	playbackID := sess.id
+	onPlan := sess.onAdPlan
+	sessClosed := sess.closed
+	sess.mu.RUnlock()
+
+	if sessClosed {
+		if releaseFlight != nil {
+			releaseFlight()
+		}
+		http.Error(w, "session closed", http.StatusNotFound)
+		return
+	}
+
+	if !masterSeen {
+		mi := inspectMasterPlaylist(body, playlistURL)
+		if mi.kind == masterSafeSingleVariant && !isSingleVariant && mi.variantURL != reqTarget && mi.variantURL != playlistURL {
+			out, _ := rewriteM3U8WithSegments(string(body), playlistURL, wrap)
+			sess.mu.Lock()
+			if !sess.closed && sess.adPlan == nil && sess.adFrozen == nil && !sess.adMasterSeen && sess.adSingleVariant == "" {
+				sess.adSingleVariant = mi.variantURL
+				sess.adMasterFrozen = &adMasterSnapshot{
+					targetURL:   reqTarget,
+					wrappedBody: out,
+				}
+			}
+			stillOpen := !sess.closed
+			sess.mu.Unlock()
+			if releaseFlight != nil {
+				releaseFlight()
+			}
+			if stillOpen {
+				p.storePlaylist(cacheKey, out, body)
+			}
+			writePlaylistBody(w, out)
+			return
+		}
+		if mi.kind != masterNone {
+			reason := mi.bypassReason
+			if reason == "" || (mi.kind == masterSafeSingleVariant && (isSingleVariant || mi.variantURL == reqTarget || mi.variantURL == playlistURL)) {
+				reason = BypassMasterPlaylist
+			}
+			out, _ := rewriteM3U8WithSegments(string(body), playlistURL, wrap)
+			plan := bypassPlan(playbackID, policy.Version, reason, 0, 0)
+			var notify *AdPlan
+			sess.mu.Lock()
+			if !sess.closed {
+				sess.adMasterSeen = true
+				sess.adSingleVariant = ""
+				if sess.adPlan == nil && sess.adFrozen == nil {
+					planCopy := plan.Clone()
+					sess.adPlan = &planCopy
+					notifyCopy := plan.Clone()
+					notify = &notifyCopy
+				}
+			}
+			stillOpen := !sess.closed
+			sess.mu.Unlock()
+			if releaseFlight != nil {
+				releaseFlight()
+			}
+			if notify != nil && onPlan != nil {
+				onPlan(*notify)
+			}
+			if stillOpen {
+				p.storePlaylist(cacheKey, out, body)
+			}
+			writePlaylistBody(w, out)
+			return
+		}
+	}
+
+	var (
+		filteredBody string
+		plan         AdPlan
+	)
+	if masterSeen {
+		filteredBody = string(body)
+		plan = bypassPlan(playbackID, policy.Version, BypassMasterVariant, 0, 0)
+	} else {
+		filteredBody, plan = FilterVODPlaylist(body, playlistURL, playbackID, policy)
+	}
+
+	out, segments := rewriteM3U8WithSegments(filteredBody, playlistURL, wrap)
+
+	// Publish immutable snapshot and plan before returning the playlist body.
+	var notify *AdPlan
+	sess.mu.Lock()
+	if !sess.closed {
+		if plan.Status == AdStatusBypassed && plan.BypassReason == BypassMasterPlaylist {
+			sess.adMasterSeen = true
+		}
+		canFreeze := !masterSeen && (plan.Status == AdStatusFiltered || plan.Status == AdStatusNoAds)
+		if sess.adPlan == nil && sess.adFrozen == nil && !masterSeen {
+			sess.adSingleVariant = ""
+			planCopy := plan.Clone()
+			sess.adPlan = &planCopy
+			if canFreeze {
+				sess.adFrozen = &adPlaylistSnapshot{
+					targetURL:   reqTarget,
+					baseURL:     playlistURL,
+					rawBody:     append([]byte(nil), body...),
+					wrappedBody: out,
+					plan:        planCopy,
+				}
+			}
+			notifyCopy := plan.Clone()
+			notify = &notifyCopy
+		}
+	}
+	sess.mu.Unlock()
+
+	if releaseFlight != nil {
+		releaseFlight()
+	}
+
+	if notify != nil && onPlan != nil {
+		onPlan(*notify)
+	}
+
+	sess.mu.RLock()
+	stillOpen := !sess.closed
+	sess.mu.RUnlock()
+	if stillOpen {
+		p.storePlaylist(cacheKey, out, body)
+		if p.hlsPrefetch != nil && isVODMediaPlaylist(body) && len(segments) > 1 {
+			scope, _, _ := strings.Cut(cacheKey, "|")
+			p.hlsPrefetch.registerPlaylist(scope, segments)
+		}
+	}
+	writePlaylistBody(w, out)
 }
 
 func (p *Proxy) apply(req *http.Request) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	applyMap(req, boundHeaders{headers: p.headers, origin: p.boundOrigin})
+}
+
+var (
+	utf8BOM   = []byte{0xEF, 0xBB, 0xBF}
+	extM3UTag = []byte("#EXTM3U")
+)
+
+func trimPlaylistPrefix(b []byte) []byte {
+	b = bytes.TrimPrefix(b, utf8BOM)
+	return bytes.TrimSpace(b)
+}
+
+func hasEXTM3UPrefix(b []byte) bool {
+	return len(b) > 0 && bytes.HasPrefix(trimPlaylistPrefix(b), extM3UTag)
+}
+
+func couldBeM3U8Prefix(b []byte, truncated bool) bool {
+	if truncated && len(b) > 0 && len(b) < len(utf8BOM) && bytes.HasPrefix(utf8BOM, b) {
+		return true
+	}
+	b = bytes.TrimPrefix(b, utf8BOM)
+	b = bytes.TrimLeft(b, " \t\r\n")
+	if len(b) == 0 {
+		return truncated
+	}
+	if bytes.HasPrefix(b, extM3UTag) {
+		return true
+	}
+	if truncated && len(b) < len(extM3UTag) && bytes.HasPrefix(extM3UTag, b) {
+		return true
+	}
+	return false
+}
+
+func isDefiniteNonHLSContentType(ct string) bool {
+	if playlist(ct, "") {
+		return false
+	}
+	mt, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(ct)), ";")
+	mt = strings.TrimSpace(mt)
+	return strings.HasPrefix(mt, "video/") || strings.HasPrefix(mt, "audio/") || mt == "application/mp4"
+}
+
+func responseStartsAtZero(resp *http.Response, sniffed, bufLen int) (startsAtZero, truncated bool) {
+	switch resp.StatusCode {
+	case http.StatusOK:
+		return true, sniffed == bufLen
+	case http.StatusPartialContent:
+		start, end, total, ok := parseContentRange(resp.Header.Get("Content-Range"))
+		if !ok {
+			return false, true
+		}
+		return start == 0, end < total-1 || sniffed == bufLen
+	default:
+		return false, true
+	}
 }
 
 func playlist(ct, pth string) bool {
