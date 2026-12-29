@@ -332,8 +332,8 @@ func (a *app) sourcesLiveTab(c *ui.Context, liveChannels int) {
 		ui.Box(c).FillWidth().Height(1).Background(p.divider).PassThrough()
 		if len(a.live.sources) == 0 {
 			emptyBox := ui.Column(c).FillWidth().Padding(36, 20).Gap(10).Center()
-			applyInteractiveSurface(emptyBox, p, 12, false).Children(func() {
-				ui.Text(c, "还没有可用的直播来源").FontSize(16).Bold()
+			applyInteractiveSurface(emptyBox, p, 14, false).Children(func() {
+				ui.Text(c, "还没有可用的直播来源").FontSize(17).Bold()
 				ui.Text(c, "添加 M3U / M3U8 或 TXT 频道表地址，即可在「直播」页分组看电视。").
 					FontSize(13).TextColor(p.textMuted)
 				if primaryButton(c, "添加直播源").Label("空态添加直播源").Disabled(a.running(jobSourceProfile)).Clicked() {
@@ -346,7 +346,7 @@ func (a *app) sourcesLiveTab(c *ui.Context, liveChannels int) {
 		ui.Column(c).FillWidth().Gap(12).Children(func() {
 			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Grow(1).MinWidth(0).Children(func() {
-					ui.Text(c, fmt.Sprintf("已识别的直播来源（%d 个）", len(a.live.sources))).FontSize(15).Bold().SingleLine()
+					ui.Text(c, fmt.Sprintf("已识别的直播来源（%d 个）", len(a.live.sources))).FontSize(14).Bold().SingleLine()
 					if liveChannels > 0 {
 						ui.Text(c, fmt.Sprintf("%d 频道", liveChannels)).
 							Padding(2, 8).Radius(99).FontSize(11).Bold().FontFeatures("tnum").
@@ -363,7 +363,7 @@ func (a *app) sourcesLiveTab(c *ui.Context, liveChannels int) {
 				animGoLiveFg := goLive.AnimateColor("go-live-fg", fg, animColor)
 				applyPressPose(goLive)
 				goLive.Children(func() {
-					ui.Text(c, "前往直播 ›").FontSize(12).TextColor(animGoLiveFg).SingleLine().PassThrough()
+					ui.Text(c, "前往直播 ›").FontSize(12.5).TextColor(animGoLiveFg).SingleLine().PassThrough()
 				})
 				if goLive.Clicked() {
 					a.switchTab(routeLive)
@@ -378,7 +378,7 @@ func (a *app) sourcesLiveTab(c *ui.Context, liveChannels int) {
 						name = fmt.Sprintf("直播来源 %d", i+1)
 					}
 					row := ui.Row(c).Key(fmt.Sprintf("live-src-%d", i)).FillWidth().Padding(12, 15).Gap(12).AlignItems(ui.Center)
-					applyInteractiveSurface(row, p, 11, row.Hovered())
+					applyInteractiveSurface(row, p, 9, row.Hovered())
 					if active {
 						row.Border(1, p.accentBorder)
 					}
@@ -390,13 +390,13 @@ func (a *app) sourcesLiveTab(c *ui.Context, liveChannels int) {
 						animDot := row.AnimateColor("lsrc-dot", dotColor, animColor)
 						ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 							ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
-								ui.Box(c).Size(7, 7).Radius(4).Background(animDot).PassThrough()
-								ui.Text(c, name).FontSize(13.5).Bold().SingleLine()
+								ui.Box(c).Size(7, 7).Radius(6).Background(animDot).PassThrough()
+								ui.Text(c, name).FontSize(14).Bold().SingleLine()
 								if active {
 									specMicroBadge(c, "当前源", true)
 								}
 							})
-							ui.Text(c, a.liveSourceSubtitle(i, src)).FontSize(12).TextColor(p.textMuted).SingleLine()
+							ui.Text(c, a.liveSourceSubtitle(i, src)).FontSize(12.5).TextColor(p.textMuted).SingleLine()
 						})
 						if glassButton(c.Key(fmt.Sprintf("enter-live-%d", i)), "进入直播").Padding(6, 14).Label("进入直播 " + name).Clicked() {
 							a.enterLiveSource(i)
@@ -451,7 +451,7 @@ func (a *app) sourceProfilesSection(c *ui.Context, live bool, liveChannels int) 
 	ui.Column(c).FillWidth().Gap(12).Children(func() {
 		ui.Row(c).FillWidth().Wrap().Gap(10).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 			ui.Row(c).Wrap().Gap(9).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, title).FontSize(15).Bold().SingleLine()
+				ui.Text(c, title).FontSize(14).Bold().SingleLine()
 				switch {
 				case len(items) > 1:
 					ui.Text(c, fmt.Sprintf("%d 个配置 · 点击任意卡片原位切换", len(items))).
@@ -467,14 +467,14 @@ func (a *app) sourceProfilesSection(c *ui.Context, live bool, liveChannels int) 
 						FontSize(12).TextColor(p.textFaint)
 				}
 			})
-			addBtn := ui.ButtonBase(c.Key(fmt.Sprintf("add-backup-%t", live))).Padding(4, 9).Radius(7).Cursor(ui.CursorPointer).
+			addBtn := ui.ButtonBase(c.Key(fmt.Sprintf("add-backup-%t", live))).Padding(4, 9).Radius(6).Cursor(ui.CursorPointer).
 				Label("添加备用").Disabled(busy)
 			if addBtn.Hovered() && !busy {
 				addBtn.Background(p.accentSoft)
 			}
 			applyPressPose(addBtn)
 			addBtn.Children(func() {
-				ui.Text(c, "+ 添加备用").FontSize(12).Bold().TextColor(p.accentLightText).SingleLine().PassThrough()
+				ui.Text(c, "+ 添加备用").FontSize(12.5).Bold().TextColor(p.accentLightText).SingleLine().PassThrough()
 			})
 			if addBtn.Clicked() {
 				a.openSourceBackupDialog(live)
@@ -487,12 +487,12 @@ func (a *app) sourceProfilesSection(c *ui.Context, live bool, liveChannels int) 
 				if liveChannels > 0 {
 					note = fmt.Sprintf("当前继承 %d 个频道 · 如需独立订阅可点击右上角「添加直播源」。", liveChannels)
 				}
-				ui.Text(c, note).FontSize(12).TextColor(p.textFaint)
+				ui.Text(c, note).FontSize(12.5).TextColor(p.textFaint)
 				return
 			}
 			emptyBox := ui.Column(c).FillWidth().Padding(28, 20).Gap(10).Center()
-			applyInteractiveSurface(emptyBox, p, 12, false).Children(func() {
-				ui.Text(c, emptyHeadline).FontSize(15).Bold()
+			applyInteractiveSurface(emptyBox, p, 14, false).Children(func() {
+				ui.Text(c, emptyHeadline).FontSize(14).Bold()
 				ui.Text(c, emptyBody).FontSize(12.5).TextColor(p.textMuted)
 				if !live {
 					if primaryButton(c, "添加片源").Label("空态添加片源").Disabled(busy).Clicked() {
@@ -536,35 +536,35 @@ func (a *app) renderActiveProfileCard(c *ui.Context, live bool, prof sourceProfi
 	p := paletteFor(c)
 	key := fmt.Sprintf("profile-active-%t-%s", live, prof.URL)
 	card := ui.Row(c.Key(key)).Grow(1).MinWidth(0).Clip()
-	applyInteractiveSurface(card, p, 12, false)
+	applyInteractiveSurface(card, p, 14, false)
 	card.Background(ui.RGBA(255, 90, 64, 0.085)).Border(1, p.accentBorder)
 	card.Children(func() {
 		// Rounded coral rail matching the active sidebar item.
-		ui.Box(c).Width(3).FillHeight().Margin(10, 0, 10, 2).Radius(2).Background(p.accent).PassThrough()
+		ui.Box(c).Width(3).FillHeight().Margin(10, 0, 10, 2).Radius(6).Background(p.accent).PassThrough()
 		ui.Column(c).Grow(1).MinWidth(0).Padding(12, 14, 10, 11).Gap(9).Children(func() {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(14, 14).Radius(7).Background(p.accent).Center().PassThrough().Children(func() {
-					ui.Box(c).Size(5, 5).Radius(3).Background(p.accentText).PassThrough()
+				ui.Box(c).Size(14, 14).Radius(6).Background(p.accent).Center().PassThrough().Children(func() {
+					ui.Box(c).Size(5, 5).Radius(6).Background(p.accentText).PassThrough()
 				})
-				ui.Text(c, sourceProfileDisplayName(prof)).FontSize(13.5).Bold().SingleLine().Grow(1).MinWidth(0)
+				ui.Text(c, sourceProfileDisplayName(prof)).FontSize(14).Bold().SingleLine().Grow(1).MinWidth(0)
 				specMicroBadge(c, "使用中", true)
 			})
 			ui.Column(c).FillWidth().Padding(0, 0, 0, 22).Gap(3).Children(func() {
-				ui.Text(c, prof.URL).FontSize(11.5).TextColor(p.textMuted).SingleLine().Selectable()
+				ui.Text(c, prof.URL).FontSize(11).TextColor(p.textMuted).SingleLine().Selectable()
 				if !live && prof.Assets != "" {
 					ui.Text(c, "脚本依赖目录："+prof.Assets).FontSize(11).TextColor(p.textFaint).SingleLine()
 				}
 			})
-			ui.Box(c).FillWidth().Height(1).Background(ui.RGBA(255, 255, 255, 0.06)).PassThrough()
+			ui.Box(c).FillWidth().Height(1).Background(p.fill).PassThrough()
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-				ui.Text(c, "当前生效配置").FontSize(11.5).TextColor(p.textFaint).SingleLine()
+				ui.Text(c, "当前生效配置").FontSize(11).TextColor(p.textFaint).SingleLine()
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					if !live && a.library.root != nil {
 						refreshLabel := "刷新配置"
 						if a.running(jobConfig) {
 							refreshLabel = "刷新中…"
 						}
-						if ghostButton(c, refreshLabel).Padding(4, 9).FontSize(11.5).Disabled(busy).Clicked() {
+						if ghostButton(c, refreshLabel).Padding(4, 9).FontSize(11).Disabled(busy).Clicked() {
 							a.refreshConfig(prof.URL)
 						}
 					}
@@ -590,7 +590,7 @@ func (a *app) renderInactiveProfileCard(c *ui.Context, live bool, prof sourcePro
 	key := fmt.Sprintf("source-backup-%t-%s", live, prof.URL)
 	card := ui.Column(c.Key(key)).Grow(1).MinWidth(0).Clip()
 	hovered := card.Hovered() && !busy
-	applyInteractiveSurface(card, p, 12, hovered)
+	applyInteractiveSurface(card, p, 14, hovered)
 	if isSwitching {
 		card.Border(1, p.accentBorder)
 	}
@@ -605,15 +605,15 @@ func (a *app) renderInactiveProfileCard(c *ui.Context, live bool, prof sourcePro
 					loadingIndicator(c, 13, p.accent)
 				})
 			} else {
-				ringBorder := ui.RGBA(255, 255, 255, 0.25)
+				ringBorder := p.lineStrong
 				if hovered || btn.Hovered() {
 					ringBorder = p.accentLightText
 				}
-				ui.Box(c).Margin(2, 0, 0, 0).Size(14, 14).Radius(7).Border(1.5, ringBorder).PassThrough()
+				ui.Box(c).Margin(2, 0, 0, 0).Size(14, 14).Radius(6).Border(1.5, ringBorder).PassThrough()
 			}
 			ui.Column(c).Grow(1).MinWidth(0).Gap(3).PassThrough().Children(func() {
-				ui.Text(c, sourceProfileDisplayName(prof)).FontSize(13.5).Bold().TextColor(p.text).SingleLine().PassThrough()
-				ui.Text(c, shortDisplayURL(prof.URL)).FontSize(11.5).TextColor(p.textFaint).SingleLine().PassThrough()
+				ui.Text(c, sourceProfileDisplayName(prof)).FontSize(14).Bold().TextColor(p.text).SingleLine().PassThrough()
+				ui.Text(c, shortDisplayURL(prof.URL)).FontSize(11).TextColor(p.textFaint).SingleLine().PassThrough()
 				if !live && prof.Assets != "" {
 					ui.Text(c, "脚本目录："+prof.Assets).FontSize(11).TextColor(p.textFaint).SingleLine().PassThrough()
 				}
@@ -624,7 +624,7 @@ func (a *app) renderInactiveProfileCard(c *ui.Context, live bool, prof sourcePro
 			a.activateSourceProfile(live, prof)
 		}
 
-		ui.Box(c).FillWidth().Height(1).Background(ui.RGBA(255, 255, 255, 0.06)).PassThrough()
+		ui.Box(c).FillWidth().Height(1).Background(p.fill).PassThrough()
 		ui.Row(c).FillWidth().Padding(6, 12, 8, 14).Gap(8).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 			statusText := "点击切换为此源"
 			statusColor := p.textFaint
@@ -634,7 +634,7 @@ func (a *app) renderInactiveProfileCard(c *ui.Context, live bool, prof sourcePro
 			} else if hovered || btn.Hovered() {
 				statusColor = p.accentLightText
 			}
-			ui.Text(c, statusText).FontSize(11.5).TextColor(statusColor).SingleLine()
+			ui.Text(c, statusText).FontSize(11).TextColor(statusColor).SingleLine()
 			if !busy && a.armedDangerButtonStyled(c, key, "移除备用", "确认移除？", "", 3, 9, 11.5) {
 				if err := a.removeSourceProfile(live, prof.URL); err != nil {
 					a.setBackgroundError("移除备用源失败：" + err.Error())
@@ -690,7 +690,7 @@ func (a *app) sourcesSitesOverviewSection(c *ui.Context, stats sourcesSiteStats)
 			})
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				if !a.sourcesSitesCollapsed && a.sourcesSiteFilter == sourcesFilterFailed && stats.failed > 0 {
-					recoverAllBtn := ui.ButtonBase(c.Key("sources-recover-all")).Padding(4, 10).Radius(7).Cursor(ui.CursorPointer).Label("全部恢复")
+					recoverAllBtn := ui.ButtonBase(c.Key("sources-recover-all")).Padding(4, 10).Radius(6).Cursor(ui.CursorPointer).Label("全部恢复")
 					rBg := p.surfaceSubtle
 					rBorder := p.border
 					rFg := p.textMuted
@@ -702,7 +702,7 @@ func (a *app) sourcesSitesOverviewSection(c *ui.Context, stats sourcesSiteStats)
 					animRFg := animateButtonChrome(recoverAllBtn, "src-rec-all", rBg, rBorder, rFg)
 					applyPressPose(recoverAllBtn)
 					recoverAllBtn.Children(func() {
-						ui.Text(c, "全部恢复").FontSize(11.5).TextColor(animRFg).SingleLine().PassThrough()
+						ui.Text(c, "全部恢复").FontSize(11).TextColor(animRFg).SingleLine().PassThrough()
 					})
 					if recoverAllBtn.Clicked() {
 						count := stats.failed
@@ -716,7 +716,7 @@ func (a *app) sourcesSitesOverviewSection(c *ui.Context, stats sourcesSiteStats)
 					if a.sourcesSortByLatency {
 						sortText = "延迟从快到慢"
 					}
-					sortBtn := ui.ButtonBase(c.Key("sources-sort-latency")).Padding(4, 8).Radius(7).Cursor(ui.CursorPointer).Label("切换排序")
+					sortBtn := ui.ButtonBase(c.Key("sources-sort-latency")).Padding(4, 8).Radius(6).Cursor(ui.CursorPointer).Label("切换排序")
 					fg := p.textFaint
 					if a.sourcesSortByLatency {
 						fg = p.accentLightText
@@ -727,7 +727,7 @@ func (a *app) sourcesSitesOverviewSection(c *ui.Context, stats sourcesSiteStats)
 					}
 					applyPressPose(sortBtn)
 					sortBtn.Children(func() {
-						ui.Text(c, sortText).FontSize(11.5).TextColor(fg).SingleLine().PassThrough()
+						ui.Text(c, sortText).FontSize(11).TextColor(fg).SingleLine().PassThrough()
 					})
 					if sortBtn.Clicked() {
 						a.sourcesSortByLatency = !a.sourcesSortByLatency
@@ -737,7 +737,7 @@ func (a *app) sourcesSitesOverviewSection(c *ui.Context, stats sourcesSiteStats)
 				if a.sourcesSitesCollapsed {
 					collapseText = "展开站点"
 				}
-				cBtn := ui.ButtonBase(c.Key("sources-sites-collapse")).Padding(4, 8).Radius(7).Cursor(ui.CursorPointer).Label(collapseText)
+				cBtn := ui.ButtonBase(c.Key("sources-sites-collapse")).Padding(4, 8).Radius(6).Cursor(ui.CursorPointer).Label(collapseText)
 				cFg := p.textFaint
 				if cBtn.Hovered() {
 					cFg = p.text
@@ -745,7 +745,7 @@ func (a *app) sourcesSitesOverviewSection(c *ui.Context, stats sourcesSiteStats)
 				}
 				applyPressPose(cBtn)
 				cBtn.Children(func() {
-					ui.Text(c, collapseText).FontSize(11.5).TextColor(cFg).SingleLine().PassThrough()
+					ui.Text(c, collapseText).FontSize(11).TextColor(cFg).SingleLine().PassThrough()
 				})
 				if cBtn.Clicked() {
 					a.sourcesSitesCollapsed = !a.sourcesSitesCollapsed
@@ -803,7 +803,7 @@ func (a *app) sourcesSitesOverviewSection(c *ui.Context, stats sourcesSiteStats)
 		ui.Row(c).FillWidth().Padding(4, 0, 0, 0).Wrap().Gap(10).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 			ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 				siteLegendItem(c, p.success, "<300ms 极快")
-				siteLegendItem(c, ui.Hex("#64c98b"), "正常")
+				siteLegendItem(c, p.success, "正常")
 				siteLegendItem(c, p.warning, "≥1.2s 偏慢")
 			})
 			var parts []string
@@ -815,7 +815,7 @@ func (a *app) sourcesSitesOverviewSection(c *ui.Context, stats sourcesSiteStats)
 				parts = append(parts, fmt.Sprintf("%d 个暂不兼容站点", stats.unsupported))
 			}
 			parts = append(parts, "首页与搜索自动聚合，点击站点可浏览分类")
-			ui.Text(c, strings.Join(parts, " · ")).FontSize(11.5).FontFeatures("tnum").TextColor(p.textFaint)
+			ui.Text(c, strings.Join(parts, " · ")).FontSize(11).FontFeatures("tnum").TextColor(p.textFaint)
 		})
 	})
 }
@@ -823,7 +823,7 @@ func (a *app) sourcesSitesOverviewSection(c *ui.Context, stats sourcesSiteStats)
 func siteLegendItem(c *ui.Context, dotColor ui.Color, label string) {
 	p := paletteFor(c)
 	ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Size(6, 6).Radius(3).Background(dotColor).PassThrough()
+		ui.Box(c).Size(6, 6).Radius(6).Background(dotColor).PassThrough()
 		ui.Text(c, label).FontSize(11).TextColor(p.textFaint).SingleLine()
 	})
 }
@@ -942,7 +942,7 @@ func (a *app) documentSites(c *ui.Context, document *libraryDocument, cols int, 
 	label := fmt.Sprintf("%s · %d 个站点", name, len(visible))
 	if a.sourcesSiteFilter != sourcesFilterAll {
 		ui.Column(c).Key(document.doc.URL + "-filtered").FillWidth().Gap(7).Children(func() {
-			ui.Text(c, label).FontSize(12).TextColor(p.textFaint)
+			ui.Text(c, label).FontSize(12.5).TextColor(p.textFaint)
 			renderGrid()
 		})
 		return len(visible)
@@ -957,11 +957,11 @@ func (a *app) documentSites(c *ui.Context, document *libraryDocument, cols int, 
 // overview stays informative without visually competing with source configs.
 func sourceQuietSiteTile(c *ui.Context, key, name string, isPan bool, latencyText string, tier int, failed bool) ui.Element {
 	p := paletteFor(c)
-	btn := ui.ButtonBase(c.Key(key)).Grow(1).MinWidth(0).Height(35).Padding(0, 10).Gap(7).Radius(8).
+	btn := ui.ButtonBase(c.Key(key)).Grow(1).MinWidth(0).Height(35).Padding(0, 10).Gap(7).Radius(9).
 		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(name)
-	bg := ui.RGBA(255, 255, 255, 0.036)
+	bg := p.fill
 	border := ui.Transparent
-	dot := ui.Hex("#64c98b")
+	dot := p.success
 	nameColor := ui.RGBA(236, 240, 248, 0.86)
 	switch {
 	case failed:
@@ -982,7 +982,7 @@ func sourceQuietSiteTile(c *ui.Context, key, name string, isPan bool, latencyTex
 			dot = p.textFaint
 		}
 		if btn.Hovered() {
-			bg = ui.RGBA(255, 255, 255, 0.085)
+			bg = p.fillHover
 			border = p.border
 			nameColor = p.text
 		}
@@ -990,11 +990,11 @@ func sourceQuietSiteTile(c *ui.Context, key, name string, isPan bool, latencyTex
 	animName := animateButtonChrome(btn, "site-quiet", bg, border, nameColor)
 	animDot := btn.AnimateColor("site-quiet-dot", dot, animColor)
 	btn.Children(func() {
-		ui.Box(c).Size(6, 6).Radius(3).Background(animDot).PassThrough()
+		ui.Box(c).Size(6, 6).Radius(6).Background(animDot).PassThrough()
 		ui.Row(c).Grow(1).MinWidth(0).Gap(5).AlignItems(ui.Center).PassThrough().Children(func() {
-			ui.Text(c, name).FontSize(12).TextColor(animName).SingleLine().PassThrough()
+			ui.Text(c, name).FontSize(12.5).TextColor(animName).SingleLine().PassThrough()
 			if isPan {
-				ui.Text(c, "网盘").Padding(1, 5).Radius(4).FontSize(9.5).Bold().
+				ui.Text(c, "网盘").Padding(1, 5).Radius(6).FontSize(11).Bold().
 					Background(p.accentSoft).TextColor(p.accentLightText).SingleLine().PassThrough()
 			}
 		})
@@ -1018,7 +1018,7 @@ func sourceQuietSiteTile(c *ui.Context, key, name string, isPan bool, latencyTex
 
 func sourceFailedSiteTile(c *ui.Context, key, name string, isPan bool, statusText, tooltip string) (openClicked, recoverClicked bool) {
 	p := paletteFor(c)
-	row := ui.Row(c.Key(key+"-row")).Grow(1).MinWidth(0).Height(35).Padding(0, 5, 0, 10).Gap(6).Radius(8).
+	row := ui.Row(c.Key(key+"-row")).Grow(1).MinWidth(0).Height(35).Padding(0, 5, 0, 10).Gap(6).Radius(9).
 		AlignItems(ui.Center).Background(ui.RGBA(239, 68, 68, 0.08)).Border(1, ui.Transparent)
 	if row.Hovered() {
 		row.Background(ui.RGBA(239, 68, 68, 0.14)).Border(1, p.dangerBorder)
@@ -1032,16 +1032,16 @@ func sourceFailedSiteTile(c *ui.Context, key, name string, isPan bool, statusTex
 		}
 		animName := openBtn.AnimateColor("site-failed-fg", nameColor, animColor)
 		openBtn.Children(func() {
-			ui.Box(c).Size(6, 6).Radius(3).Background(p.danger).Shrink(0).PassThrough()
+			ui.Box(c).Size(6, 6).Radius(6).Background(p.danger).Shrink(0).PassThrough()
 			ui.Row(c).Grow(1).MinWidth(0).Gap(5).AlignItems(ui.Center).PassThrough().Children(func() {
-				ui.Text(c, name).FontSize(12).TextColor(animName).SingleLine().PassThrough()
+				ui.Text(c, name).FontSize(12.5).TextColor(animName).SingleLine().PassThrough()
 				if isPan {
-					ui.Text(c, "网盘").Padding(1, 5).Radius(4).FontSize(9.5).Bold().
+					ui.Text(c, "网盘").Padding(1, 5).Radius(6).FontSize(11).Bold().
 						Background(p.accentSoft).TextColor(p.accentLightText).SingleLine().PassThrough()
 				}
 			})
 			if statusText != "" {
-				ui.Text(c, statusText).FontSize(10.5).FontFeatures("tnum").
+				ui.Text(c, statusText).FontSize(11).FontFeatures("tnum").
 					TextColor(p.dangerLightText).SingleLine().Shrink(0).PassThrough()
 			}
 		})
@@ -1049,11 +1049,11 @@ func sourceFailedSiteTile(c *ui.Context, key, name string, isPan bool, statusTex
 
 		recBtn := ui.ButtonBase(c.Key(key+"-recover")).Height(24).Padding(0, 8).Radius(6).
 			AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).Label("恢复 " + name).Tooltip("移出失效列表并允许搜索")
-		rBg := ui.RGBA(255, 255, 255, 0.08)
-		rBorder := ui.RGBA(255, 255, 255, 0.12)
+		rBg := p.fillHover
+		rBorder := p.lineStrong
 		rFg := p.textMuted
 		if recBtn.Hovered() {
-			rBg = ui.RGBA(255, 255, 255, 0.18)
+			rBg = p.fillSelected
 			rBorder = p.borderControl
 			rFg = p.text
 		}

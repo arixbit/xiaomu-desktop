@@ -866,7 +866,7 @@ func (a *app) historyView(c *ui.Context) {
 				if row > 0 {
 					topPad = 8
 				}
-				ui.Text(c, r.heading).Key(r.key).FontSize(13).Bold().TextColor(p.textMuted).Padding(topPad, 0, 2, 0)
+				ui.Text(c, r.heading).Key(r.key).FontSize(12.5).Bold().TextColor(p.textMuted).Padding(topPad, 0, 2, 0)
 				return
 			}
 			if r.entry < len(h.entries) {
@@ -881,20 +881,20 @@ func (a *app) historyRow(c *ui.Context, i int, e historyEntry) {
 	available := a.historyAvailable(e)
 	row := ui.Row(c).Key(e.dedupKey()).FillWidth().Padding(10, 14, 10, 12).Gap(14).
 		AlignItems(ui.Center)
-	applyInteractiveSurface(row, p, 12, row.Hovered())
+	applyInteractiveSurface(row, p, 14, row.Hovered())
 	row.Children(func() {
 		mainArea := ui.Row(c).Grow(1).MinWidth(0).Gap(14).AlignItems(ui.Center)
 		if available {
 			mainArea.Cursor(ui.CursorPointer)
 		}
 		mainArea.Children(func() {
-			posterBox := ui.Box(c).Size(48, 68).Radius(8).Clip().Background(p.cardPlaceholder).Border(1, p.border)
+			posterBox := ui.Box(c).Size(48, 68).Radius(9).Clip().Background(p.cardPlaceholder).Border(1, p.border)
 			posterBox.Children(func() {
 				applyPosterImage(c, posterBox, a.historyPoster(c, e))
 			})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 				ui.Text(c, e.Name).FontSize(14).Bold().TextColor(p.text).SingleLine()
-				ui.Text(c, e.progress()).FontSize(12).TextColor(p.textMuted).SingleLine()
+				ui.Text(c, e.progress()).FontSize(12.5).TextColor(p.textMuted).SingleLine()
 				if e.Duration > 0 {
 					progress := max(0, min(e.Position/e.Duration, 1))
 					ui.Progress(c, progress).Height(3).FillWidth().MaxWidth(260).Label("观看进度")
@@ -915,7 +915,7 @@ func (a *app) historyRow(c *ui.Context, i int, e historyEntry) {
 					originColor = p.warning
 				}
 				if origin != "" {
-					ui.Text(c, origin).FontSize(11.5).TextColor(originColor).SingleLine()
+					ui.Text(c, origin).FontSize(11).TextColor(originColor).SingleLine()
 				}
 			})
 		})
@@ -962,7 +962,7 @@ func (a *app) historyRow(c *ui.Context, i int, e historyEntry) {
 					a.openImportDialog()
 				}
 			}
-			removeBtn := ui.ButtonBase(c.Key("hist-remove-"+e.dedupKey())).Size(30, 30).Radius(8).Center().
+			removeBtn := ui.ButtonBase(c.Key("hist-remove-"+e.dedupKey())).Size(30, 30).Radius(9).Center().
 				Cursor(ui.CursorPointer).Label("移除 " + e.Name).Tooltip("移除记录")
 			rmBg := p.surfaceSubtle
 			rmBorder := p.border

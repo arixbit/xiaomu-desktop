@@ -674,24 +674,25 @@ func (a *app) danmakuPopoverStatus() (text string, color ui.Color) {
 }
 
 func (a *app) danmakuButton(c *ui.Context) {
+	pal := paletteFor(c)
 	if !a.canUseDanmaku() {
 		return
 	}
 	enabled := a.preferences.Danmaku.Enabled
 	wbOpen := a.danmaku.open
 	needsAttention := enabled && !a.running(jobDanmaku) && (a.danmaku.failed || (len(a.danmaku.episodes) > 0 && a.danmaku.selected == nil))
-	btn := ui.ButtonBase(c.Key("player-danmaku-btn")).Size(34, 34).Radius(10).Center().
+	btn := ui.ButtonBase(c.Key("player-danmaku-btn")).Size(34, 34).Radius(9).Center().
 		Cursor(ui.CursorPointer).Label("弹幕").Description(a.danmakuButtonLabel() + " · 单击开关，悬停或右键打开弹幕工作台")
 	bg := ui.Transparent
 	if wbOpen || a.danmaku.hover.open {
-		bg = ui.RGBA(255, 255, 255, 0.14)
+		bg = pal.fillSelected
 	} else if btn.Hovered() {
-		bg = ui.RGBA(255, 255, 255, 0.12)
+		bg = pal.fillHover
 	}
 	btn.Background(btn.AnimateColor("dm-btn-bg", bg, animColor))
 	applyPressPose(btn)
 	btn.Children(func() {
-		fill := playerCoral
+		fill := pal.accent
 		if a.danmaku.failed {
 			fill = ui.RGBA(245, 158, 11, 0.88)
 		}
@@ -703,7 +704,7 @@ func (a *app) danmakuButton(c *ui.Context) {
 			badgeBd = fill
 			txtFg = ui.RGB(255, 255, 255)
 		}
-		badge := ui.Box(c.Key("dm-badge")).Size(22, 17).Radius(4.5).Center().PassThrough()
+		badge := ui.Box(c.Key("dm-badge")).Size(22, 17).Radius(6).Center().PassThrough()
 		badge.Background(badge.AnimateColor("dm-b-bg", badgeBg, animColor)).
 			Border(1.4, badge.AnimateColor("dm-b-bd", badgeBd, animColor))
 		animTxt := badge.AnimateColor("dm-b-fg", txtFg, animColor)
@@ -717,7 +718,7 @@ func (a *app) danmakuButton(c *ui.Context) {
 			}
 		})
 		if needsAttention {
-			ui.Box(c.Key("dm-alert-dot")).Size(6, 6).Radius(3).Absolute().Top(4).Right(4).
+			ui.Box(c.Key("dm-alert-dot")).Size(6, 6).Radius(6).Absolute().Top(4).Right(4).
 				Background(ui.RGB(245, 185, 91)).Border(1, ui.RGBA(11, 15, 28, 0.90)).
 				Transition(transMicroBadge).PassThrough()
 		}
@@ -742,9 +743,9 @@ var danmakuScrollbar = ui.ScrollbarStyle{
 	ThumbWidth: 5,
 	Radius:     3,
 	MinLength:  24,
-	Thumb:      ui.RGBA(255, 255, 255, 0.28),
-	Hover:      ui.RGBA(255, 255, 255, 0.48),
-	Active:     ui.RGBA(255, 255, 255, 0.68),
+	Thumb:      ui.RGBA(255, 255, 255, 0.22),
+	Hover:      ui.RGBA(255, 255, 255, 0.42),
+	Active:     ui.RGBA(255, 255, 255, 0.62),
 }
 
 const maxDanmakuOffset = 10 * time.Minute

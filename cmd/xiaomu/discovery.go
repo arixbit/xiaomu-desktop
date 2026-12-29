@@ -348,13 +348,13 @@ func (a *app) homeView(c *ui.Context) {
 			tip = "刷新中…"
 			iconColor = p.textFaint
 		}
-		btn := ui.ButtonBase(c.Key("discovery-refresh")).Size(30, 30).Shrink(0).Radius(8).Center().
+		btn := ui.ButtonBase(c.Key("discovery-refresh")).Size(30, 30).Shrink(0).Radius(9).Center().
 			Cursor(ui.CursorPointer).Label("刷新榜单").Tooltip(tip).Disabled(list.loading)
 		bg := p.controlBg
 		border := p.borderControl
 		if btn.Hovered() && !list.loading {
 			bg = p.controlHover
-			border = ui.RGBA(255, 255, 255, 0.20)
+			border = p.lineStrong
 			iconColor = p.text
 		}
 		animIconColor := animateButtonChrome(btn, "disc-ref", bg, border, iconColor)
@@ -381,8 +381,8 @@ func (a *app) homeView(c *ui.Context) {
 			fg = p.text
 		}
 		btn.Label("全部分类 ›").Children(func() {
-			ui.Text(c, "全部分类").FontSize(12).TextColor(btn.AnimateColor("category-fg", fg, animColor)).SingleLine().PassThrough()
-			ui.Text(c, "›").FontSize(15).TextColor(p.accent).SingleLine().PassThrough()
+			ui.Text(c, "全部分类").FontSize(12.5).TextColor(btn.AnimateColor("category-fg", fg, animColor)).SingleLine().PassThrough()
+			ui.Text(c, "›").FontSize(14).TextColor(p.accent).SingleLine().PassThrough()
 		})
 		applyPressPose(btn)
 		if btn.Clicked() {
@@ -601,7 +601,7 @@ func (a *app) discoveryView(c *ui.Context) {
 	p := paletteFor(c)
 	if list.message != "" {
 		ui.Row(c).Key("discovery-message").FillWidth().Padding(0, scrollGutter, 0, 0).Gap(10).AlignItems(ui.Center).Transition(transInlineReveal).Children(func() {
-			ui.Text(c, list.message).FontSize(13).Grow(1)
+			ui.Text(c, list.message).FontSize(12.5).Grow(1)
 			if glassButton(c, "重试").Disabled(list.loading || list.loadingMore).Clicked() {
 				if list.moreFailed && list.feed.HasMore() {
 					a.loadMoreDiscovery()
@@ -652,7 +652,7 @@ func (a *app) discoveryView(c *ui.Context) {
 			if list.feed.Total > 0 {
 				status = fmt.Sprintf("正在加载更多…（已显示 %d / %d）", len(list.feed.Subjects), list.feed.Total)
 			}
-			ui.Text(c, status).FontSize(13).FontFeatures("tnum").TextColor(p.textMuted).ContentTransition(ctNumeric)
+			ui.Text(c, status).FontSize(12.5).FontFeatures("tnum").TextColor(p.textMuted).ContentTransition(ctNumeric)
 			ui.Spacer(c)
 		})
 	}

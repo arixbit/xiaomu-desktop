@@ -380,14 +380,14 @@ func (a *app) privateSearchProgress(c *ui.Context, showPending bool) {
 	if showPending && s.pending > 0 {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			loadingIndicator(c, 14, p.textMuted)
-			ui.Text(c, "正在搜索私人库…").FontSize(13).TextColor(p.textMuted)
+			ui.Text(c, "正在搜索私人库…").FontSize(12.5).TextColor(p.textMuted)
 		})
 	}
 	if len(s.issues) == 0 {
 		return
 	}
 	ui.Row(c).FillWidth().Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
-		ui.Text(c, fmt.Sprintf("%d 个私人库未能完整搜索", len(s.issues))).FontSize(13).TextColor(p.textMuted)
+		ui.Text(c, fmt.Sprintf("%d 个私人库未能完整搜索", len(s.issues))).FontSize(12.5).TextColor(p.textMuted)
 		if !a.library.search.stopped && glassButton(c, "重试私人库").Disabled(s.pending > 0).Clicked() {
 			a.retryPrivateSearch()
 		}
@@ -403,7 +403,7 @@ func (a *app) privateSearchProgress(c *ui.Context, showPending bool) {
 		ui.Scroll(c.Key("private-search-issues")).FillWidth().Height(float32(min(3, len(s.issues)) * 23)).
 			ScrollbarStyle(appScrollbar).Children(func() {
 			for i, issue := range s.issues {
-				ui.Text(c.Key(i), issue.text).Height(23).FontSize(13).TextColor(p.textMuted).SingleLine().Tooltip(issue.text)
+				ui.Text(c.Key(i), issue.text).Height(23).FontSize(12.5).TextColor(p.textMuted).SingleLine().Tooltip(issue.text)
 			}
 		})
 	}
@@ -413,7 +413,7 @@ func (a *app) privateSeriesView(c *ui.Context) {
 	s, p := &a.privateSearch, paletteFor(c)
 	r := s.series
 	ui.Column(c).Fill().Gap(12).Children(func() {
-		ui.Text(c, r.source.label).FontSize(13).TextColor(p.textMuted).SingleLine()
+		ui.Text(c, r.source.label).FontSize(12.5).TextColor(p.textMuted).SingleLine()
 		if r.source.smbID != "" {
 			srv, ok := a.smbServer(r.source.smbID)
 			if !ok {
@@ -429,7 +429,7 @@ func (a *app) privateSeriesView(c *ui.Context) {
 			return
 		}
 		if a.running(jobPrivateSeries) {
-			ui.Text(c, "正在读取分集…").FontSize(13).TextColor(p.textMuted)
+			ui.Text(c, "正在读取分集…").FontSize(12.5).TextColor(p.textMuted)
 			return
 		}
 		if s.seriesErr != "" {

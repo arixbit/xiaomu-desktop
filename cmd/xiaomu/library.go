@@ -911,7 +911,7 @@ func (a *app) scanBar(c *ui.Context, s *libraryScan) {
 	working := s.running || isSearch && private.pending > 0
 	p := paletteFor(c)
 	bar := ui.Row(c).Key("scan-bar").FillWidth().Height(40).Padding(0, 12).Gap(10).AlignItems(ui.Center)
-	applySurface(bar, p, 10).Children(func() {
+	applySurface(bar, p, 9).Children(func() {
 		if s.running || privateOnly && working {
 			loadingIndicator(c.Key("scan-spinner"), 13, p.accent)
 		}
@@ -943,7 +943,7 @@ func (a *app) scanBar(c *ui.Context, s *libraryScan) {
 			ui.Progress(c, value).Width(120).Height(3.5).Shrink(0).Label("进度")
 		}
 		if working {
-			if glassButton(c.Key("stop-scan"), "停止").Height(26).Padding(0, 12).Radius(7).FontSize(12).Shrink(0).Clicked() {
+			if glassButton(c.Key("stop-scan"), "停止").Height(26).Padding(0, 12).Radius(6).FontSize(12.5).Shrink(0).Clicked() {
 				a.stopScan(s)
 				if isSearch {
 					a.stopPrivateSearch()
@@ -961,7 +961,7 @@ func (a *app) scanBar(c *ui.Context, s *libraryScan) {
 		case !working && !privateOnly && (!isSearch || s.progress.Total > 0):
 			action, run = "重新加载", func() { a.reloadScan(s) }
 		}
-		if action != "" && glassButton(c, action).Height(26).Padding(0, 12).Radius(7).FontSize(12).Shrink(0).Clicked() {
+		if action != "" && glassButton(c, action).Height(26).Padding(0, 12).Radius(6).FontSize(12.5).Shrink(0).Clicked() {
 			run()
 		}
 	})

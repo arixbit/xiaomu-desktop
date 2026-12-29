@@ -167,7 +167,7 @@ func (a *app) followingRefreshButton(c *ui.Context) {
 	fg := p.text
 	if btn.Hovered() {
 		bg = p.controlHover
-		border = ui.RGBA(255, 255, 255, 0.20)
+		border = p.lineStrong
 	}
 	animFg := animateButtonChrome(btn, "fav-ref", bg, border, fg)
 	applyPressPose(btn)
@@ -175,7 +175,7 @@ func (a *app) followingRefreshButton(c *ui.Context) {
 		if refreshing {
 			loadingIndicator(c, 12, p.accent)
 		}
-		ui.Text(c, label).FontSize(13).TextColor(animFg).SingleLine().ContentTransition(ctReplace).PassThrough()
+		ui.Text(c, label).FontSize(12.5).TextColor(animFg).SingleLine().ContentTransition(ctReplace).PassThrough()
 	})
 	if btn.Clicked() {
 		if refreshing {

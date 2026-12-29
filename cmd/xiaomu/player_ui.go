@@ -18,23 +18,20 @@ var (
 	playerInk                 = ui.RGB(9, 15, 31)
 	playerText                = ui.RGB(248, 249, 255)
 	playerMutedText           = ui.RGBA(248, 249, 255, 0.70)
-	playerCoral               = ui.RGBA(255, 90, 64, 0.94)
-	playerCoralSoft           = ui.RGBA(255, 90, 64, 0.18)
-	playerCoralBorder         = ui.RGBA(255, 90, 64, 0.55)
 	playerEpisodeActive       = ui.RGB(233, 88, 59)
 	playerEpisodeActiveBorder = ui.RGB(255, 118, 91)
-	playerDividerColor        = ui.RGBA(255, 255, 255, 0.16)
+	playerDividerColor        = ui.RGBA(255, 255, 255, 0.14)
 	playerPopoverBg           = ui.RGBA(18, 22, 34, 0.94)
 	playerPopoverBorder       = ui.RGBA(255, 255, 255, 0.14)
 	playerSourceMenuBg        = ui.RGB(36, 38, 48)
-	playerSourceMenuBorder    = ui.RGBA(255, 255, 255, 0.22)
+	playerSourceMenuBorder    = ui.RGBA(255, 255, 255, 0.14)
 
 	// Shared floating chrome baseline derived from the native bottom playback dock
 	// so the playback bar and floating episode panel use the exact same Glass,
 	// tint, opacity, border, radius, and shadow.
 	playerFloatingGlass  = glass.Glass{Style: glass.Clear, Tint: ui.RGBA(9, 15, 31, 0.66)}
 	playerFloatingSolid  = ui.RGBA(14, 18, 32, 0.94)
-	playerFloatingBorder = ui.RGBA(255, 255, 255, 0.12)
+	playerFloatingBorder = ui.RGBA(255, 255, 255, 0.14)
 	playerFloatingShadow = ui.RGBA(0, 0, 0, 0.44)
 
 	panelScrollbar = ui.ScrollbarStyle{
@@ -42,22 +39,23 @@ var (
 		ThumbWidth: 3.5,
 		Radius:     2,
 		MinLength:  24,
-		Thumb:      ui.RGBA(255, 255, 255, 0.28),
-		Hover:      ui.RGBA(255, 255, 255, 0.46),
-		Active:     ui.RGBA(255, 255, 255, 0.64),
+		Thumb:      ui.RGBA(255, 255, 255, 0.22),
+		Hover:      ui.RGBA(255, 255, 255, 0.42),
+		Active:     ui.RGBA(255, 255, 255, 0.62),
 	}
 )
 
 const (
 	playerOverlayIdle            = 3 * time.Second
-	playerFloatingRadius float32 = 22
+	playerFloatingRadius float32 = 14
 )
 
 func stylePlayerFloatingSurface(c *ui.Context, el ui.Element) ui.Element {
+	pal := paletteFor(c)
 	prefs := c.Preferences()
 	border := playerFloatingBorder
 	if prefs.HighContrast {
-		border = ui.RGBA(255, 255, 255, 0.28)
+		border = pal.lineStrong
 	}
 	el = el.Radius(playerFloatingRadius).
 		Border(1, border).
@@ -70,10 +68,11 @@ func stylePlayerFloatingSurface(c *ui.Context, el ui.Element) ui.Element {
 }
 
 func stylePlayerFloatingPill(c *ui.Context, el ui.Element, radius float32, interactive bool) ui.Element {
+	pal := paletteFor(c)
 	prefs := c.Preferences()
 	border := playerFloatingBorder
 	if prefs.HighContrast {
-		border = ui.RGBA(255, 255, 255, 0.28)
+		border = pal.lineStrong
 	}
 	el = el.Radius(radius).
 		Border(1, border).
@@ -647,7 +646,7 @@ func (a *app) playerScreen(c *ui.Context) {
 }
 
 func stylePlayerGlassControl(el ui.Element) ui.Element {
-	return applyPressPose(el.Radius(16).
+	return applyPressPose(el.Radius(14).
 		Material(glass.Glass{Style: glass.Clear, Interactive: true}).TextColor(playerText))
 }
 
@@ -660,16 +659,17 @@ func playerBarDivider(c *ui.Context) {
 }
 
 func playerIconButton(c *ui.Context, key string, icon *ui.SVG, size float32, label, tooltip string, active, disabled bool) ui.Element {
-	btn := ui.ButtonBase(c.Key(key)).Size(34, 34).Radius(10).Center().
+	pal := paletteFor(c)
+	btn := ui.ButtonBase(c.Key(key)).Size(34, 34).Radius(9).Center().
 		Cursor(ui.CursorPointer).Label(label).Tooltip(tooltip).Disabled(disabled)
 	bg := ui.Transparent
 	fg := playerText
 	if disabled {
 		fg = ui.RGBA(248, 249, 255, 0.32)
 	} else if active {
-		bg = ui.RGBA(255, 255, 255, 0.14)
+		bg = pal.fillSelected
 	} else if btn.Hovered() {
-		bg = ui.RGBA(255, 255, 255, 0.12)
+		bg = pal.fillHover
 	}
 	btn.Background(btn.AnimateColor("picon-bg", bg, animColor))
 	animFg := btn.AnimateColor("picon-fg", fg, animColor)
@@ -681,7 +681,7 @@ func playerIconButton(c *ui.Context, key string, icon *ui.SVG, size float32, lab
 }
 
 func stylePlayerPopoverPanel(panel ui.Element, width float32) ui.Element {
-	return panel.Width(width).Padding(14).Gap(10).Radius(16).
+	return panel.Width(width).Padding(14).Gap(10).Radius(14).
 		Background(playerPopoverBg).
 		Border(1, playerPopoverBorder).
 		Shadow(0, 14, 36, 0, ui.RGBA(0, 0, 0, 0.48)).
@@ -690,13 +690,14 @@ func stylePlayerPopoverPanel(panel ui.Element, width float32) ui.Element {
 }
 
 func playerPopoverMenuOpts(c *ui.Context, open *bool) ui.PopoverMenuButtonOptions {
+	pal := paletteFor(c)
 	reduceTransparency := c != nil && c.Preferences().ReduceTransparency
 	return ui.PopoverMenuButtonOptions{
 		At:   ui.AnchorTopEnd,
 		Self: ui.AnchorBottomEnd,
 		Open: open,
 		Panel: func(panel ui.Element) {
-			panel.Border(1, ui.RGBA(255, 255, 255, 0.14)).
+			panel.Border(1, pal.lineStrong).
 				Radius(14).
 				Padding(6).
 				NoShadow().
@@ -709,7 +710,7 @@ func playerPopoverMenuOpts(c *ui.Context, open *bool) ui.PopoverMenuButtonOption
 			}
 		},
 		Item: func(item ui.Element) {
-			item.Padding(7, 10).Radius(8)
+			item.Padding(7, 10).Radius(9)
 		},
 	}
 }
@@ -725,12 +726,13 @@ func (a *app) syncMenuPopoverOpen(open bool) {
 }
 
 func playerPopoverSmallChip(c *ui.Context, text, label, tooltip string) ui.Element {
-	btn := ui.ButtonBase(c.Key("pop-chip-"+label)).Padding(4, 7).Radius(8).Center().
+	pal := paletteFor(c)
+	btn := ui.ButtonBase(c.Key("pop-chip-"+label)).Padding(4, 7).Radius(9).Center().
 		Cursor(ui.CursorPointer).Label(label).Tooltip(tooltip).
-		Border(1, ui.RGBA(255, 255, 255, 0.12))
-	bg := ui.RGBA(255, 255, 255, 0.08)
+		Border(1, pal.lineStrong)
+	bg := pal.fillHover
 	if btn.Hovered() {
-		bg = ui.RGBA(255, 255, 255, 0.16)
+		bg = pal.fillSelected
 	}
 	btn.Background(btn.AnimateColor("pchip-bg", bg, animColor))
 	applyPressPose(btn)
@@ -741,16 +743,17 @@ func playerPopoverSmallChip(c *ui.Context, text, label, tooltip string) ui.Eleme
 }
 
 func playerPopoverFooterLink(c *ui.Context, text, tooltip string) ui.Element {
+	pal := paletteFor(c)
 	btn := ui.ButtonBase(c.Key("pop-footer-"+text)).FillWidth().Padding(7, 8).Gap(6).Radius(9).
 		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(text).Tooltip(tooltip)
 	bg := ui.Transparent
 	if btn.Hovered() {
-		bg = ui.RGBA(255, 255, 255, 0.09)
+		bg = pal.fillHover
 	}
 	btn.Background(btn.AnimateColor("pfoot-bg", bg, animColor))
 	applyPressPose(btn)
 	btn.Children(func() {
-		ui.Text(c, text).FontSize(12).TextColor(ui.RGBA(248, 249, 255, 0.84)).SingleLine().Grow(1).PassThrough()
+		ui.Text(c, text).FontSize(12.5).TextColor(ui.RGBA(248, 249, 255, 0.84)).SingleLine().Grow(1).PassThrough()
 		ui.Icon(c, iconChevronRight).Size(14, 14).TextColor(playerMutedText).PassThrough()
 	})
 	return btn
@@ -759,22 +762,23 @@ func playerPopoverFooterLink(c *ui.Context, text, tooltip string) ui.Element {
 // playerHeaderTooltip places top-bar button tooltips below the header so they
 // never collide with native macOS traffic lights or Windows caption buttons.
 func playerHeaderTooltip(c *ui.Context, anchor ui.Element, text string, at, self ui.Anchor) {
+	pal := paletteFor(c)
 	if text == "" {
 		return
 	}
 	anchor.Description(text)
 	prefs := c.Preferences()
 	bg := ui.RGBA(20, 24, 36, 0.96)
-	border := ui.RGBA(255, 255, 255, 0.16)
+	border := pal.lineStrong
 	if prefs.ReduceTransparency {
 		bg = ui.RGB(20, 24, 36)
 	}
 	if prefs.HighContrast {
-		border = ui.RGBA(255, 255, 255, 0.34)
+		border = pal.lineStrong
 	}
 	t := c.Theme()
 	ui.TooltipBase(c, anchor, func(tip ui.Element) {
-		tip.Key("tip-player-header-"+text).MaxWidth(t.Space(80)).Padding(5, 9).Radius(8).
+		tip.Key("tip-player-header-"+text).MaxWidth(t.Space(80)).Padding(5, 9).Radius(9).
 			Background(bg).Border(1, border).
 			TextColor(playerText).FontSize(max(float32(11), t.FontSize-1)).
 			Shadow(0, 6, 18, 0, ui.RGBA(0, 0, 0, 0.45)).
@@ -785,6 +789,7 @@ func playerHeaderTooltip(c *ui.Context, anchor ui.Element, text string, at, self
 }
 
 func (a *app) playerHeader(c *ui.Context, hasEpisodes, compact bool, floatingRect *ui.Rect) {
+	pal := paletteFor(c)
 	name := "直链播放"
 	if !a.playingDirect && a.title != nil {
 		name = a.title.name
@@ -836,8 +841,8 @@ func (a *app) playerHeader(c *ui.Context, hasEpisodes, compact bool, floatingRec
 		if floatingRect != nil {
 			stylePlayerFloatingPill(c, backBtn, pillRadius, true)
 		} else {
-			backBtn.Radius(18).Material(glass.Glass{Style: glass.Regular, Interactive: true}).
-				Border(1, ui.RGBA(255, 255, 255, 0.14))
+			backBtn.Radius(14).Material(glass.Glass{Style: glass.Regular, Interactive: true}).
+				Border(1, pal.lineStrong)
 		}
 		applyPressPose(backBtn)
 		backBtn.Children(func() {
@@ -864,17 +869,17 @@ func (a *app) playerHeader(c *ui.Context, hasEpisodes, compact bool, floatingRec
 			ui.Row(c).Grow(1).MinWidth(0).Clip().AlignItems(ui.Center).Children(func() {
 				ui.Text(c, name).SingleLine().TextColor(playerText).TextShadow(0, 1, 4, playerInk).ContentTransition(ctReplace)
 				if badge := a.sleepTimerBadge(c.Now()); badge != "" {
-					ui.Text(c.Key("sleep-badge"), " · "+badge).FontSize(12).FontFeatures("tnum").SingleLine().
+					ui.Text(c.Key("sleep-badge"), " · "+badge).FontSize(12.5).FontFeatures("tnum").SingleLine().
 						TextColor(ui.RGB(255, 198, 130)).ContentTransition(ctCountdown).Transition(transMicroBadge)
 				}
 				if a.playerExtra.loop {
-					ui.Text(c.Key("loop-badge"), " · 循环").FontSize(12).SingleLine().
+					ui.Text(c.Key("loop-badge"), " · 循环").FontSize(12.5).SingleLine().
 						TextColor(ui.RGB(142, 230, 178)).Transition(transMicroBadge)
 				}
 			})
 			if !hideHeaderSpeed && !a.playingFile && !a.playingDirectMPV && !a.showingBufferingCenter(a.player) {
 				if speed := a.headerPlaybackSpeed(c); speed != "" {
-					ui.Text(c.Key("header-speed"), speed).FontSize(11.5).FontFeatures("tnum").
+					ui.Text(c.Key("header-speed"), speed).FontSize(11).FontFeatures("tnum").
 						TextColor(ui.RGBA(248, 249, 255, 0.68)).TextShadow(0, 1, 4, playerInk).
 						SingleLine().Shrink(0).Margin(0, 0, 0, 12).ContentTransition(ctNumeric).PassThrough()
 				}
@@ -888,8 +893,8 @@ func (a *app) playerHeader(c *ui.Context, hasEpisodes, compact bool, floatingRec
 			if floatingRect != nil {
 				stylePlayerFloatingPill(c, shareBtn, pillRadius, true)
 			} else {
-				shareBtn.Radius(18).Material(glass.Glass{Style: glass.Regular, Interactive: true}).
-					Border(1, ui.RGBA(255, 255, 255, 0.14))
+				shareBtn.Radius(14).Material(glass.Glass{Style: glass.Regular, Interactive: true}).
+					Border(1, pal.lineStrong)
 			}
 			applyPressPose(shareBtn)
 			shareBtn.Children(func() {
@@ -906,8 +911,8 @@ func (a *app) playerHeader(c *ui.Context, hasEpisodes, compact bool, floatingRec
 		if floatingRect != nil {
 			stylePlayerFloatingPill(c, toolsPill, pillRadius, false)
 		} else {
-			toolsPill.Radius(18).Material(glass.Glass{Style: glass.Regular}).
-				Border(1, ui.RGBA(255, 255, 255, 0.12))
+			toolsPill.Radius(14).Material(glass.Glass{Style: glass.Regular}).
+				Border(1, pal.lineStrong)
 		}
 		toolsPill.Children(func() {
 			if !a.fullScreen {
@@ -920,12 +925,12 @@ func (a *app) playerHeader(c *ui.Context, hasEpisodes, compact bool, floatingRec
 					Cursor(ui.CursorPointer).Label("窗口置顶")
 				if a.playerExtra.pinned {
 					pinIcon = iconPinFilled
-					pinFg = playerCoral
+					pinFg = pal.accent
 					pinBg = ui.RGBA(255, 90, 64, 0.22)
-					pinBorder = playerCoralBorder
+					pinBorder = pal.accentBorder
 					pinTip = "窗口已置顶 · 点击取消 (P)"
 				} else if pinBtn.Hovered() {
-					pinBg = ui.RGBA(255, 255, 255, 0.14)
+					pinBg = pal.fillSelected
 				}
 				animPinFg := animateButtonChrome(pinBtn, "pin", pinBg, pinBorder, pinFg)
 				playerHeaderTooltip(c, pinBtn, pinTip, ui.AnchorBottom, ui.AnchorTop)
@@ -942,7 +947,7 @@ func (a *app) playerHeader(c *ui.Context, hasEpisodes, compact bool, floatingRec
 			playerHeaderTooltip(c, pipBtn, "置顶迷你小窗 (T)", ui.AnchorBottom, ui.AnchorTop)
 			pipBg := ui.Transparent
 			if pipBtn.Hovered() {
-				pipBg = ui.RGBA(255, 255, 255, 0.14)
+				pipBg = pal.fillSelected
 			}
 			pipBtn.Background(pipBtn.AnimateColor("pip-bg", pipBg, animColor))
 			applyPressPose(pipBtn)
@@ -979,14 +984,14 @@ func (a *app) playerHeader(c *ui.Context, hasEpisodes, compact bool, floatingRec
 			if floatingRect != nil {
 				stylePlayerFloatingPill(c, panelBtn, pillRadius, true)
 				if panelShown {
-					panelBtn.Background(panelBtn.AnimateColor("ptog-bg", ui.RGBA(255, 255, 255, 0.16), animColor)).
-						Border(1, panelBtn.AnimateColor("ptog-bd", ui.RGBA(255, 255, 255, 0.28), animColor))
+					panelBtn.Background(panelBtn.AnimateColor("ptog-bg", pal.fillSelected, animColor)).
+						Border(1, panelBtn.AnimateColor("ptog-bd", pal.lineStrong, animColor))
 				}
 			} else {
-				panelBtn.Radius(18).Material(glass.Glass{Style: glass.Regular, Interactive: true})
-				ptogBg, ptogBd := ui.Transparent, ui.RGBA(255, 255, 255, 0.12)
+				panelBtn.Radius(14).Material(glass.Glass{Style: glass.Regular, Interactive: true})
+				ptogBg, ptogBd := ui.Transparent, pal.lineStrong
 				if panelShown {
-					ptogBg, ptogBd = ui.RGBA(255, 255, 255, 0.16), ui.RGBA(255, 255, 255, 0.28)
+					ptogBg, ptogBd = pal.fillSelected, pal.lineStrong
 				}
 				panelBtn.Background(panelBtn.AnimateColor("ptog-bg", ptogBg, animColor)).
 					Border(1, panelBtn.AnimateColor("ptog-bd", ptogBd, animColor))
@@ -994,7 +999,7 @@ func (a *app) playerHeader(c *ui.Context, hasEpisodes, compact bool, floatingRec
 			applyPressPose(panelBtn)
 			panelBtn.Children(func() {
 				ui.Icon(c, iconPanelList).Size(15, 15).TextColor(playerText).PassThrough()
-				ui.Text(c, shortLabel).FontSize(13).TextColor(playerText).SingleLine().PassThrough()
+				ui.Text(c, shortLabel).FontSize(12.5).TextColor(playerText).SingleLine().PassThrough()
 			})
 			if panelBtn.Clicked() {
 				if panelShown {
@@ -1107,7 +1112,7 @@ func (a *app) playerBufferingCenter(c *ui.Context) {
 			speed := a.playbackSpeed(c)
 			ui.Row(c.Key("buffering-speed-slot")).Height(20).Center().PassThrough().Children(func() {
 				if speed != "" && speed != "—" {
-					ui.Text(c, speed).FontSize(15).FontFeatures("tnum").
+					ui.Text(c, speed).FontSize(14).FontFeatures("tnum").
 						TextColor(playerText).TextShadow(0, 1, 8, playerInk).
 						SingleLine().ContentTransition(ctNumeric).PassThrough()
 				}
@@ -1184,6 +1189,7 @@ func formatResolutionBadge(w, h int) (string, resolutionTier) {
 }
 
 func (a *app) resolutionBadgeButton(c *ui.Context, w, h int) {
+	pal := paletteFor(c)
 	label, tier := formatResolutionBadge(w, h)
 	if label == "" {
 		return
@@ -1198,44 +1204,44 @@ func (a *app) resolutionBadgeButton(c *ui.Context, w, h int) {
 		bold = true
 	case resTier4K:
 		fg = ui.RGB(248, 250, 255)
-		bg = ui.RGBA(255, 255, 255, 0.12)
-		border = ui.RGBA(255, 255, 255, 0.36)
+		bg = pal.fillHover
+		border = pal.lineStrong
 		bold = true
 	case resTier2K:
 		fg = ui.RGBA(248, 249, 255, 0.90)
-		bg = ui.RGBA(255, 255, 255, 0.08)
-		border = ui.RGBA(255, 255, 255, 0.24)
+		bg = pal.fillHover
+		border = pal.lineStrong
 		bold = true
 	case resTier1080P:
 		fg = ui.RGBA(248, 249, 255, 0.80)
-		bg = ui.RGBA(255, 255, 255, 0.05)
-		border = ui.RGBA(255, 255, 255, 0.20)
+		bg = pal.fill
+		border = pal.lineStrong
 	case resTier720P:
 		fg = ui.RGBA(248, 249, 255, 0.64)
 		bg = ui.Transparent
-		border = ui.RGBA(255, 255, 255, 0.14)
+		border = pal.lineStrong
 	case resTier480P:
 		fg = ui.RGBA(248, 249, 255, 0.52)
 		bg = ui.Transparent
-		border = ui.RGBA(255, 255, 255, 0.10)
+		border = pal.line
 	default:
 		fg = ui.RGBA(248, 249, 255, 0.44)
 		bg = ui.Transparent
-		border = ui.RGBA(255, 255, 255, 0.08)
+		border = pal.line
 	}
 	if a.playerExtra.statsOpen {
-		border = playerCoralBorder
+		border = pal.accentBorder
 	}
 	tip := fmt.Sprintf("真实画面 %d×%d · 点击查看播放信息 (I)", w, h)
-	btn := ui.ButtonBase(c.Key("res-badge")).Padding(2, 6).Radius(5).Center().
+	btn := ui.ButtonBase(c.Key("res-badge")).Padding(2, 6).Radius(6).Center().
 		Cursor(ui.CursorPointer).Label("视频分辨率").Tooltip(tip)
 	if btn.Hovered() {
-		bg = ui.RGBA(255, 255, 255, 0.16)
+		bg = pal.fillSelected
 	}
 	animFg := animateButtonChrome(btn, "res", bg, border, fg)
 	applyPressPose(btn)
 	btn.Children(func() {
-		t := ui.Text(c, label).FontSize(10).TextColor(animFg).SingleLine().ContentTransition(ctReplace).PassThrough()
+		t := ui.Text(c, label).FontSize(11).TextColor(animFg).SingleLine().ContentTransition(ctReplace).PassThrough()
 		if bold {
 			t.Bold()
 		}
@@ -1246,6 +1252,7 @@ func (a *app) resolutionBadgeButton(c *ui.Context, w, h int) {
 }
 
 func (a *app) playerControls(c *ui.Context, p mediaPlayer, hasEpisodes, compact bool, dockRect *ui.Rect, dockBottom float32) {
+	pal := paletteFor(c)
 	padY, padX := float32(9), float32(14)
 	colGap := float32(5)
 	transportGap := float32(4)
@@ -1269,8 +1276,8 @@ func (a *app) playerControls(c *ui.Context, p mediaPlayer, hasEpisodes, compact 
 				switch {
 				case a.isLiveStream():
 					ui.Row(c).Grow(1).Height(20).Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Box(c.Key("live-onair-dot")).Size(7, 7).Radius(4).Background(ui.RGB(239, 68, 68)).PassThrough()
-						ui.Text(c, "直播").FontSize(12).SingleLine()
+						ui.Box(c.Key("live-onair-dot")).Size(7, 7).Radius(6).Background(ui.RGB(239, 68, 68)).PassThrough()
+						ui.Text(c, "直播").FontSize(12.5).SingleLine()
 					})
 				case duration > 0:
 					clockW := float32(38)
@@ -1280,12 +1287,12 @@ func (a *app) playerControls(c *ui.Context, p mediaPlayer, hasEpisodes, compact 
 						clockW = 54
 					}
 					ui.Row(c).Width(clockW).Height(20).Justify(ui.End).AlignItems(ui.Center).Shrink(0).Children(func() {
-						ui.Text(c, playerClock(p.Position())).FontSize(12).FontFeatures("tnum").
+						ui.Text(c, playerClock(p.Position())).FontSize(12.5).FontFeatures("tnum").
 							TextColor(ui.RGBA(248, 249, 255, 0.88)).SingleLine().ContentTransition(ctNumeric)
 					})
 					a.playerSeekBar(c, p, duration)
 					ui.Row(c).Height(20).AlignItems(ui.Center).Shrink(0).Children(func() {
-						ui.Text(c, playerClock(duration)).FontSize(12).FontFeatures("tnum").
+						ui.Text(c, playerClock(duration)).FontSize(12.5).FontFeatures("tnum").
 							TextColor(ui.RGBA(248, 249, 255, 0.78)).SingleLine().ContentTransition(ctNumeric)
 					})
 				default:
@@ -1305,10 +1312,10 @@ func (a *app) playerControls(c *ui.Context, p mediaPlayer, hasEpisodes, compact 
 				if live.catchupProgram != nil && live.playingChannel >= 0 && live.playingChannel < len(live.channels) {
 					retBtn := ui.ButtonBase(c.Key("live-return")).Height(28).Padding(0, 10).Radius(14).Center().
 						Cursor(ui.CursorPointer).Label("返回直播").Tooltip("返回实时直播").
-						Background(playerCoralSoft).Border(1, playerCoralBorder)
+						Background(pal.accentSoft).Border(1, pal.accentBorder)
 					applyPressPose(retBtn)
 					retBtn.Children(func() {
-						ui.Text(c, "返回直播").FontSize(12).TextColor(ui.RGB(255, 168, 146)).SingleLine().PassThrough()
+						ui.Text(c, "返回直播").FontSize(12.5).TextColor(ui.RGB(255, 168, 146)).SingleLine().PassThrough()
 					})
 					if retBtn.Clicked() {
 						a.playLiveChannel(live.playingChannel, live.playingStream)
@@ -1363,11 +1370,11 @@ func (a *app) playerControls(c *ui.Context, p mediaPlayer, hasEpisodes, compact 
 			}
 			playBtn := ui.ButtonBase(c.Key("player-play-toggle")).Size(playBtnSize, playBtnSize).Radius(playBtnSize / 2).Center().
 				Cursor(ui.CursorPointer).Label(playLabel).Tooltip(playTip)
-			playBg := ui.RGBA(255, 255, 255, 0.16)
-			playBd := ui.RGBA(255, 255, 255, 0.14)
+			playBg := pal.fillSelected
+			playBd := pal.lineStrong
 			if playBtn.Hovered() {
-				playBg = ui.RGBA(255, 255, 255, 0.26)
-				playBd = ui.RGBA(255, 255, 255, 0.26)
+				playBg = pal.fillSelected
+				playBd = pal.lineStrong
 			}
 			playBtn.Background(playBtn.AnimateColor("play-bg", playBg, animColor)).
 				Border(1, playBtn.AnimateColor("play-bd", playBd, animColor))
@@ -1552,7 +1559,7 @@ func panelScrollInsets(pad float32) (outerRight, contentRight float32) {
 
 func panelSectionHeader(c *ui.Context, title, count string) {
 	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, title).FontSize(12).Bold().TextColor(playerMutedText).Grow(1).SingleLine()
+		ui.Text(c, title).FontSize(12.5).Bold().TextColor(playerMutedText).Grow(1).SingleLine()
 		if count != "" {
 			ui.Text(c, count).FontSize(11).FontFeatures("tnum").TextColor(ui.RGBA(248, 249, 255, 0.48)).
 				SingleLine().ContentTransition(ctNumeric)
@@ -1561,6 +1568,7 @@ func panelSectionHeader(c *ui.Context, title, count string) {
 }
 
 func (a *app) panelListRowButton(c *ui.Context, key, label, a11yLabel string, selected, compact bool) ui.Element {
+	pal := paletteFor(c)
 	if a11yLabel == "" {
 		a11yLabel = label
 	}
@@ -1568,21 +1576,21 @@ func (a *app) panelListRowButton(c *ui.Context, key, label, a11yLabel string, se
 	fontSize := float32(12.5)
 	if compact {
 		padY, padX = 5, 8
-		fontSize = 11.5
+		fontSize = 11
 	}
 	btn := ui.ButtonBase(c.Key(key)).FillWidth().Padding(padY, padX).Gap(8).Radius(9).
 		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(a11yLabel)
 	hovered := btn.Hovered()
-	bg := ui.RGBA(255, 255, 255, 0.05)
-	border := ui.RGBA(255, 255, 255, 0.08)
+	bg := pal.fill
+	border := pal.line
 	fg := ui.RGBA(248, 249, 255, 0.88)
 	if selected {
-		bg = playerCoralSoft
-		border = playerCoralBorder
+		bg = pal.accentSoft
+		border = pal.accentBorder
 		fg = playerText
 	} else if hovered {
-		bg = ui.RGBA(255, 255, 255, 0.10)
-		border = ui.RGBA(255, 255, 255, 0.16)
+		bg = pal.fillHover
+		border = pal.lineStrong
 		fg = playerText
 	}
 	animFg := animateButtonChrome(btn, "prow", bg, border, fg)
@@ -1594,7 +1602,7 @@ func (a *app) panelListRowButton(c *ui.Context, key, label, a11yLabel string, se
 	innerW := max(float32(0), btn.Bounds().W-2*padX-2-dotReserve)
 	btn.Children(func() {
 		if selected {
-			ui.Box(c.Key("prow-dot-"+key)).Size(6, 6).Radius(3).Background(playerCoral).Shrink(0).
+			ui.Box(c.Key("prow-dot-"+key)).Size(6, 6).Radius(6).Background(pal.accent).Shrink(0).
 				Transition(transMicroBadge).PassThrough()
 		}
 		a.hoverMarqueeText(c, marqueeTextOptions{
@@ -1612,31 +1620,32 @@ func (a *app) panelListRowButton(c *ui.Context, key, label, a11yLabel string, se
 }
 
 func (a *app) panelLineChip(c *ui.Context, key, label string, selected, medium, compact bool, maxW float32) ui.Element {
+	pal := paletteFor(c)
 	padY, padX := float32(5), float32(9)
-	fontSize := float32(13)
+	fontSize := float32(12.5)
 	if compact {
 		padY, padX = 2, 6
-		fontSize = 11.5
+		fontSize = 11
 	} else if medium {
 		padY, padX = 3, 8
-		fontSize = 12
+		fontSize = 12.5
 	}
-	btn := ui.ButtonBase(c.Key(key)).Padding(padY, padX).Gap(5).Radius(8).
+	btn := ui.ButtonBase(c.Key(key)).Padding(padY, padX).Gap(5).Radius(9).
 		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(label)
 	if maxW > 0 {
 		btn.MaxWidth(maxW)
 	}
 	hovered := btn.Hovered()
-	bg := ui.RGBA(255, 255, 255, 0.055)
-	border := ui.RGBA(255, 255, 255, 0.11)
+	bg := pal.fill
+	border := pal.line
 	fg := ui.RGBA(237, 238, 241, 0.88)
 	if selected {
-		bg = playerCoralSoft
-		border = playerCoralBorder
+		bg = pal.accentSoft
+		border = pal.accentBorder
 		fg = ui.RGB(255, 163, 137)
 	} else if hovered {
-		bg = ui.RGBA(255, 255, 255, 0.13)
-		border = ui.RGBA(255, 255, 255, 0.20)
+		bg = pal.fillSelected
+		border = pal.lineStrong
 		fg = playerText
 	}
 	animFg := animateButtonChrome(btn, "pline", bg, border, fg)
@@ -1689,6 +1698,7 @@ func episodeGridColumns(episodes []catalog.Episode) int {
 }
 
 func (a *app) panelEpisodes(c *ui.Context, panelBounds ui.Rect, panelW, panelH, pad, topGap, panelContentH float32) {
+	pal := paletteFor(c)
 	compact := panelContentH <= 285
 	medium := !compact && panelContentH <= 420
 	inlinePickerRow := panelContentH <= 620
@@ -1714,15 +1724,15 @@ func (a *app) panelEpisodes(c *ui.Context, panelBounds ui.Rect, panelW, panelH, 
 	}
 
 	// Top header row: 选集 共 N 集  ×
-	headingSize := float32(15.5)
-	metaSize := float32(11.5)
+	headingSize := float32(14)
+	metaSize := float32(11)
 	closeSize := float32(28)
 	if compact {
-		headingSize = 13.5
-		metaSize = 10.5
+		headingSize = 14
+		metaSize = 11
 		closeSize = 23
 	} else if medium {
-		headingSize = 14.5
+		headingSize = 14
 		metaSize = 11
 		closeSize = 26
 	}
@@ -1734,7 +1744,7 @@ func (a *app) panelEpisodes(c *ui.Context, panelBounds ui.Rect, panelW, panelH, 
 					TextColor(playerMutedText).SingleLine().ContentTransition(ctNumeric)
 			}
 		})
-		if playerIconButton(c, "panel-close", iconClose, 14, "收起选集", "收起选集 (Esc)", false, false).Size(closeSize, closeSize).Radius(8).Clicked() {
+		if playerIconButton(c, "panel-close", iconClose, 14, "收起选集", "收起选集 (Esc)", false, false).Size(closeSize, closeSize).Radius(9).Clicked() {
 			a.closeEpisodePanel()
 		}
 	})
@@ -1763,8 +1773,8 @@ func (a *app) panelEpisodes(c *ui.Context, panelBounds ui.Rect, panelW, panelH, 
 	renderPickersTop := func() {
 		a.panelSources(c, a.candidates(), panelBounds, panelW, panelH, pad, topGap, closeSize, inlinePickerRow, medium, compact)
 		if choice := a.panelChoice; choice != nil && choice.message != "" {
-			bg := ui.RGBA(255, 255, 255, 0.06)
-			border := ui.RGBA(255, 255, 255, 0.14)
+			bg := pal.fill
+			border := pal.lineStrong
 			fg := ui.RGBA(248, 249, 255, 0.88)
 			if choice.failed {
 				bg = ui.RGBA(239, 68, 68, 0.15)
@@ -1773,7 +1783,7 @@ func (a *app) panelEpisodes(c *ui.Context, panelBounds ui.Rect, panelW, panelH, 
 			}
 			ui.Column(c.Key("panel-choice-msg")).FillWidth().Padding(7, 9).Gap(4).Radius(9).
 				Background(bg).Border(1, border).Shrink(0).Transition(transInlineReveal).Children(func() {
-				ui.Text(c, choice.message).FontSize(11.5).TextColor(fg)
+				ui.Text(c, choice.message).FontSize(11).TextColor(fg)
 				if playing := a.playingSourceSummary(); playing != "" {
 					statusPrefix := "仍在播放："
 					backLabel := "回到当前"
@@ -1784,14 +1794,14 @@ func (a *app) panelEpisodes(c *ui.Context, panelBounds ui.Rect, panelW, panelH, 
 						backA11y = "回到原来源"
 					}
 					ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, statusPrefix+playing).FontSize(10.5).TextColor(playerMutedText).SingleLine().Grow(1)
+						ui.Text(c, statusPrefix+playing).FontSize(11).TextColor(playerMutedText).SingleLine().Grow(1)
 						if !a.running(jobPlay) && a.title != nil {
 							retBtn := ui.ButtonBase(c.Key("panel-choice-back")).Padding(2, 7).Radius(6).
 								Cursor(ui.CursorPointer).Label(backA11y).
-								Background(ui.RGBA(255, 255, 255, 0.10)).Border(1, ui.RGBA(255, 255, 255, 0.16))
+								Background(pal.fillHover).Border(1, pal.lineStrong)
 							applyPressPose(retBtn)
 							retBtn.Children(func() {
-								ui.Text(c, backLabel).FontSize(10.5).TextColor(playerText).SingleLine().PassThrough()
+								ui.Text(c, backLabel).FontSize(11).TextColor(playerText).SingleLine().PassThrough()
 							})
 							if retBtn.Clicked() {
 								a.switchSource(a.title.item)
@@ -1889,22 +1899,22 @@ func (a *app) panelEpisodes(c *ui.Context, panelBounds ui.Rect, panelW, panelH, 
 				epLabel := episodeButtonLabel(episode.Name)
 				btnKey := fmt.Sprintf("player-episode-%d", i)
 				btn := ui.ButtonBase(c.Key(btnKey)).
-					FillWidth().Height(epRowH).Padding(0, epPadX).Radius(8).Center().
+					FillWidth().Height(epRowH).Padding(0, epPadX).Radius(9).Center().
 					Cursor(ui.CursorPointer).Label(epLabel)
 				hovered := btn.Hovered()
-				bg := ui.RGBA(255, 255, 255, 0.055)
-				border := ui.RGBA(255, 255, 255, 0.10)
+				bg := pal.fill
+				border := pal.line
 				fg := ui.RGBA(237, 238, 241, 0.90)
 				if active {
 					bg = playerEpisodeActive
 					border = playerEpisodeActiveBorder
 					fg = ui.RGB(255, 255, 255)
 				} else if pending {
-					border = playerCoralBorder
+					border = pal.accentBorder
 					btn.Tooltip(opening.message())
 				} else if hovered {
-					bg = ui.RGBA(255, 255, 255, 0.13)
-					border = ui.RGBA(255, 255, 255, 0.20)
+					bg = pal.fillSelected
+					border = pal.lineStrong
 					fg = playerText
 				}
 				animEpFg := animateButtonChrome(btn, "ep", bg, border, fg)
@@ -1948,7 +1958,7 @@ func (a *app) panelEpisodes(c *ui.Context, panelBounds ui.Rect, panelW, panelH, 
 				ScrollbarStyle(panelScrollbar).KeepScrollbars(true).Label("选集列表").Children(func() {
 				renderPickersTop()
 				if detail != nil && len(detail.Sources) > 0 {
-					ui.Box(c).FillWidth().Height(1).Background(ui.RGBA(255, 255, 255, 0.10)).Shrink(0).PassThrough()
+					ui.Box(c).FillWidth().Height(1).Background(pal.fillHover).Shrink(0).PassThrough()
 					renderEpisodeGrid(0, 0)
 				}
 			})
@@ -1964,7 +1974,7 @@ func (a *app) panelEpisodes(c *ui.Context, panelBounds ui.Rect, panelW, panelH, 
 					selected.Name == a.playingSource && selected.Episodes[0].Name == a.playingEpisode
 				if len(selected.Episodes) > 0 && !solePlaying {
 					ui.Box(c).FillWidth().Padding(0, pad).Shrink(0).Children(func() {
-						ui.Box(c).FillWidth().Height(1).Background(ui.RGBA(255, 255, 255, 0.12)).PassThrough()
+						ui.Box(c).FillWidth().Height(1).Background(pal.fillHover).PassThrough()
 					})
 					ui.Box(c).FillWidth().Grow(1).MinHeight(0).Padding(0, scrollOuterRight, 0, 0).Children(func() {
 						ui.Scroll(c.Key("panel-episodes-scroll")).FillWidth().FillHeight().
@@ -1991,7 +2001,7 @@ func (a *app) panelEpisodes(c *ui.Context, panelBounds ui.Rect, panelW, panelH, 
 			autoFont = 12.5
 		}
 		ui.Box(c).FillWidth().Padding(0, pad).Shrink(0).Children(func() {
-			ui.Box(c).FillWidth().Height(1).Background(ui.RGBA(255, 255, 255, 0.12)).PassThrough()
+			ui.Box(c).FillWidth().Height(1).Background(pal.fillHover).PassThrough()
 		})
 		ui.Column(c.Key("panel-footer-deck")).FillWidth().Shrink(0).Padding(footPadTop, pad, 0, pad).Gap(footGap).Children(func() {
 			a.panelSeriesSkipsInline(c, panelContentH)
@@ -2042,6 +2052,7 @@ func sourceMenuMaxHeight(panelBounds, srcBounds ui.Rect, panelH, pad, topGap, cl
 
 // Keep the source visible above its lines even when only one site is known.
 func (a *app) panelSources(c *ui.Context, candidates []library.Item, panelBounds ui.Rect, panelW, panelH, pad, topGap, closeSize float32, inlineRow, medium, compact bool) {
+	pal := paletteFor(c)
 	item := a.title.item
 	if a.panelChoice != nil {
 		item = a.panelChoice.item
@@ -2096,13 +2107,13 @@ func (a *app) panelSources(c *ui.Context, candidates []library.Item, panelBounds
 			srcBounds := srcBtn.Bounds()
 			menuMaxH := sourceMenuMaxHeight(panelBounds, srcBounds, panelH, pad, topGap, closeSize, triggerH, menuGap, winH, stackedHeader, justRevealed)
 			srcHovered := srcBtn.Hovered()
-			bg := ui.RGBA(255, 255, 255, 0.055)
-			border := ui.RGBA(255, 255, 255, 0.14)
+			bg := pal.fill
+			border := pal.lineStrong
 			if a.playerPopovers.source {
-				bg = ui.RGBA(255, 255, 255, 0.11)
-				border = ui.RGBA(255, 255, 255, 0.36)
+				bg = pal.fillHover
+				border = pal.lineStrong
 			} else if srcHovered {
-				bg = ui.RGBA(255, 255, 255, 0.10)
+				bg = pal.fillHover
 			}
 			srcBtn.Background(srcBtn.AnimateColor("psrc-bg", bg, animColor)).
 				Border(1, srcBtn.AnimateColor("psrc-bd", border, animColor))
@@ -2148,7 +2159,7 @@ func (a *app) panelSources(c *ui.Context, candidates []library.Item, panelBounds
 								grow:     true,
 							})
 							if selected {
-								ui.Text(mc.Context, "✓").FontSize(13).TextColor(fg).SingleLine()
+								ui.Text(mc.Context, "✓").FontSize(12.5).TextColor(fg).SingleLine()
 							}
 						})
 					})
@@ -2175,14 +2186,14 @@ func (a *app) panelSources(c *ui.Context, candidates []library.Item, panelBounds
 						Transition(transPopoverDown)
 				},
 				Item: func(item ui.Element) {
-					item.Padding(8, 14, 8, 10).Radius(7)
+					item.Padding(8, 14, 8, 10).Radius(6)
 				},
 			})
 			a.syncMenuPopoverOpen(a.playerPopovers.source)
 		} else {
 			row := ui.Row(c.Key("panel-source-single")).FillWidth().Height(triggerH).Padding(0, triggerPadX).Radius(9).AlignItems(ui.Center).
-				Background(ui.RGBA(255, 255, 255, 0.04)).
-				Border(1, ui.RGBA(255, 255, 255, 0.08))
+				Background(pal.fill).
+				Border(1, pal.line)
 			rowHovered := row.Hovered()
 			rowInnerW := max(float32(0), row.Bounds().W-2*triggerPadX-2)
 			row.Children(func() {
@@ -2229,11 +2240,12 @@ func (a *app) panelSources(c *ui.Context, candidates []library.Item, panelBounds
 
 // panelChannels changes the channel or browses today's EPG schedule & catchup without leaving the player.
 func (a *app) panelChannels(c *ui.Context, pad, panelContentH float32) {
+	pal := paletteFor(c)
 	compact := panelContentH <= 285
-	headingSize := float32(15)
+	headingSize := float32(14)
 	closeSize := float32(28)
 	if compact {
-		headingSize = 13.5
+		headingSize = 14
 		closeSize = 23
 	}
 	live := &a.live
@@ -2241,7 +2253,7 @@ func (a *app) panelChannels(c *ui.Context, pad, panelContentH float32) {
 	if len(live.channels) <= 1 && hasEPG {
 		ui.Row(c).FillWidth().Padding(0, pad).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
 			ui.Text(c, "节目单").FontSize(headingSize).Bold().Grow(1).SingleLine()
-			if playerIconButton(c, "panel-close", iconClose, 14, "收起面板", "收起面板 (Esc)", false, false).Size(closeSize, closeSize).Radius(8).Clicked() {
+			if playerIconButton(c, "panel-close", iconClose, 14, "收起面板", "收起面板 (Esc)", false, false).Size(closeSize, closeSize).Radius(9).Clicked() {
 				a.closeEpisodePanel()
 			}
 		})
@@ -2252,7 +2264,7 @@ func (a *app) panelChannels(c *ui.Context, pad, panelContentH float32) {
 		live.panelTab = 0
 		ui.Row(c).FillWidth().Padding(0, pad).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
 			ui.Text(c, "频道").FontSize(headingSize).Bold().Grow(1).SingleLine()
-			if playerIconButton(c, "panel-close", iconClose, 14, "收起面板", "收起面板 (Esc)", false, false).Size(closeSize, closeSize).Radius(8).Clicked() {
+			if playerIconButton(c, "panel-close", iconClose, 14, "收起面板", "收起面板 (Esc)", false, false).Size(closeSize, closeSize).Radius(9).Clicked() {
 				a.closeEpisodePanel()
 			}
 		})
@@ -2261,7 +2273,7 @@ func (a *app) panelChannels(c *ui.Context, pad, panelContentH float32) {
 			ui.Box(c).Grow(1).Children(func() {
 				slidingSegmented(c, "live-panel-tab", &live.panelTab, "频道", "节目单").FillWidth().Label("直播面板")
 			})
-			if playerIconButton(c, "panel-close", iconClose, 14, "收起面板", "收起面板 (Esc)", false, false).Size(closeSize, closeSize).Radius(8).Clicked() {
+			if playerIconButton(c, "panel-close", iconClose, 14, "收起面板", "收起面板 (Esc)", false, false).Size(closeSize, closeSize).Radius(9).Clicked() {
 				a.closeEpisodePanel()
 			}
 		})
@@ -2290,18 +2302,18 @@ func (a *app) panelChannels(c *ui.Context, pad, panelContentH float32) {
 			channel := live.channels[i]
 			current := i == live.playingChannel
 			fav := live.state.isFavorite(channel.Name)
-			bg := ui.RGBA(255, 255, 255, 0.05)
-			border := ui.RGBA(255, 255, 255, 0.08)
+			bg := pal.fill
+			border := pal.line
 			rowKey := fmt.Sprintf("panel-channel-%d", i)
 			btn := ui.Row(c.Key(rowKey)).FillWidth().Padding(8, 10).Gap(8).
 				Radius(10).AlignItems(ui.Center).Cursor(ui.CursorPointer).
 				TextColor(playerText).Label("切换到 " + channel.Name)
 			hovered := btn.Hovered()
 			if current {
-				bg = playerCoralSoft
-				border = playerCoralBorder
+				bg = pal.accentSoft
+				border = pal.accentBorder
 			} else if hovered {
-				bg = ui.RGBA(255, 255, 255, 0.10)
+				bg = pal.fillHover
 			}
 			btn.Background(btn.AnimateColor("pch-bg", bg, animColor)).
 				Border(1, btn.AnimateColor("pch-bd", border, animColor))
@@ -2333,7 +2345,7 @@ func (a *app) panelChannels(c *ui.Context, pad, panelContentH float32) {
 					}
 				})
 				if current {
-					ui.Box(c).Size(6, 6).Radius(3).Background(playerCoral).Shrink(0).PassThrough()
+					ui.Box(c).Size(6, 6).Radius(6).Background(pal.accent).Shrink(0).PassThrough()
 				}
 			})
 			if btn.Clicked() && !current {
@@ -2346,23 +2358,24 @@ func (a *app) panelChannels(c *ui.Context, pad, panelContentH float32) {
 // panelLocalPlaylist lists sibling videos in the same directory so a viewer
 // watching a local season can jump between files or toggle auto-next.
 func (a *app) panelLocalPlaylist(c *ui.Context, pad, panelContentH float32) {
+	pal := paletteFor(c)
 	compact := panelContentH <= 285
 	medium := !compact && panelContentH <= 420
-	headingSize := float32(15.5)
-	metaSize := float32(11.5)
+	headingSize := float32(14)
+	metaSize := float32(11)
 	closeSize := float32(28)
 	rowGap := float32(6)
 	footPadTop := float32(6)
 	autoFont := float32(13)
 	if compact {
-		headingSize = 13.5
-		metaSize = 10.5
+		headingSize = 14
+		metaSize = 11
 		closeSize = 23
 		rowGap = 4
 		footPadTop = 3
 		autoFont = 11.5
 	} else if medium {
-		headingSize = 14.5
+		headingSize = 14
 		metaSize = 11
 		closeSize = 26
 		rowGap = 5
@@ -2376,12 +2389,12 @@ func (a *app) panelLocalPlaylist(c *ui.Context, pad, panelContentH float32) {
 				ui.Text(c, fmt.Sprintf("共 %d 集", len(a.localPlaylist))).FontSize(metaSize).TextColor(playerMutedText).SingleLine().ContentTransition(ctNumeric)
 			}
 		})
-		if playerIconButton(c, "panel-close", iconClose, 14, "收起面板", "收起面板 (Esc)", false, false).Size(closeSize, closeSize).Radius(8).Clicked() {
+		if playerIconButton(c, "panel-close", iconClose, 14, "收起面板", "收起面板 (Esc)", false, false).Size(closeSize, closeSize).Radius(9).Clicked() {
 			a.closeEpisodePanel()
 		}
 	})
 	ui.Box(c).FillWidth().Padding(0, pad).Shrink(0).Children(func() {
-		ui.Box(c).FillWidth().Height(1).Background(ui.RGBA(255, 255, 255, 0.12)).PassThrough()
+		ui.Box(c).FillWidth().Height(1).Background(pal.fillHover).PassThrough()
 	})
 	scrollOuterRight, scrollContentRight := panelScrollInsets(pad)
 	ui.Box(c).FillWidth().Grow(1).MinHeight(0).Padding(0, scrollOuterRight, 0, 0).Children(func() {
@@ -2412,7 +2425,7 @@ func (a *app) panelLocalPlaylist(c *ui.Context, pad, panelContentH float32) {
 		footGap = 4
 	}
 	ui.Box(c).FillWidth().Padding(0, pad).Shrink(0).Children(func() {
-		ui.Box(c).FillWidth().Height(1).Background(ui.RGBA(255, 255, 255, 0.12)).PassThrough()
+		ui.Box(c).FillWidth().Height(1).Background(pal.fillHover).PassThrough()
 	})
 	ui.Column(c.Key("panel-local-footer-deck")).FillWidth().Shrink(0).Padding(footPadTop, pad, 0, pad).Gap(footGap).Children(func() {
 		a.panelSeriesSkipsInline(c, panelContentH)
@@ -2434,7 +2447,7 @@ func (a *app) panelMediaEpisodes(c *ui.Context, pad, panelContentH float32) {
 	}
 	ui.Row(c.Key("panel-media-top")).FillWidth().Padding(0, pad).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
 		ui.Box(c).Grow(1).Children(func() { panelSectionHeader(c, "剧集", count) })
-		if playerIconButton(c, "panel-close", iconClose, 14, "收起面板", "收起面板 (Esc)", false, false).Size(closeSize, closeSize).Radius(8).Clicked() {
+		if playerIconButton(c, "panel-close", iconClose, 14, "收起面板", "收起面板 (Esc)", false, false).Size(closeSize, closeSize).Radius(9).Clicked() {
 			a.closeEpisodePanel()
 		}
 	})
@@ -2442,12 +2455,12 @@ func (a *app) panelMediaEpisodes(c *ui.Context, pad, panelContentH float32) {
 		ui.Column(c).FillWidth().Padding(0, pad).Gap(6).Children(func() {
 			switch {
 			case a.running(jobMediaEpisodes):
-				ui.Text(c, "正在读取分集…").FontSize(12).TextColor(playerMutedText)
+				ui.Text(c, "正在读取分集…").FontSize(12.5).TextColor(playerMutedText)
 			case episodes != nil:
-				ui.Text(c, "暂无可播放分集").FontSize(12).TextColor(playerMutedText)
+				ui.Text(c, "暂无可播放分集").FontSize(12.5).TextColor(playerMutedText)
 			default:
 				if m.listErr != "" {
-					ui.Text(c, m.listErr).FontSize(12).TextColor(playerMutedText)
+					ui.Text(c, m.listErr).FontSize(12.5).TextColor(playerMutedText)
 				}
 				if playerGlassButton(c, "重新读取分集").Clicked() {
 					a.loadMediaEpisodes()
@@ -2505,7 +2518,7 @@ func (a *app) panelSMBEpisodes(c *ui.Context, pad, panelContentH float32) {
 	}
 	ui.Row(c.Key("panel-smb-top")).FillWidth().Padding(0, pad).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
 		ui.Box(c).Grow(1).Children(func() { panelSectionHeader(c, "剧集", fmt.Sprintf("共 %d 集", len(episodes))) })
-		if playerIconButton(c, "panel-close", iconClose, 14, "收起面板", "收起面板 (Esc)", false, false).Size(closeSize, closeSize).Radius(8).Clicked() {
+		if playerIconButton(c, "panel-close", iconClose, 14, "收起面板", "收起面板 (Esc)", false, false).Size(closeSize, closeSize).Radius(9).Clicked() {
 			a.closeEpisodePanel()
 		}
 	})
@@ -2818,6 +2831,7 @@ func formatPlayerRate(rate float64) string {
 }
 
 func (a *app) streamControls(c *ui.Context) {
+	pal := paletteFor(c)
 	if len(a.playingStreams) <= 1 {
 		return
 	}
@@ -2827,17 +2841,17 @@ func (a *app) streamControls(c *ui.Context) {
 			currentLabel = l
 		}
 	}
-	btn := ui.ButtonBase(c.Key("player-stream-btn")).Height(30).Padding(0, 9).Radius(8).Center().
+	btn := ui.ButtonBase(c.Key("player-stream-btn")).Height(30).Padding(0, 9).Radius(9).Center().
 		Cursor(ui.CursorPointer).Label("切换画质").Tooltip("切换清晰度").
-		Border(1, ui.RGBA(255, 255, 255, 0.16))
-	bg := ui.RGBA(255, 255, 255, 0.06)
+		Border(1, pal.lineStrong)
+	bg := pal.fill
 	if a.playerPopovers.stream || btn.Hovered() {
-		bg = ui.RGBA(255, 255, 255, 0.14)
+		bg = pal.fillSelected
 	}
 	btn.Background(btn.AnimateColor("stream-bg", bg, animColor))
 	applyPressPose(btn)
 	btn.Children(func() {
-		ui.Text(c, currentLabel).FontSize(12).TextColor(playerText).SingleLine().ContentTransition(ctReplace).PassThrough()
+		ui.Text(c, currentLabel).FontSize(12.5).TextColor(playerText).SingleLine().ContentTransition(ctReplace).PassThrough()
 	})
 	btn.PopoverMenuButton(func(m *ui.Menu) {
 		for i, s := range a.playingStreams {
@@ -2864,6 +2878,7 @@ func (a *app) popoverDockOffset(p mediaPlayer) float32 {
 }
 
 func (a *app) speedControls(c *ui.Context, p mediaPlayer) {
+	pal := paletteFor(c)
 	if a.isLiveStream() {
 		return
 	}
@@ -2873,24 +2888,24 @@ func (a *app) speedControls(c *ui.Context, p mediaPlayer) {
 	}
 	custom := math.Abs(rate-1) > 0.01
 	rateLabel := formatPlayerRate(rate)
-	btn := ui.ButtonBase(c.Key("player-speed-btn")).Height(30).MinWidth(38).Padding(0, 8).Radius(8).Center().
+	btn := ui.ButtonBase(c.Key("player-speed-btn")).Height(30).MinWidth(38).Padding(0, 8).Radius(9).Center().
 		Cursor(ui.CursorPointer).Label("播放速度").Tooltip("播放倍速 · 长按 → 键临时 2× 加速")
 	bg := ui.Transparent
 	border := ui.Transparent
 	fg := playerText
 	if custom {
-		bg = playerCoralSoft
-		border = playerCoralBorder
+		bg = pal.accentSoft
+		border = pal.accentBorder
 		fg = ui.RGB(255, 168, 146)
 	} else if a.playerPopovers.speed {
-		bg = ui.RGBA(255, 255, 255, 0.14)
+		bg = pal.fillSelected
 	} else if btn.Hovered() {
-		bg = ui.RGBA(255, 255, 255, 0.12)
+		bg = pal.fillHover
 	}
 	animFg := animateButtonChrome(btn, "speed", bg, border, fg)
 	applyPressPose(btn)
 	btn.Children(func() {
-		t := ui.Text(c, rateLabel).FontSize(12).FontFeatures("tnum").TextColor(animFg).SingleLine().ContentTransition(ctNumeric).PassThrough()
+		t := ui.Text(c, rateLabel).FontSize(12.5).FontFeatures("tnum").TextColor(animFg).SingleLine().ContentTransition(ctNumeric).PassThrough()
 		if custom {
 			t.Bold()
 		}
@@ -2911,18 +2926,18 @@ func (a *app) speedControls(c *ui.Context, p mediaPlayer) {
 				label := formatPlayerRate(choice)
 				item := ui.ButtonBase(c.Key("speed-opt-" + label)).Width(64).Height(32).Radius(9).Center().
 					Cursor(ui.CursorPointer).Label(label)
-				itemBg := ui.RGBA(255, 255, 255, 0.08)
+				itemBg := pal.fillHover
 				itemFg := playerText
 				if active {
-					itemBg = playerCoral
+					itemBg = pal.accent
 					itemFg = ui.RGB(255, 255, 255)
 				} else if item.Hovered() {
-					itemBg = ui.RGBA(255, 255, 255, 0.16)
+					itemBg = pal.fillSelected
 				}
 				item.Background(item.AnimateColor("spd-opt-bg", itemBg, animColor))
 				applyPressPose(item)
 				item.Children(func() {
-					t := ui.Text(c, label).FontSize(12).TextColor(itemFg).SingleLine().PassThrough()
+					t := ui.Text(c, label).FontSize(12.5).TextColor(itemFg).SingleLine().PassThrough()
 					if active {
 						t.Bold()
 					}
@@ -2968,6 +2983,7 @@ func (a *app) audioTrackControls(c *ui.Context, p mediaPlayer) {
 }
 
 func (a *app) subtitleTrackControls(c *ui.Context, p mediaPlayer) {
+	pal := paletteFor(c)
 	if a.isLiveStream() {
 		return
 	}
@@ -2985,13 +3001,13 @@ func (a *app) subtitleTrackControls(c *ui.Context, p mediaPlayer) {
 			}
 		}
 	}
-	btn := ui.ButtonBase(c.Key("player-sub-btn")).Size(34, 34).Radius(10).Center().
+	btn := ui.ButtonBase(c.Key("player-sub-btn")).Size(34, 34).Radius(9).Center().
 		Cursor(ui.CursorPointer).Label("切换字幕").Description("单击开关字幕，悬停或右键打开字幕工作台 ([ / ] 调偏移)")
 	bg := ui.Transparent
 	if a.playerExtra.subOnline.open || a.playerExtra.subHover.open {
-		bg = ui.RGBA(255, 255, 255, 0.14)
+		bg = pal.fillSelected
 	} else if btn.Hovered() {
-		bg = ui.RGBA(255, 255, 255, 0.12)
+		bg = pal.fillHover
 	}
 	btn.Background(btn.AnimateColor("sub-btn-bg", bg, animColor))
 	applyPressPose(btn)
@@ -3004,7 +3020,7 @@ func (a *app) subtitleTrackControls(c *ui.Context, p mediaPlayer) {
 			badgeBd = playerText
 			iconFg = playerInk
 		}
-		badge := ui.Box(c.Key("sub-cc-badge")).Size(22, 16).Radius(4).Center().PassThrough()
+		badge := ui.Box(c.Key("sub-cc-badge")).Size(22, 16).Radius(6).Center().PassThrough()
 		badge.Background(badge.AnimateColor("sub-cc-bg", badgeBg, animColor)).
 			Border(1.4, badge.AnimateColor("sub-cc-bd", badgeBd, animColor))
 		animCC := badge.AnimateColor("sub-cc-fg", iconFg, animColor)
@@ -3012,8 +3028,8 @@ func (a *app) subtitleTrackControls(c *ui.Context, p mediaPlayer) {
 			ui.Icon(c, iconCCLetters).Size(15, 9).TextColor(animCC).PassThrough()
 		})
 		if hasActive {
-			ui.Box(c.Key("sub-cc-dot")).Size(4, 4).Radius(2).Absolute().Bottom(2).Left(15).
-				Background(playerCoral).Transition(transMicroBadge).PassThrough()
+			ui.Box(c.Key("sub-cc-dot")).Size(4, 4).Radius(6).Absolute().Bottom(2).Left(15).
+				Background(pal.accent).Transition(transMicroBadge).PassThrough()
 		}
 	})
 	if btn.RightClicked() {
@@ -3057,6 +3073,7 @@ func (a *app) switchPlayingStream(idx int) {
 }
 
 func (a *app) livePlayerRightControls(c *ui.Context) {
+	pal := paletteFor(c)
 	live := &a.live
 	if live.playingChannel < 0 || live.playingChannel >= len(live.channels) {
 		return
@@ -3065,17 +3082,17 @@ func (a *app) livePlayerRightControls(c *ui.Context) {
 	if count := len(ch.Streams); count > 1 {
 		chipText := fmt.Sprintf("线路 %d/%d", live.playingStream+1, count)
 		chipLabel := fmt.Sprintf("切换线路 %d/%d", live.playingStream+1, count)
-		lineBtn := ui.ButtonBase(c.Key("live-stream-switch")).Height(30).Padding(0, 10).Radius(8).Center().
+		lineBtn := ui.ButtonBase(c.Key("live-stream-switch")).Height(30).Padding(0, 10).Radius(9).Center().
 			Cursor(ui.CursorPointer).Label(chipLabel).Tooltip("切换直播线路").
-			Border(1, ui.RGBA(255, 255, 255, 0.16))
-		bg := ui.RGBA(255, 255, 255, 0.06)
+			Border(1, pal.lineStrong)
+		bg := pal.fill
 		if lineBtn.Hovered() {
-			bg = ui.RGBA(255, 255, 255, 0.14)
+			bg = pal.fillSelected
 		}
 		lineBtn.Background(lineBtn.AnimateColor("line-bg", bg, animColor))
 		applyPressPose(lineBtn)
 		lineBtn.Children(func() {
-			ui.Text(c, chipText).FontSize(12).FontFeatures("tnum").TextColor(playerText).
+			ui.Text(c, chipText).FontSize(12.5).FontFeatures("tnum").TextColor(playerText).
 				SingleLine().ContentTransition(ctNumeric).PassThrough()
 		})
 		if lineBtn.Clicked() {
@@ -3091,11 +3108,11 @@ func (a *app) livePlayerRightControls(c *ui.Context) {
 		starColor = ui.RGB(251, 191, 36)
 		favTip = "已收藏 · 点击取消收藏"
 	}
-	favBtn := ui.ButtonBase(c.Key("live-fav-btn")).Size(34, 34).Radius(10).Center().
+	favBtn := ui.ButtonBase(c.Key("live-fav-btn")).Size(34, 34).Radius(9).Center().
 		Cursor(ui.CursorPointer).Label("收藏当前频道").Tooltip(favTip)
 	favBg := ui.Transparent
 	if favBtn.Hovered() {
-		favBg = ui.RGBA(255, 255, 255, 0.12)
+		favBg = pal.fillHover
 	}
 	favBtn.Background(favBtn.AnimateColor("fav-bg", favBg, animColor))
 	animStar := favBtn.AnimateColor("fav-ico", starColor, animColor)

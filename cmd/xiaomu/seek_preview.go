@@ -631,6 +631,7 @@ func (a *app) commitSeekTarget(p mediaPlayer, target, duration time.Duration) {
 // playerSeekBar renders the combined danmaku highlight curve + progress track
 // with hover/drag/keyboard preview and commit-on-release seeking.
 func (a *app) playerSeekBar(c *ui.Context, p mediaPlayer, duration time.Duration) {
+	pal := paletteFor(c)
 	canSeek := a.canSeekPlayer(p)
 	s := &a.seekPreview
 	now := c.Now()
@@ -893,7 +894,7 @@ func (a *app) playerSeekBar(c *ui.Context, p mediaPlayer, duration time.Duration
 			knobD := 11 + 1.5*hoverT + 1.5*dragT
 			cy := r.Y + r.H/2
 			rail := ui.Rect{X: r.X, Y: cy - trackH/2, W: r.W, H: trackH}
-			pt.Fill(rail, ui.RGBA(255, 255, 255, 0.20), trackH/2)
+			pt.Fill(rail, pal.fillSelected, trackH/2)
 			paintSeekCachedRanges(pt, rail, trackH, duration, cachedRanges, 0.34)
 
 			playedW := r.W * posFrac
@@ -1014,6 +1015,7 @@ func paintSeekCachedRanges(pt *ui.Painter, rail ui.Rect, trackH float32, duratio
 }
 
 func (a *app) renderReadOnlySeekBar(c *ui.Context, p mediaPlayer, duration time.Duration) {
+	pal := paletteFor(c)
 	pos := p.Position()
 	if pos < 0 {
 		pos = 0
@@ -1034,7 +1036,7 @@ func (a *app) renderReadOnlySeekBar(c *ui.Context, p mediaPlayer, duration time.
 			trackH := float32(4)
 			cy := r.Y + r.H/2
 			rail := ui.Rect{X: r.X, Y: cy - trackH/2, W: r.W, H: trackH}
-			pt.Fill(rail, ui.RGBA(255, 255, 255, 0.16), trackH/2)
+			pt.Fill(rail, pal.fillSelected, trackH/2)
 			paintSeekCachedRanges(pt, rail, trackH, duration, cachedRanges, 0.28)
 			if w := r.W * posFrac; w > 0 {
 				pt.Fill(ui.Rect{X: r.X, Y: rail.Y, W: w, H: trackH}, accent.Alpha(0.75), trackH/2)
@@ -1044,6 +1046,7 @@ func (a *app) renderReadOnlySeekBar(c *ui.Context, p mediaPlayer, duration time.
 }
 
 func (a *app) renderSeekPreviewOverlay(c *ui.Context, p mediaPlayer, duration time.Duration, axisRect ui.Rect) {
+	pal := paletteFor(c)
 	s := &a.seekPreview
 	if axisRect.W <= 0 || axisRect.H <= 0 {
 		axisRect = s.axisRect
@@ -1123,16 +1126,16 @@ func (a *app) renderSeekPreviewOverlay(c *ui.Context, p mediaPlayer, duration ti
 					})
 				}
 				ui.Row(c).Absolute().Bottom(5).Left(0).Right(0).Justify(ui.Center).PassThrough().Children(func() {
-					ui.Row(c).Padding(2, 7).Radius(5).
+					ui.Row(c).Padding(2, 7).Radius(6).
 						Background(ui.RGBA(12, 16, 26, 0.86)).
-						Border(1, ui.RGBA(255, 255, 255, 0.16)).
+						Border(1, pal.lineStrong).
 						PassThrough().Children(func() {
-						ui.Text(c, timeText).FontSize(11.5).Bold().FontFeatures("tnum").TextColor(playerText).SingleLine().PassThrough()
+						ui.Text(c, timeText).FontSize(11).Bold().FontFeatures("tnum").TextColor(playerText).SingleLine().PassThrough()
 					})
 				})
 			})
 			card.DrawOver(func(pt *ui.Painter, r ui.Rect) {
-				pt.Stroke(ui.Rect{X: r.X + 0.5, Y: r.Y + 0.5, W: r.W - 1, H: r.H - 1}, ui.RGBA(255, 255, 255, 0.52), 8.5, 1)
+				pt.Stroke(ui.Rect{X: r.X + 0.5, Y: r.Y + 0.5, W: r.W - 1, H: r.H - 1}, pal.lineStrong, 8.5, 1)
 			})
 		})
 		return
@@ -1157,12 +1160,12 @@ func (a *app) renderSeekPreviewOverlay(c *ui.Context, p mediaPlayer, duration ti
 	ui.Overlay(c, func() {
 		ui.Row(c.Key("seek-preview-pill")).Absolute().
 			Left(pillX).Top(pillY).MinWidth(pillW).Height(pillH).
-			Padding(0, 9).Center().Radius(8).
+			Padding(0, 9).Center().Radius(9).
 			Background(ui.RGBA(16, 20, 32, 0.94)).
-			Border(1, ui.RGBA(255, 255, 255, 0.30)).
+			Border(1, pal.lineStrong).
 			Shadow(0, 6, 18, -4, ui.RGBA(0, 0, 0, 0.52)).
 			PassThrough().Label("进度预览").Transition(transSeekPreview).Children(func() {
-			ui.Text(c, timeText).FontSize(12).Bold().FontFeatures("tnum").TextColor(playerText).SingleLine().PassThrough()
+			ui.Text(c, timeText).FontSize(12.5).Bold().FontFeatures("tnum").TextColor(playerText).SingleLine().PassThrough()
 		})
 	})
 }

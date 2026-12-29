@@ -349,9 +349,9 @@ func (a *app) openListSourceRow(c *ui.Context, srv openListServer) {
 	applyInnerSurface(row, p, 10).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Text(c, name).FontSize(14).Bold().SingleLine()
-			ui.Text(c, srv.Address).FontSize(11.5).TextColor(p.textFaint).SingleLine().Selectable()
+			ui.Text(c, srv.Address).FontSize(11).TextColor(p.textFaint).SingleLine().Selectable()
 			if srv.Username != "" {
-				ui.Text(c, srv.Username).FontSize(12).TextColor(p.textMuted).SingleLine()
+				ui.Text(c, srv.Username).FontSize(12.5).TextColor(p.textMuted).SingleLine()
 			}
 		})
 		if glassButton(c, "进入").Label("进入 " + name).Clicked() {
@@ -391,7 +391,7 @@ func (a *app) openListView(c *ui.Context) {
 		})
 		loc = &o.stack[len(o.stack)-1]
 		if loc.query == "" {
-			ui.Text(c, loc.directory).FontSize(13).TextColor(p.textMuted).SingleLine().Selectable()
+			ui.Text(c, loc.directory).FontSize(12.5).TextColor(p.textMuted).SingleLine().Selectable()
 		}
 		if a.running(jobOpenList) {
 			loadingIndicator(c, 16, p.accent)
@@ -414,7 +414,7 @@ func (a *app) openListView(c *ui.Context) {
 			case loc.query != "" && loc.page == 1:
 				message = "未找到匹配的影片或文件夹"
 			}
-			ui.Text(c, message).FontSize(13).TextColor(p.textMuted)
+			ui.Text(c, message).FontSize(12.5).TextColor(p.textMuted)
 		}
 		ui.Scroll(c.Key(*loc)).Grow(1).FillWidth().MinHeight(0).Gap(8).Padding(0, scrollGutter, 0, 0).
 			ScrollbarStyle(appScrollbar).Children(func() {
@@ -426,10 +426,10 @@ func (a *app) openListView(c *ui.Context) {
 				}
 				row := ui.Row(c.Key(item.ID)).FillWidth().Padding(10, 12).AlignItems(ui.Center).
 					Cursor(ui.CursorPointer).Label(item.Name + "  " + hint)
-				applyInteractiveSurface(row, p, 10, row.Hovered())
+				applyInteractiveSurface(row, p, 9, row.Hovered())
 				row.Children(func() {
 					ui.Text(c, item.Name).FontSize(14).SingleLine().Grow(1).MinWidth(0)
-					ui.Text(c, hint).FontSize(12).TextColor(p.textMuted).Shrink(0)
+					ui.Text(c, hint).FontSize(12.5).TextColor(p.textMuted).Shrink(0)
 				})
 				if row.Clicked() {
 					if isDir {

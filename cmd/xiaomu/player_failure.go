@@ -26,8 +26,8 @@ var (
 	failureCoralInk      = ui.RGB(41, 20, 14)
 	failureCoralBorder   = ui.RGBA(255, 170, 141, 0.45)
 
-	failureSecondaryBg     = ui.RGBA(255, 255, 255, 0.055)
-	failureSecondaryHover  = ui.RGBA(255, 255, 255, 0.12)
+	failureSecondaryBg     = ui.RGBA(255, 255, 255, 0.05)
+	failureSecondaryHover  = ui.RGBA(255, 255, 255, 0.10)
 	failureSecondaryBorder = ui.RGBA(255, 255, 255, 0.14)
 	failureSecondaryText   = ui.RGB(231, 231, 236)
 
@@ -258,7 +258,7 @@ func playerFailureActionButton(
 	padX float32,
 ) ui.Element {
 	btn := ui.ButtonBase(c.Key(key)).
-		Height(btnH).Padding(0, padX).Gap(6).Radius(11).
+		Height(btnH).Padding(0, padX).Gap(6).Radius(9).
 		Center().Cursor(ui.CursorPointer).
 		Label(label).Disabled(disabled)
 	var bg, border, fg ui.Color
@@ -292,7 +292,7 @@ func playerFailureActionButton(
 		} else if icon != nil {
 			ui.Icon(c, icon).Size(15, 15).TextColor(animFg).PassThrough()
 		}
-		txt := ui.Text(c, label).FontSize(13).TextColor(animFg).SingleLine().ContentTransition(ctReplace).PassThrough()
+		txt := ui.Text(c, label).FontSize(12.5).TextColor(animFg).SingleLine().ContentTransition(ctReplace).PassThrough()
 		if primary {
 			txt.Bold()
 		} else {
@@ -305,6 +305,7 @@ func playerFailureActionButton(
 // playerFailureOverlay renders the centered native VOD playback failure card
 // over the current picture stage (or available space between header and dock).
 func (a *app) playerFailureOverlay(c *ui.Context, p mediaPlayer, err error, availW, availH float32, safeTop, safeBottom, safeLeft, safeRight float32) {
+	pal := paletteFor(c)
 	f := a.playFailure
 	a.syncFailureIdentity(f)
 
@@ -392,7 +393,7 @@ func (a *app) playerFailureOverlay(c *ui.Context, p mediaPlayer, err error, avai
 	headGap := float32(13)
 	headerTextGap := float32(5)
 	signSize, signRadius, signIcon := float32(46), float32(14), float32(26)
-	titleSize := float32(19)
+	titleSize := float32(17)
 	routeSize, routePadY, routePadX := float32(12), float32(3), float32(8)
 	ctxSize := float32(13)
 	actionsMarginTop := float32(18)
@@ -414,7 +415,7 @@ func (a *app) playerFailureOverlay(c *ui.Context, p mediaPlayer, err error, avai
 		}
 		headGap = 10
 		headerTextGap = 3
-		signSize, signRadius, signIcon = 38, 11, 21
+		signSize, signRadius, signIcon = 38, 9, 21
 		titleSize = 17
 		routeSize, routePadY, routePadX = 11, 2, 7
 		ctxSize = 12
@@ -495,10 +496,10 @@ func (a *app) playerFailureOverlay(c *ui.Context, p mediaPlayer, err error, avai
 			ui.Column(c).FillWidth().Gap(0).Children(func() {
 				// Header: icon badge + title + current failed/switching route + episode & watched position.
 				routeMaxW := max(float32(100), cardW-2*padX-signSize-headGap)
-				routeBg := ui.RGBA(255, 255, 255, 0.065)
-				routeBorder := ui.RGBA(255, 255, 255, 0.11)
+				routeBg := pal.fill
+				routeBorder := pal.line
 				if c.Preferences().HighContrast {
-					routeBorder = ui.RGBA(255, 255, 255, 0.28)
+					routeBorder = pal.lineStrong
 				}
 				routeDotColor := failureSignIconColor
 				if switching {
@@ -516,7 +517,7 @@ func (a *app) playerFailureOverlay(c *ui.Context, p mediaPlayer, err error, avai
 						ui.Text(c, heading).FontSize(titleSize).Bold().TextColor(playerText).ContentTransition(ctReplace)
 						if routeSummary != "" {
 							routeBadge := ui.Row(c.Key("failure-route-badge")).
-								AlignSelf(ui.Start).MaxWidth(routeMaxW).Padding(routePadY, routePadX).Gap(6).Radius(7).
+								AlignSelf(ui.Start).MaxWidth(routeMaxW).Padding(routePadY, routePadX).Gap(6).Radius(6).
 								AlignItems(ui.Center).
 								Background(routeBg).Border(1, routeBorder).
 								Label("当前线路 " + routeSummary)
@@ -530,7 +531,7 @@ func (a *app) playerFailureOverlay(c *ui.Context, p mediaPlayer, err error, avai
 								if switching {
 									loadingIndicator(c, 10, routeDotColor)
 								} else {
-									ui.Box(c).Size(5, 5).Radius(3).Background(routeDotColor).Shrink(0).PassThrough()
+									ui.Box(c).Size(5, 5).Radius(6).Background(routeDotColor).Shrink(0).PassThrough()
 								}
 								a.hoverMarqueeText(c, marqueeTextOptions{
 									key:        "failure-route-badge",
@@ -590,7 +591,7 @@ func (a *app) playerFailureOverlay(c *ui.Context, p mediaPlayer, err error, avai
 
 					// Details disclosure toggle.
 					detailsBtn := ui.ButtonBase(c.Key("failure-details-toggle")).
-						Height(max(float32(28), btnH-2)).Padding(0, 4).Gap(4).Radius(8).
+						Height(max(float32(28), btnH-2)).Padding(0, 4).Gap(4).Radius(9).
 						Center().Cursor(ui.CursorPointer).
 						Label("错误详情").Expanded(a.failureUI.detailsOpen).Disabled(switching)
 					detailsFg := ui.RGBA(182, 184, 196, 0.88)
@@ -604,7 +605,7 @@ func (a *app) playerFailureOverlay(c *ui.Context, p mediaPlayer, err error, avai
 						applyPressPose(detailsBtn)
 					}
 					detailsBtn.Children(func() {
-						ui.Text(c, "错误详情").FontSize(12).TextColor(animDetailsFg).SingleLine().PassThrough()
+						ui.Text(c, "错误详情").FontSize(12.5).TextColor(animDetailsFg).SingleLine().PassThrough()
 						chev := ui.Icon(c.Key("fdet-chev"), iconChevronDown).Size(12, 12).TextColor(animDetailsFg).PassThrough()
 						applyChevronPose(chev, a.failureUI.detailsOpen)
 					})
@@ -621,10 +622,10 @@ func (a *app) playerFailureOverlay(c *ui.Context, p mediaPlayer, err error, avai
 				if a.failureUI.detailsOpen {
 					ui.Column(c.Key("player-failure-details")).FillWidth().Padding(detailsGap, 0, 0, 0).Gap(6).
 						Transition(transInlineReveal).Children(func() {
-						ui.Box(c).FillWidth().Height(1).Background(ui.RGBA(255, 255, 255, 0.12)).PassThrough()
+						ui.Box(c).FillWidth().Height(1).Background(pal.fillHover).PassThrough()
 						ui.Row(c).FillWidth().Padding(4, 0, 0, 0).Gap(8).AlignItems(ui.Center).Children(func() {
 							if routeSummary != "" {
-								ui.Text(c, routeSummary).FontSize(12).TextColor(ui.RGBA(180, 182, 194, 0.88)).Grow(1).MinWidth(0)
+								ui.Text(c, routeSummary).FontSize(12.5).TextColor(ui.RGBA(180, 182, 194, 0.88)).Grow(1).MinWidth(0)
 							} else {
 								ui.Spacer(c)
 							}
@@ -651,7 +652,7 @@ func (a *app) playerFailureOverlay(c *ui.Context, p mediaPlayer, err error, avai
 							applyPressPose(copyBtn)
 							copyBtn.Children(func() {
 								ui.Icon(c, copyIcon).Size(13, 13).TextColor(animCopyFg).ContentTransition(ctIcon).PassThrough()
-								ui.Text(c, copyLabel).FontSize(12).TextColor(animCopyFg).SingleLine().ContentTransition(ctReplace).PassThrough()
+								ui.Text(c, copyLabel).FontSize(12.5).TextColor(animCopyFg).SingleLine().ContentTransition(ctReplace).PassThrough()
 							})
 							if copyBtn.Clicked() {
 								a.failureUI.copySeq++
@@ -671,13 +672,13 @@ func (a *app) playerFailureOverlay(c *ui.Context, p mediaPlayer, err error, avai
 							}
 						})
 
-						ui.Box(c).FillWidth().Radius(8).
+						ui.Box(c).FillWidth().Radius(9).
 							Background(failureCodeBg).Border(1, failureCodeBorder).
 							Padding(errPadY, errPadX).Clip().Children(func() {
 							ui.Scroll(c.Key("player-failure-raw-scroll")).FillWidth().MaxHeight(errMaxH).
 								ScrollbarStyle(panelScrollbar).Label("错误原文").Children(func() {
 								ui.Text(c, rawErr).
-									Font("monospace").FontSize(12).LineHeight(1.45).
+									Font("monospace").FontSize(12.5).LineHeight(1.45).
 									TextColor(failureCodeText).FillWidth().Selectable()
 							})
 						})

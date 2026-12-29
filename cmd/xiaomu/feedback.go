@@ -242,10 +242,10 @@ func (a *app) playerOSDPill(c *ui.Context) {
 	}
 	ui.Row(c.Key("player-osd")).Absolute().Top(0).Bottom(0).Left(0).Right(0).Center().PassThrough().
 		Transition(transOSD).Children(func() {
-		ui.Row(c).Padding(10, 18).Radius(18).
+		ui.Row(c).Padding(10, 18).Radius(14).
 			Material(glass.Glass{Style: glass.Regular, Tint: ui.RGBA(12, 16, 28, 0.78)}).
 			TextColor(playerText).PassThrough().Children(func() {
-			ui.Text(c, a.playerOSD.text).FontSize(16).Bold().SingleLine().ContentTransition(ctReplace)
+			ui.Text(c, a.playerOSD.text).FontSize(17).Bold().SingleLine().ContentTransition(ctReplace)
 		})
 	})
 }
@@ -263,6 +263,7 @@ func skipUndoLabel(seconds int) string {
 }
 
 func (a *app) skipUndoPill(c *ui.Context, p mediaPlayer, showControls bool) {
+	pal := paletteFor(c)
 	if !a.skipUndo.active {
 		return
 	}
@@ -284,12 +285,12 @@ func (a *app) skipUndoPill(c *ui.Context, p mediaPlayer, showControls bool) {
 	}
 	ui.Row(c.Key("skip-undo")).Absolute().Left(0).Right(0).Bottom(bottom).Justify(ui.Center).PassThrough().
 		Transition(transFloatingPill).Children(func() {
-		ui.Row(c).Padding(8, 14).Gap(10).Radius(18).
+		ui.Row(c).Padding(8, 14).Gap(10).Radius(14).
 			Material(glass.Glass{Style: glass.Regular, Tint: ui.RGBA(12, 16, 28, 0.80)}).
-			Border(1, ui.RGBA(255, 255, 255, 0.14)).
+			Border(1, pal.lineStrong).
 			TextColor(playerText).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, skipUndoLabel(a.skipUndo.seconds)).FontSize(13).SingleLine()
-			btn := ui.Button(c, "回看片头").Radius(12).Padding(4, 10).
+			ui.Text(c, skipUndoLabel(a.skipUndo.seconds)).FontSize(12.5).SingleLine()
+			btn := ui.Button(c, "回看片头").Radius(14).Padding(4, 10).
 				Material(glass.Glass{Style: glass.Clear, Interactive: true}).TextColor(playerText)
 			applyPressPose(btn)
 			if btn.Clicked() {
@@ -319,6 +320,7 @@ func (a *app) clearFailoverUndo() {
 }
 
 func (a *app) failoverCountdownPill(c *ui.Context, p mediaPlayer, top float32) {
+	pal := paletteFor(c)
 	m := &a.midRecovery
 	if !m.countdownActive {
 		return
@@ -343,13 +345,13 @@ func (a *app) failoverCountdownPill(c *ui.Context, p mediaPlayer, top float32) {
 	}
 	ui.Row(c.Key("failover-countdown")).Absolute().Left(24).Right(24).Top(top).Justify(ui.Center).
 		Transition(transFloatingPill).Children(func() {
-		ui.Row(c).Padding(8, 12, 8, 14).Gap(10).Radius(18).MaxWidth(640).
+		ui.Row(c).Padding(8, 12, 8, 14).Gap(10).Radius(14).MaxWidth(640).
 			Material(glass.Glass{Style: glass.Regular, Tint: ui.RGBA(12, 16, 28, 0.84)}).
-			Border(1, ui.RGBA(255, 255, 255, 0.14)).
+			Border(1, pal.lineStrong).
 			TextColor(playerText).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, msg).FontSize(13).FontFeatures("tnum").SingleLine().ContentTransition(ctCountdown)
+			ui.Text(c, msg).FontSize(12.5).FontFeatures("tnum").SingleLine().ContentTransition(ctCountdown)
 			nowBtn := ui.Button(c, "立即切换").Label("立即切换备用源").Radius(9).Padding(5, 11).Bold().TextColor(ui.RGB(255, 255, 255))
-			nowBg := playerCoral
+			nowBg := pal.accent
 			if nowBtn.Hovered() {
 				nowBg = ui.RGB(255, 108, 82)
 			}
@@ -358,7 +360,7 @@ func (a *app) failoverCountdownPill(c *ui.Context, p mediaPlayer, top float32) {
 			if nowBtn.Clicked() {
 				a.executeMidPlaybackFailover(now)
 			}
-			cancelBtn := ui.Button(c, "取消").Label("取消自动换源").Radius(12).Padding(5, 10).
+			cancelBtn := ui.Button(c, "取消").Label("取消自动换源").Radius(14).Padding(5, 10).
 				Material(glass.Glass{Style: glass.Clear, Interactive: true}).TextColor(playerText)
 			applyPressPose(cancelBtn)
 			if cancelBtn.Clicked() {
@@ -369,6 +371,7 @@ func (a *app) failoverCountdownPill(c *ui.Context, p mediaPlayer, top float32) {
 }
 
 func (a *app) failoverUndoPill(c *ui.Context, p mediaPlayer, top float32) {
+	pal := paletteFor(c)
 	u := &a.failoverUndo
 	if !u.active {
 		return
@@ -388,13 +391,13 @@ func (a *app) failoverUndoPill(c *ui.Context, p mediaPlayer, top float32) {
 	canRevert := u.origin.title == a.title && u.origin.line != "" && (u.origin.episode.Name != "" || u.origin.episode.ID != "")
 	ui.Row(c.Key("failover-undo")).Absolute().Left(24).Right(24).Top(top).Justify(ui.Center).
 		Transition(transFloatingPill).Children(func() {
-		ui.Row(c).Padding(8, 10, 8, 14).Gap(10).Radius(18).MaxWidth(640).
+		ui.Row(c).Padding(8, 10, 8, 14).Gap(10).Radius(14).MaxWidth(640).
 			Material(glass.Glass{Style: glass.Regular, Tint: ui.RGBA(12, 16, 28, 0.82)}).
-			Border(1, ui.RGBA(255, 255, 255, 0.14)).
+			Border(1, pal.lineStrong).
 			TextColor(playerText).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, u.label).FontSize(13).SingleLine()
+			ui.Text(c, u.label).FontSize(12.5).SingleLine()
 			if canRevert {
-				revertBtn := ui.Button(c, "撤回原源").Label("撤回原源").Radius(12).Padding(4, 10).
+				revertBtn := ui.Button(c, "撤回原源").Label("撤回原源").Radius(14).Padding(4, 10).
 					Material(glass.Glass{Style: glass.Clear, Interactive: true}).TextColor(playerText)
 				applyPressPose(revertBtn)
 				if revertBtn.Clicked() {
@@ -407,7 +410,7 @@ func (a *app) failoverUndoPill(c *ui.Context, p mediaPlayer, top float32) {
 					a.revertToFailoverOrigin(origin, pos)
 				}
 			}
-			closeBtn := ui.Button(c, "关闭").Label("关闭换源提示").Radius(12).Padding(4, 9).
+			closeBtn := ui.Button(c, "关闭").Label("关闭换源提示").Radius(14).Padding(4, 9).
 				Material(glass.Glass{Style: glass.Clear, Interactive: true}).TextColor(playerMutedText)
 			applyPressPose(closeBtn)
 			if closeBtn.Clicked() {
@@ -481,6 +484,7 @@ func (a *app) upNextTarget(p mediaPlayer) (nextName string, playNext func(), rem
 }
 
 func (a *app) upNextPill(c *ui.Context, p mediaPlayer, showControls bool, panelRightReserve float32) {
+	pal := paletteFor(c)
 	nextName, playNext, rem, ok := a.upNextTarget(p)
 	if !ok {
 		return
@@ -494,13 +498,13 @@ func (a *app) upNextPill(c *ui.Context, p mediaPlayer, showControls bool, panelR
 			bottom = 136
 		}
 	}
-	ui.Row(c.Key("up-next-pill")).Absolute().Right(right).Bottom(bottom).Padding(10, 14).Gap(10).Radius(18).
+	ui.Row(c.Key("up-next-pill")).Absolute().Right(right).Bottom(bottom).Padding(10, 14).Gap(10).Radius(14).
 		Material(glass.Glass{Style: glass.Regular, Tint: ui.RGBA(12, 16, 28, 0.84)}).
 		TextColor(playerText).AlignItems(ui.Center).Transition(transFloatingPill).Children(func() {
-		ui.Text(c, fmt.Sprintf("%d 秒后播放 %s", secs, nextName)).FontSize(13).FontFeatures("tnum").
+		ui.Text(c, fmt.Sprintf("%d 秒后播放 %s", secs, nextName)).FontSize(12.5).FontFeatures("tnum").
 			SingleLine().ContentTransition(ctCountdown)
 		playBtn := ui.Button(c, "立即播放").Radius(9).Padding(5, 12).Bold().TextColor(ui.RGB(255, 255, 255))
-		playBg := playerCoral
+		playBg := pal.accent
 		if playBtn.Hovered() {
 			playBg = ui.RGB(255, 108, 82)
 		}
@@ -509,7 +513,7 @@ func (a *app) upNextPill(c *ui.Context, p mediaPlayer, showControls bool, panelR
 		if playBtn.Clicked() {
 			playNext()
 		}
-		cancelBtn := ui.Button(c, "暂不连播").Label("取消自动连播").Radius(12).Padding(5, 10).
+		cancelBtn := ui.Button(c, "暂不连播").Label("取消自动连播").Radius(14).Padding(5, 10).
 			Material(glass.Glass{Style: glass.Clear, Interactive: true}).TextColor(playerText)
 		applyPressPose(cancelBtn)
 		if cancelBtn.Clicked() {

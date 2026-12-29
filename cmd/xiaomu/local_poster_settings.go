@@ -46,8 +46,8 @@ func (a *app) localPosterSettingsDialog(c *ui.Context) {
 	p := paletteFor(c)
 	winW, winH := c.Size()
 	keyedDialog(c, "dlg-local-poster-settings", &s.open, func(backdrop, panel ui.Element) {
-		backdrop.Background(p.dialogScrim).Transition(transDialogScrim)
-		panel.Width(min(520, max(240, winW-32))).Padding(24).Gap(12).Radius(26).TextColor(p.text)
+		backdrop.Background(p.scrim).Transition(transDialogScrim)
+		panel.Width(min(520, max(240, winW-32))).Padding(24).Gap(12).Radius(14).TextColor(p.text)
 		applyPane(panel, p, p.dialogMat)
 		applyDialogPanelPose(c, panel)
 		ui.Text(c, "封面设置").FontSize(dialogTitleFontSize).Bold()
@@ -68,21 +68,21 @@ func (a *app) localPosterSettingsDialog(c *ui.Context) {
 						a.cancelSMBPosters("")
 					}
 				}
-				ui.Text(c, "关闭自动匹配后，仍可手动搜索封面。").FontSize(13).TextColor(p.textMuted)
-				ui.Text(c, "片名、年份和类型会发给小幕封面服务。视频文件和路径留在本机。").FontSize(13).TextColor(p.textMuted)
+				ui.Text(c, "关闭自动匹配后，仍可手动搜索封面。").FontSize(12.5).TextColor(p.textMuted)
+				ui.Text(c, "片名、年份和类型会发给小幕封面服务。视频文件和路径留在本机。").FontSize(12.5).TextColor(p.textMuted)
 				if s.err != "" {
-					ui.Text(c, s.err).FontSize(13).TextColor(p.warning)
+					ui.Text(c, s.err).FontSize(12.5).TextColor(p.warning)
 				}
 			} else {
-				ui.Text(c, "填写个人 TMDB Read Access Token 可启用本地视频在线封面匹配。留空保存可关闭。").FontSize(13).TextColor(p.textMuted)
-				ui.Text(c, "Token 仅保存在本机。搜索时发送片名和年份，视频文件和路径留在本机。").FontSize(13).TextColor(p.textMuted)
+				ui.Text(c, "填写个人 TMDB Read Access Token 可启用本地视频在线封面匹配。留空保存可关闭。").FontSize(12.5).TextColor(p.textMuted)
+				ui.Text(c, "Token 仅保存在本机。搜索时发送片名和年份，视频文件和路径留在本机。").FontSize(12.5).TextColor(p.textMuted)
 				submit = ui.TextInput(c, &s.token).Label("TMDB Read Access Token").
 					Placeholder("粘贴 TMDB API 读取令牌").Password().MaxLength(4096).FillWidth().AutoFocus().Submitted()
 				if s.err != "" {
-					ui.Text(c, s.err).FontSize(13).TextColor(p.warning)
+					ui.Text(c, s.err).FontSize(12.5).TextColor(p.warning)
 				}
 			}
-			ui.Text(c, "数据来源").FontSize(13).Bold()
+			ui.Text(c, "数据来源").FontSize(12.5).Bold()
 			credit := ui.ButtonBase(c.Key("tmdb-credit")).Label("访问 TMDB").Size(104, 18).Cursor(ui.CursorPointer)
 			credit.Children(func() {
 				ui.Image(c, localPosterTMDBLogo).Fill().Fit(ui.Contain).PassThrough()
@@ -90,7 +90,7 @@ func (a *app) localPosterSettingsDialog(c *ui.Context) {
 			if credit.Clicked() {
 				c.OpenURL("https://www.themoviedb.org")
 			}
-			ui.Text(c, "This product uses the TMDB API but is not endorsed or certified by TMDB.").FontSize(12).TextColor(p.textMuted)
+			ui.Text(c, "This product uses the TMDB API but is not endorsed or certified by TMDB.").FontSize(12.5).TextColor(p.textMuted)
 		})
 		ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
 			if usesWorker {

@@ -67,7 +67,7 @@ func glassButton(c *ui.Context, label string) ui.Element {
 	border := p.borderControl
 	if btn.Hovered() {
 		bg = p.controlHover
-		border = ui.RGBA(255, 255, 255, 0.20)
+		border = p.lineStrong
 	}
 	btn.Background(btn.AnimateColor("glass-bg", bg, animColor)).
 		Border(1, btn.AnimateColor("glass-bd", border, animColor)).
@@ -361,7 +361,7 @@ func (a *app) sidebarRailBrandButton(c *ui.Context, shortWin bool) ui.Element {
 	if shortWin {
 		h = 30
 	}
-	btn := ui.ButtonBase(c.Key("sidebar-toggle")).FillWidth().Height(h).Radius(12).Center().
+	btn := ui.ButtonBase(c.Key("sidebar-toggle")).FillWidth().Height(h).Radius(14).Center().
 		Cursor(ui.CursorPointer).Label(label).Tooltip(label + " (" + sidebarShortcutHint() + ")")
 	bg, fg := ui.Transparent, p.textMuted
 	if btn.Hovered() {
@@ -397,7 +397,7 @@ func railMediaButton(c *ui.Context, key, name, tooltip string, selected bool, he
 	if tooltip == "" {
 		tooltip = name
 	}
-	btn := ui.ButtonBase(c.Key(key)).FillWidth().Height(height).Radius(12).
+	btn := ui.ButtonBase(c.Key(key)).FillWidth().Height(height).Radius(14).
 		Center().Cursor(ui.CursorPointer).Label(name).Tooltip(tooltip).
 		Role(ui.RoleTab).AccessSelected(selected)
 	bg, border, fg := ui.Transparent, ui.Transparent, p.textMuted
@@ -415,11 +415,11 @@ func railMediaButton(c *ui.Context, key, name, tooltip string, selected bool, he
 	animBadgeFg := btn.AnimateColor("rail-media-bfg", badgeFg, animColor)
 	applyPressPose(btn).Children(func() {
 		if selected {
-			ui.Box(c).Absolute().Left(0).Top(8).Bottom(8).Width(3).Radius(2).Background(p.accent).PassThrough()
+			ui.Box(c).Absolute().Left(0).Top(8).Bottom(8).Width(3).Radius(6).Background(p.accent).PassThrough()
 		}
-		ui.Box(c).Size(26, 26).Radius(8).Center().
+		ui.Box(c).Size(26, 26).Radius(9).Center().
 			Background(animBadgeBg).Border(1, animBadgeBd).PassThrough().Children(func() {
-			ui.Text(c, sidebarMediaMonogram(name)).FontSize(12).Bold().SingleLine().
+			ui.Text(c, sidebarMediaMonogram(name)).FontSize(12.5).Bold().SingleLine().
 				TextColor(animBadgeFg).PassThrough()
 		})
 	})
@@ -517,7 +517,7 @@ func (a *app) sidebar(c *ui.Context) {
 	if shortWin {
 		gap = 2
 	}
-	side := ui.Column(c.Key("sidebar")).FillHeight().Radius(18).Clip().Padding(top, padX, 10, padX).Gap(gap)
+	side := ui.Column(c.Key("sidebar")).FillHeight().Radius(14).Clip().Padding(top, padX, 10, padX).Gap(gap)
 	// The width springs between expanded and rail on manual toggle, but
 	// follows the pointer without lag while the window itself resizes.
 	lastWinW := ui.Local(side, "sidebar-win-w", func() float32 { return winW })
@@ -551,7 +551,7 @@ func (a *app) sidebar(c *ui.Context) {
 			brand.Children(func() {
 				drawBrand := func() {
 					ui.Image(c, sidebarLogo).Size(20, 20).Fit(ui.Contain).Shrink(0).PassThrough()
-					ui.Text(c, "小幕").FontSize(20).Bold().SingleLine()
+					ui.Text(c, "小幕").FontSize(22).Bold().SingleLine()
 				}
 				if runtime.GOOS == "windows" {
 					btn := ui.ButtonBase(c.Key("about")).Gap(8).Cursor(ui.CursorPointer).
@@ -680,7 +680,7 @@ func (a *app) sidebarMediaServers(c *ui.Context, rail bool, rowH float32) {
 	p := paletteFor(c)
 	if rail {
 		ui.Row(c.Key("sidebar-media-divider")).FillWidth().Padding(4, 0, 4, 0).Center().PassThrough().Children(func() {
-			ui.Box(c).Size(24, 1).Radius(1).Background(p.divider).PassThrough()
+			ui.Box(c).Size(24, 1).Radius(6).Background(p.divider).PassThrough()
 		})
 		for _, srv := range a.media.servers {
 			name := srv.displayName()
@@ -702,7 +702,7 @@ func (a *app) sidebarMediaServers(c *ui.Context, rail bool, rowH float32) {
 		return
 	}
 	const inset, font float32 = 12, 13.5
-	ui.Text(c, "私人媒体库").Padding(5, inset, 2, inset).FontSize(11.5).
+	ui.Text(c, "私人媒体库").Padding(5, inset, 2, inset).FontSize(11).
 		TextColor(p.textMuted).SingleLine()
 	for _, srv := range a.media.servers {
 		name := srv.displayName()
@@ -719,7 +719,7 @@ func (a *app) sidebarMediaServers(c *ui.Context, rail bool, rowH float32) {
 		fg = animateButtonChrome(btn, "row", bg, border, fg)
 		applyPressPose(btn).Children(func() {
 			if selected {
-				ui.Box(c).Absolute().Left(0).Top(9).Bottom(9).Width(3).Radius(2).Background(p.accent).PassThrough()
+				ui.Box(c).Absolute().Left(0).Top(9).Bottom(9).Width(3).Radius(6).Background(p.accent).PassThrough()
 			}
 			ui.Icon(c, navIconSources).Size(16, 16).TextColor(fg).Shrink(0).PassThrough()
 			text := ui.Text(c, name).FontSize(font).SingleLine().TextColor(fg).Grow(1).MinWidth(0).PassThrough()
@@ -748,7 +748,7 @@ func (a *app) sidebarMediaServers(c *ui.Context, rail bool, rowH float32) {
 		fg = animateButtonChrome(btn, "row", bg, border, fg)
 		applyPressPose(btn).Children(func() {
 			if selected {
-				ui.Box(c).Absolute().Left(0).Top(9).Bottom(9).Width(3).Radius(2).Background(p.accent).PassThrough()
+				ui.Box(c).Absolute().Left(0).Top(9).Bottom(9).Width(3).Radius(6).Background(p.accent).PassThrough()
 			}
 			ui.Icon(c, navIconSources).Size(16, 16).TextColor(fg).Shrink(0).PassThrough()
 			text := ui.Text(c, name).FontSize(font).SingleLine().TextColor(fg).Grow(1).MinWidth(0).PassThrough()
@@ -769,7 +769,7 @@ func (a *app) hasPrivateLibrary() bool {
 
 func sidebarUtilityTabRow(c *ui.Context, kind routeKind, label string, selected bool) ui.Element {
 	p := paletteFor(c)
-	row := ui.Row(c.Key(label)).FillWidth().Height(34).Padding(0, 12).Gap(10).Radius(8).
+	row := ui.Row(c.Key(label)).FillWidth().Height(34).Padding(0, 12).Gap(10).Radius(9).
 		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(label)
 	targetBg := ui.Transparent
 	targetBorder := ui.Transparent
@@ -786,11 +786,11 @@ func sidebarUtilityTabRow(c *ui.Context, kind routeKind, label string, selected 
 	applyPressPose(row)
 	row.Children(func() {
 		if selected {
-			ui.Box(c.Key("sidebar-ind-util")).Absolute().Left(0).Top(8).Bottom(8).Width(3).Radius(2).
+			ui.Box(c.Key("sidebar-ind-util")).Absolute().Left(0).Top(8).Bottom(8).Width(3).Radius(6).
 				Background(p.accent).Transition(transMatchIndicator(sidebarIndicatorMatch{rail: false}, true)).PassThrough()
 		}
 		ui.Icon(c, tabIcon(kind)).Size(16, 16).TextColor(fg).PassThrough()
-		text := ui.Text(c, label).FontSize(13).SingleLine().TextColor(fg).Grow(1)
+		text := ui.Text(c, label).FontSize(12.5).SingleLine().TextColor(fg).Grow(1)
 		if selected {
 			text.Bold()
 		}
@@ -800,7 +800,7 @@ func sidebarUtilityTabRow(c *ui.Context, kind routeKind, label string, selected 
 
 func sidebarActionButton(c *ui.Context, icon *ui.SVG, label, tooltip string) ui.Element {
 	p := paletteFor(c)
-	btn := ui.ButtonBase(c.Key("side-act-"+label)).FillWidth().Height(34).Padding(0, 12).Gap(10).Radius(8).
+	btn := ui.ButtonBase(c.Key("side-act-"+label)).FillWidth().Height(34).Padding(0, 12).Gap(10).Radius(9).
 		Justify(ui.Start).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(label).Tooltip(tooltip)
 	bg := ui.Transparent
 	fg := p.textMuted
@@ -813,7 +813,7 @@ func sidebarActionButton(c *ui.Context, icon *ui.SVG, label, tooltip string) ui.
 	applyPressPose(btn)
 	btn.Children(func() {
 		ui.Icon(c, icon).Size(16, 16).TextColor(animFg).PassThrough()
-		ui.Text(c, label).FontSize(13).TextColor(animFg).SingleLine().PassThrough()
+		ui.Text(c, label).FontSize(12.5).TextColor(animFg).SingleLine().PassThrough()
 	})
 	return btn
 }
@@ -840,16 +840,16 @@ func navTabRow(c *ui.Context, kind routeKind, label string, selected, hasBadge b
 	applyPressPose(row)
 	row.Children(func() {
 		if selected {
-			ui.Box(c.Key("sidebar-ind-" + label)).Absolute().Left(0).Top(9).Bottom(9).Width(3).Radius(2).
+			ui.Box(c.Key("sidebar-ind-" + label)).Absolute().Left(0).Top(9).Bottom(9).Width(3).Radius(6).
 				Background(p.accent).Transition(transMatchIndicator(sidebarIndicatorMatch{rail: false}, true)).PassThrough()
 		}
 		ui.Icon(c, tabIcon(kind)).Size(16, 16).TextColor(fg).PassThrough()
-		text := ui.Text(c, label).FontSize(13.5).SingleLine().TextColor(fg).Grow(1)
+		text := ui.Text(c, label).FontSize(14).SingleLine().TextColor(fg).Grow(1)
 		if selected {
 			text.Bold()
 		}
 		if hasBadge {
-			ui.Box(c.Key("nav-follow-badge")).Size(7, 7).Radius(4).Background(p.accent).
+			ui.Box(c.Key("nav-follow-badge")).Size(7, 7).Radius(6).Background(p.accent).
 				Label("追剧有新集").Transition(transMicroBadge).PassThrough()
 		}
 	})
@@ -862,7 +862,7 @@ func railNavButton(c *ui.Context, kind routeKind, label string, selected, hasBad
 	if hasBadge {
 		tip = label + "（有新集）"
 	}
-	row := ui.Row(c.Key("rail-" + label)).FillWidth().Height(height).Radius(12).
+	row := ui.Row(c.Key("rail-" + label)).FillWidth().Height(height).Radius(14).
 		Center().Cursor(ui.CursorPointer).Label(label).Tooltip(tip)
 	targetBg := ui.Transparent
 	targetBorder := ui.Transparent
@@ -879,12 +879,12 @@ func railNavButton(c *ui.Context, kind routeKind, label string, selected, hasBad
 	applyPressPose(row)
 	row.Children(func() {
 		if selected {
-			ui.Box(c.Key("rail-ind-" + label)).Absolute().Left(0).Top(8).Bottom(8).Width(3).Radius(2).
+			ui.Box(c.Key("rail-ind-" + label)).Absolute().Left(0).Top(8).Bottom(8).Width(3).Radius(6).
 				Background(p.accent).Transition(transMatchIndicator(sidebarIndicatorMatch{rail: true}, true)).PassThrough()
 		}
 		ui.Icon(c, tabIcon(kind)).Size(19, 19).TextColor(fg).PassThrough()
 		if hasBadge {
-			ui.Box(c.Key("rail-follow-badge")).Size(7, 7).Radius(4).Absolute().Right(10).Top(8).
+			ui.Box(c.Key("rail-follow-badge")).Size(7, 7).Radius(6).Absolute().Right(10).Top(8).
 				Background(p.accent).Label("追剧有新集").Transition(transMicroBadge).PassThrough()
 		}
 	})
@@ -970,7 +970,7 @@ func (a *app) toolbar(c *ui.Context, m toolbarMetrics) {
 					}
 				}
 				if title := a.toolbarTitle(); title != "" {
-					ui.Text(c, title).FontSize(20).Bold().SingleLine().Grow(1).MinWidth(0).
+					ui.Text(c, title).FontSize(22).Bold().SingleLine().Grow(1).MinWidth(0).
 						ContentTransition(ctReplace)
 				}
 			})
@@ -1003,7 +1003,7 @@ func (a *app) librarySearch(c *ui.Context) ui.Element {
 	p := paletteFor(c)
 	return ui.Box(c).Key("library-search").Height(40).Children(func() {
 		field := ui.Autocomplete(c, &a.browser.query, a.searchSuggestions()).Label("片名").Placeholder("搜索整个片库").
-			Fill().Padding(0, 108, 0, 38).FontSize(14).Radius(11).
+			Fill().Padding(0, 108, 0, 38).FontSize(14).Radius(9).
 			FocusBind(&a.searchFocused, true).Bind(&a.searchFocus)
 		borderTarget := p.borderControl
 		iconTarget := p.textMuted
@@ -1011,7 +1011,7 @@ func (a *app) librarySearch(c *ui.Context) ui.Element {
 			borderTarget = p.accentBorder
 			iconTarget = p.text
 		} else if field.Hovered() {
-			borderTarget = ui.RGBA(255, 255, 255, 0.22)
+			borderTarget = p.lineStrong
 		}
 		field.Border(1, field.AnimateColor("search-bd", borderTarget, animColor))
 		if p.reduceTransparency {
@@ -1023,7 +1023,7 @@ func (a *app) librarySearch(c *ui.Context) ui.Element {
 			a.focusSearchGrid = false
 		}
 		search := glassButton(c.Key("library-search-submit"), "搜索").Label("提交全库搜索").
-			Absolute().Right(6).Top(6).Size(54, 28).Radius(7).Padding(0).Disabled(strings.TrimSpace(a.browser.query) == "")
+			Absolute().Right(6).Top(6).Size(54, 28).Radius(6).Padding(0).Disabled(strings.TrimSpace(a.browser.query) == "")
 		if field.Submitted() || search.Clicked() {
 			a.searchLibrary()
 		}
@@ -1092,8 +1092,8 @@ func (a *app) statusView(c *ui.Context) {
 func aboutDialog(c *ui.Context, open *bool) {
 	keyedDialog(c, "dlg-about", open, func(backdrop, panel ui.Element) {
 		p := paletteFor(c)
-		backdrop.Background(p.dialogScrim).Transition(transDialogScrim)
-		panel.Label("关于小幕").Width(340).Padding(28).Radius(22).Gap(10).AlignItems(ui.Center).TextColor(p.text)
+		backdrop.Background(p.scrim).Transition(transDialogScrim)
+		panel.Label("关于小幕").Width(340).Padding(28).Radius(14).Gap(10).AlignItems(ui.Center).TextColor(p.text)
 		applyPane(panel, p, p.dialogMat)
 		applyDialogPanelPose(c, panel)
 		if railIconButton(c, iconClose, "关闭", "关闭 (Esc)", 30).Width(30).Absolute().Top(10).Right(10).Clicked() {
@@ -1105,7 +1105,7 @@ func aboutDialog(c *ui.Context, open *bool) {
 		if v := mygo.App.Version(); v != "" {
 			version = "版本 " + v
 		}
-		ui.Text(c, version).FontSize(13).TextColor(p.textMuted).Selectable()
+		ui.Text(c, version).FontSize(12.5).TextColor(p.textMuted).Selectable()
 		ui.Text(c, "一个入口，聚合你的所有片源。").FontSize(14)
 		ui.Text(c, "小幕是一款免费、开源的跨平台播放器，\n让观影回归简单与纯粹。").FontSize(14).TextAlign(ui.Center)
 		ui.Link(c, "GitHub 项目主页", projectURL).FontSize(14).TextColor(p.accentLightText)
@@ -1122,8 +1122,8 @@ func (a *app) linkDialog(c *ui.Context) {
 	p := paletteFor(c)
 	_, winH := c.Size()
 	keyedDialog(c, "dlg-link", &a.linkOpen, func(backdrop, panel ui.Element) {
-		backdrop.Background(p.dialogScrim).Transition(transDialogScrim)
-		panel.Width(520).MaxWidth(520).MaxHeight(max(float32(260), winH-32)).Padding(24).Gap(12).Radius(26).TextColor(p.text)
+		backdrop.Background(p.scrim).Transition(transDialogScrim)
+		panel.Width(520).MaxWidth(520).MaxHeight(max(float32(260), winH-32)).Padding(24).Gap(12).Radius(14).TextColor(p.text)
 		applyPane(panel, p, p.dialogMat)
 		applyDialogPanelPose(c, panel)
 		ui.Text(c, "打开链接").FontSize(dialogTitleFontSize).Bold()
@@ -1143,7 +1143,7 @@ func (a *app) linkDialog(c *ui.Context) {
 				})
 			})
 			if a.linkErr != "" {
-				ui.Text(c.Key("link-err"), a.linkErr).FontSize(13).TextColor(p.warning).Transition(transInlineBanner)
+				ui.Text(c.Key("link-err"), a.linkErr).FontSize(12.5).TextColor(p.warning).Transition(transInlineBanner)
 			}
 		})
 		ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {

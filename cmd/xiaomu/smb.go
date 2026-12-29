@@ -1281,7 +1281,7 @@ func (a *app) smbWorksView(c *ui.Context) {
 		p := paletteFor(c)
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			loadingIndicator(c, 14, p.textMuted)
-			ui.Text(c, "正在扫描共享里的视频…").FontSize(13).TextColor(p.textMuted)
+			ui.Text(c, "正在扫描共享里的视频…").FontSize(12.5).TextColor(p.textMuted)
 		})
 		return
 	}
@@ -1367,7 +1367,7 @@ func (a *app) smbEpisodeList(c *ui.Context, srv savedSMB, work smb.Work) {
 			}
 			row := ui.Row(c).Key("smb-ep-"+ep.Path).FillWidth().Padding(10, 12).Gap(10).AlignItems(ui.Center).
 				Cursor(ui.CursorPointer).Label("播放 " + label)
-			applyInteractiveSurface(row, p, 10, row.Hovered())
+			applyInteractiveSurface(row, p, 9, row.Hovered())
 			episode := ep
 			row.Children(func() {
 				ui.Text(c, label).FontSize(14).SingleLine().Grow(1).MinWidth(0)
@@ -1387,7 +1387,7 @@ func (a *app) smbFolderView(c *ui.Context) {
 	if a.running(jobSMB) && len(a.smb.entries) == 0 && a.smb.err == "" {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			loadingIndicator(c, 14, p.textMuted)
-			ui.Text(c, "正在读取文件夹…").FontSize(13).TextColor(p.textMuted)
+			ui.Text(c, "正在读取文件夹…").FontSize(12.5).TextColor(p.textMuted)
 		})
 		return
 	}
@@ -1408,14 +1408,14 @@ func (a *app) smbFolderView(c *ui.Context) {
 			}
 			row := ui.Row(c).Key("smb-file-"+smb.Join(a.smbCurrent().Dir, item.Name)).FillWidth().Padding(10, 12).AlignItems(ui.Center).
 				Cursor(ui.CursorPointer).Label(label)
-			applyInteractiveSurface(row, p, 10, row.Hovered())
+			applyInteractiveSurface(row, p, 9, row.Hovered())
 			row.Children(func() {
 				ui.Text(c, item.Name).FontSize(14).SingleLine().Grow(1).MinWidth(0)
 				hint := "视频"
 				if item.IsDir {
 					hint = "文件夹"
 				}
-				ui.Text(c, hint).FontSize(12).TextColor(p.textMuted).Shrink(0)
+				ui.Text(c, hint).FontSize(12.5).TextColor(p.textMuted).Shrink(0)
 			})
 			if row.Clicked() {
 				if item.IsDir {
@@ -1491,8 +1491,8 @@ func (a *app) smbSourceRow(c *ui.Context, srv savedSMB) {
 			if srv.User != "" {
 				meta += " · " + srv.User
 			}
-			ui.Text(c, meta).FontSize(12).TextColor(p.textMuted).SingleLine()
-			ui.Text(c, srv.Address+" / "+srv.Share).FontSize(11.5).TextColor(p.textFaint).SingleLine().Selectable()
+			ui.Text(c, meta).FontSize(12.5).TextColor(p.textMuted).SingleLine()
+			ui.Text(c, srv.Address+" / "+srv.Share).FontSize(11).TextColor(p.textFaint).SingleLine().Selectable()
 		})
 		if glassButton(c, "进入").Label("进入 " + name).Clicked() {
 			a.openSMB(srv.ID)

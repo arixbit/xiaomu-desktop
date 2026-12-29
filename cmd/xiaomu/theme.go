@@ -50,7 +50,18 @@ type appPalette struct {
 	warning          ui.Color
 	chipSelectedBg   ui.Color
 	chipSelectedText ui.Color
-	dialogScrim      ui.Color
+
+	// White-alpha surface tiers: the only white transparencies pages may
+	// use. line/lineStrong are hairline borders and dividers (lineStrong
+	// for controls and hovered/selected outlines); fill/fillHover/
+	// fillSelected are translucent white backgrounds at rest, hovered,
+	// and selected. scrim dims everything behind a dialog.
+	line         ui.Color
+	lineStrong   ui.Color
+	fill         ui.Color
+	fillHover    ui.Color
+	fillSelected ui.Color
+	scrim        ui.Color
 
 	surfaceMat      glass.Glass
 	surfaceHoverMat glass.Glass
@@ -87,7 +98,7 @@ var (
 const scrollGutter float32 = 14
 
 const (
-	dialogTitleFontSize = 24
+	dialogTitleFontSize = 22
 	listSummaryFontSize = 12.5
 )
 
@@ -125,10 +136,10 @@ func paletteFor(c *ui.Context) appPalette {
 		divider:            ui.RGBA(255, 255, 255, 0.08),
 		text:               ui.Hex("#f4f6fb"),
 		textMuted:          ui.RGBA(206, 212, 228, 0.74),
-		textFaint:          ui.RGBA(168, 176, 198, 0.56),
+		textFaint:          ui.RGBA(168, 176, 198, 0.68),
 		accent:             brandAccentDark,
 		accentHover:        ui.RGB(255, 106, 80),
-		accentText:         ui.RGB(255, 255, 255),
+		accentText:         ui.Hex("#2a0e08"),
 		accentSoft:         ui.RGBA(255, 90, 64, 0.18),
 		accentBorder:       ui.RGBA(255, 90, 64, 0.55),
 		accentLightText:    ui.RGB(255, 174, 154),
@@ -140,12 +151,17 @@ func paletteFor(c *ui.Context) appPalette {
 		dangerBorder:       ui.RGBA(248, 113, 113, 0.45),
 		dangerText:         ui.RGB(255, 255, 255),
 		dangerLightText:    ui.RGB(254, 202, 202),
-		success:            ui.Hex("#3fb96a"),
+		success:            ui.Hex("#3ecf8e"),
 		successText:        ui.RGB(114, 218, 148),
 		warning:            ui.RGB(245, 180, 102),
 		chipSelectedBg:     ui.RGBA(255, 90, 64, 0.18),
 		chipSelectedText:   ui.RGB(255, 174, 154),
-		dialogScrim:        ui.RGBA(4, 7, 16, 0.68),
+		line:               ui.RGBA(255, 255, 255, 0.08),
+		lineStrong:         ui.RGBA(255, 255, 255, 0.14),
+		fill:               ui.RGBA(255, 255, 255, 0.05),
+		fillHover:          ui.RGBA(255, 255, 255, 0.10),
+		fillSelected:       ui.RGBA(255, 255, 255, 0.14),
+		scrim:              ui.RGBA(4, 7, 16, 0.68),
 		surfaceMat:         glass.Glass{Style: glass.Clear, Tint: ui.RGBA(10, 14, 26, 0.56)},
 		surfaceHoverMat:    glass.Glass{Style: glass.Clear, Tint: ui.RGBA(20, 26, 44, 0.62)},
 		searchMat:          glass.Glass{Style: glass.Clear, Tint: ui.RGBA(9, 14, 28, 0.62)},
@@ -166,13 +182,18 @@ func paletteFor(c *ui.Context) appPalette {
 		p.surfaceHover = ui.Hex("#282d3f")
 		p.surfaceSelected = ui.Hex("#31374d")
 		p.cardPlaceholder = ui.Hex("#1a1d28")
-		p.dialogScrim = ui.RGBA(2, 6, 16, 0.80)
+		p.fill = ui.Hex("#1c202e")
+		p.fillHover = ui.Hex("#282d3f")
+		p.fillSelected = ui.Hex("#31374d")
+		p.scrim = ui.RGBA(2, 6, 16, 0.80)
 	}
 	if prefs.HighContrast {
 		p.sidebarBorder = ui.RGBA(255, 255, 255, 0.28)
 		p.border = ui.RGBA(255, 255, 255, 0.28)
 		p.borderControl = ui.RGBA(255, 255, 255, 0.34)
 		p.divider = ui.RGBA(255, 255, 255, 0.20)
+		p.line = ui.RGBA(255, 255, 255, 0.20)
+		p.lineStrong = ui.RGBA(255, 255, 255, 0.34)
 		p.textMuted = ui.RGBA(245, 245, 247, 0.90)
 		p.textFaint = ui.RGBA(224, 228, 240, 0.76)
 	}

@@ -411,8 +411,8 @@ func (a *app) localPosterDialog(c *ui.Context) {
 	p := paletteFor(c)
 	_, height := c.Size()
 	keyedDialog(c, "dlg-local-poster", &s.open, func(backdrop, panel ui.Element) {
-		backdrop.Background(p.dialogScrim).Transition(transDialogScrim)
-		panel.Width(480).MaxHeight(max(float32(240), height-36)).Padding(20).Gap(12).Radius(22).TextColor(p.text)
+		backdrop.Background(p.scrim).Transition(transDialogScrim)
+		panel.Width(480).MaxHeight(max(float32(240), height-36)).Padding(20).Gap(12).Radius(14).TextColor(p.text)
 		applyPane(panel, p, p.dialogMat)
 		applyDialogPanelPose(c, panel)
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
@@ -421,7 +421,7 @@ func (a *app) localPosterDialog(c *ui.Context) {
 				a.closeLocalPosterDialog()
 			}
 		})
-		ui.Text(c, filepath.Base(s.path)).SingleLine().FontSize(12).TextColor(p.textMuted)
+		ui.Text(c, filepath.Base(s.path)).SingleLine().FontSize(12.5).TextColor(p.textMuted)
 		if !a.localPosterOnlineAvailable() {
 			ui.Text(c, "在线匹配需要 TMDB Read Access Token。").TextColor(p.textMuted)
 			if primaryButton(c, "封面设置").Clicked() {
@@ -467,11 +467,11 @@ func (a *app) localPosterMatchRow(c *ui.Context, m tmdb.Match, busy bool) {
 	}
 	key := fmt.Sprintf("poster-%s-%d", m.Kind, m.ID)
 	label := strings.TrimSpace(strings.Join([]string{m.Title, m.Year, kind}, " "))
-	row := ui.ButtonBase(c.Key(key)).FillWidth().MinHeight(60).Padding(5, 8).Gap(10).Radius(8).
+	row := ui.ButtonBase(c.Key(key)).FillWidth().MinHeight(60).Padding(5, 8).Gap(10).Radius(9).
 		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(label).Disabled(busy)
-	applyInteractiveSurface(row, p, 8, row.Hovered())
+	applyInteractiveSurface(row, p, 9, row.Hovered())
 	row.Children(func() {
-		box := ui.Box(c).Size(32, 48).Radius(4).Clip().Background(p.cardPlaceholder).PassThrough()
+		box := ui.Box(c).Size(32, 48).Radius(6).Clip().Background(p.cardPlaceholder).PassThrough()
 		box.Children(func() { applyPosterImage(c, box, a.poster(c, m.PosterURL)) })
 		ui.Column(c).Grow(1).MinWidth(0).Gap(3).PassThrough().Children(func() {
 			ui.Text(c, m.Title).SingleLine().Bold().TextColor(p.text).PassThrough()
@@ -482,7 +482,7 @@ func (a *app) localPosterMatchRow(c *ui.Context, m tmdb.Match, busy bool) {
 			if m.OriginalTitle != "" && m.OriginalTitle != m.Title {
 				details += " · " + m.OriginalTitle
 			}
-			ui.Text(c, details).SingleLine().FontSize(11.5).TextColor(p.textMuted).PassThrough()
+			ui.Text(c, details).SingleLine().FontSize(11).TextColor(p.textMuted).PassThrough()
 		})
 	})
 	if row.Clicked() {

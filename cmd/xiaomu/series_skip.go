@@ -205,17 +205,18 @@ type skipInputLocal struct {
 }
 
 func skipSecondsInput(c *ui.Context, key string, value *int, label string, compact bool) bool {
+	pal := paletteFor(c)
 	inW := float32(42)
-	fontSize := float32(12)
+	fontSize := float32(12.5)
 	padY, padX := float32(3), float32(6)
 	unitSize := float32(10.5)
 	if compact {
 		inW = 36
-		fontSize = 11.5
+		fontSize = 11
 		padY, padX = 2, 5
 		unitSize = 10
 	}
-	box := ui.Row(c.Key(key+"-wrap")).Radius(7).Padding(padY, padX).Gap(3).AlignItems(ui.Center).
+	box := ui.Row(c.Key(key+"-wrap")).Radius(6).Padding(padY, padX).Gap(3).AlignItems(ui.Center).
 		Background(ui.RGBA(12, 14, 22, 0.65)).Shrink(0)
 	st := ui.Local(box, "skip-sec", func() skipInputLocal {
 		return skipInputLocal{text: strconv.Itoa(*value), synced: *value, inited: true}
@@ -275,35 +276,36 @@ func skipSecondsInput(c *ui.Context, key string, value *int, label string, compa
 		}
 		ui.Text(c, "秒").FontSize(unitSize).TextColor(playerMutedText).SingleLine().PassThrough()
 	})
-	border := ui.RGBA(255, 255, 255, 0.16)
+	border := pal.lineStrong
 	if focused {
-		border = playerCoralBorder
+		border = pal.accentBorder
 	}
 	box.Border(1, box.AnimateColor("skip-in-bd", border, animColor))
 	return changed
 }
 
 func skipStampButton(c *ui.Context, key, text, tooltip string, disabled, medium, compact bool) ui.Element {
+	pal := paletteFor(c)
 	padY, padX := float32(4), float32(7)
-	fontSize := float32(11.5)
+	fontSize := float32(11)
 	if compact {
 		padY, padX = 2, 5
-		fontSize = 10.5
+		fontSize = 11
 	} else if medium {
 		padY, padX = 3, 6
 		fontSize = 11
 	}
-	btn := ui.ButtonBase(c.Key(key)).Padding(padY, padX).Radius(7).Center().
+	btn := ui.ButtonBase(c.Key(key)).Padding(padY, padX).Radius(6).Center().
 		Cursor(ui.CursorPointer).Label(text).Tooltip(tooltip).Disabled(disabled).Shrink(0)
-	bg := ui.RGBA(255, 255, 255, 0.06)
-	border := ui.RGBA(255, 255, 255, 0.13)
+	bg := pal.fill
+	border := pal.lineStrong
 	fg := playerText
 	if disabled {
 		fg = ui.RGBA(248, 249, 255, 0.34)
-		border = ui.RGBA(255, 255, 255, 0.08)
+		border = pal.line
 	} else if btn.Hovered() {
-		bg = ui.RGBA(255, 255, 255, 0.14)
-		border = ui.RGBA(255, 255, 255, 0.24)
+		bg = pal.fillSelected
+		border = pal.lineStrong
 	}
 	fgAnim := animateButtonChrome(btn, "skip-stamp", bg, border, fg)
 	applyPressPose(btn)
@@ -314,6 +316,7 @@ func skipStampButton(c *ui.Context, key, text, tooltip string, disabled, medium,
 }
 
 func (a *app) panelSeriesSkipsInline(c *ui.Context, panelContentH float32) {
+	pal := paletteFor(c)
 	name, isLocal := a.activeSkipKey()
 	if name == "" {
 		return
@@ -329,7 +332,7 @@ func (a *app) panelSeriesSkipsInline(c *ui.Context, panelContentH float32) {
 
 	compact := panelContentH <= 285
 	medium := !compact && panelContentH <= 420
-	headingSize := float32(13)
+	headingSize := float32(12.5)
 	rowSize := float32(12)
 	metaSize := float32(11)
 	editorGap := float32(7)
@@ -400,7 +403,7 @@ func (a *app) panelSeriesSkipsInline(c *ui.Context, panelContentH float32) {
 				editorPadY = 3
 			}
 			ui.Column(c.Key("panel-skip-editor")).FillWidth().Gap(editorGap).Transition(transInlineReveal).Children(func() {
-				ui.Box(c).FillWidth().Height(1).Background(ui.RGBA(255, 255, 255, 0.08)).Shrink(0).PassThrough()
+				ui.Box(c).FillWidth().Height(1).Background(pal.fillHover).Shrink(0).PassThrough()
 				ui.Column(c).FillWidth().Gap(editorGap).Padding(editorPadY, 0, editorPadY, 0).Children(func() {
 					ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, "片头").FontSize(rowSize).TextColor(ui.RGBA(237, 238, 241, 0.92)).SingleLine().Grow(1)

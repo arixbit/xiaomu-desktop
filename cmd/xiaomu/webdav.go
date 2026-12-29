@@ -525,9 +525,9 @@ func (a *app) webDAVView(c *ui.Context) {
 			if d.scan.serverID != d.active.ID {
 				label = "另一台 WebDAV 服务器正在扫描"
 			}
-			ui.Text(c, label).FontSize(12).TextColor(p.textMuted)
+			ui.Text(c, label).FontSize(12.5).TextColor(p.textMuted)
 		case d.scan != nil && d.scan.serverID == d.active.ID && d.scan.err != "":
-			ui.Text(c, d.scan.err).FontSize(12).TextColor(p.warning)
+			ui.Text(c, d.scan.err).FontSize(12.5).TextColor(p.warning)
 		case indexed:
 			label := fmt.Sprintf("索引 /%s · %d 个视频", index.Root, len(index.Files))
 			if index.Skipped > 0 {
@@ -536,7 +536,7 @@ func (a *app) webDAVView(c *ui.Context) {
 			if index.Truncated {
 				label += " · 已达到扫描上限"
 			}
-			ui.Text(c, label).FontSize(12).TextColor(p.textMuted).SingleLine()
+			ui.Text(c, label).FontSize(12.5).TextColor(p.textMuted).SingleLine()
 		}
 		if d.inSearch {
 			if ghostButton(c, "返回文件夹").Clicked() {
@@ -553,7 +553,7 @@ func (a *app) webDAVView(c *ui.Context) {
 			a.webDAVEntriesView(c, d.matches)
 			return
 		}
-		ui.Text(c, "/"+d.dir).FontSize(12).TextColor(p.textMuted).SingleLine()
+		ui.Text(c, "/"+d.dir).FontSize(12.5).TextColor(p.textMuted).SingleLine()
 		switch {
 		case d.browseErr != "":
 			emptyState(c, "没有读到文件夹", d.browseErr)
@@ -561,7 +561,7 @@ func (a *app) webDAVView(c *ui.Context) {
 				a.loadWebDAVDir(d.dir)
 			}
 		case a.running(jobWebDAV):
-			ui.Text(c, "正在读取文件夹…").FontSize(13).TextColor(p.textMuted)
+			ui.Text(c, "正在读取文件夹…").FontSize(12.5).TextColor(p.textMuted)
 		case len(d.entries) == 0:
 			emptyState(c, "这个文件夹是空的", "里面没有子文件夹或可播放的视频。")
 		default:
@@ -586,9 +586,9 @@ func (a *app) webDAVEntriesView(c *ui.Context, entries []webdav.Entry) {
 		}
 		row := ui.Row(c.Key(entry.Path)).FillWidth().Height(44).Padding(0, 12).Gap(8).AlignItems(ui.Center).
 			Cursor(ui.CursorPointer).Label(entry.Name + " " + hint)
-		applyInteractiveSurface(row, p, 10, row.Hovered()).Children(func() {
+		applyInteractiveSurface(row, p, 9, row.Hovered()).Children(func() {
 			ui.Text(c, entry.Name).FontSize(14).SingleLine().Grow(1).MinWidth(0)
-			ui.Text(c, hint).FontSize(12).TextColor(p.textMuted).SingleLine().MaxWidth(160)
+			ui.Text(c, hint).FontSize(12.5).TextColor(p.textMuted).SingleLine().MaxWidth(160)
 		})
 		if row.Clicked() {
 			if entry.IsDir {
@@ -610,7 +610,7 @@ func (a *app) webDAVSourceRow(c *ui.Context, srv savedWebDAV) {
 				label += " · " + srv.User
 			}
 			ui.Text(c, label).FontSize(14).Bold().SingleLine()
-			ui.Text(c, srv.Address).FontSize(11.5).TextColor(p.textFaint).SingleLine().Selectable()
+			ui.Text(c, srv.Address).FontSize(11).TextColor(p.textFaint).SingleLine().Selectable()
 		})
 		if glassButton(c, "进入").Label("进入 WebDAV " + srv.Address).Clicked() {
 			a.openWebDAV(srv)
