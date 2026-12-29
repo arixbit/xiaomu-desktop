@@ -161,12 +161,7 @@ type so360Row struct {
 	PlaylinksYear   json.RawMessage `json:"playlinks_year"`
 }
 
-func (p *directProvider) Search(ctx context.Context, title, episode string) ([]Episode, error) {
-	title = strings.TrimSpace(title)
-	if title == "" {
-		return nil, nil
-	}
-	targetEp, _ := strconv.Atoi(strings.TrimSpace(episode))
+func (p *directProvider) searchRows(ctx context.Context, title string) ([]so360Row, error) {
 	searchURL := fmt.Sprintf("%s/index?force_v=1&kw=%s&from=&pageno=1&v_ap=1&tab=all",
 		strings.TrimRight(p.endpoints.so360, "/"), url.QueryEscape(title))
 	data, err := p.get(ctx, searchURL, nil)
@@ -191,6 +186,48 @@ func (p *directProvider) Search(ctx context.Context, title, episode string) ([]E
 	if err := json.Unmarshal(longData, &parsed); err != nil {
 		return nil, fmt.Errorf("弹幕搜索响应格式无效")
 	}
+	return parsed.Rows, nil
+}
+
+func (p *directProvider) Search(ctx context.Context, title, episode string) ([]Episode, error) {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return nil, nil
+	}
+	targetEp, _ := strconv.Atoi(strings.TrimSpace(episode))
+	rows, err := p.searchRows(ctx, title)
+	if err != nil {
+		return nil, err
+	}
+	queryNorm := normalizeDirectTitle(title)
+	plainTitle := strings.Trim(title, "《》")
+	quotedTitle := "《" + plainTitle + "》"
+	// 360 sometimes returns only extras for the full title. Retry once with
+	// a shorter prefix, keeping only movies matching the original title.
+	var hasExact, hasExtras bool
+	for _, row := range rows {
+		if normalizeDirectTitle(row.TitleTxt) == queryNorm {
+			hasExact = true
+			break
+		}
+		if row.CatName == "电影" && strings.Contains(row.TitleTxt, quotedTitle) {
+			hasExtras = true
+		}
+	}
+	if chars := []rune(plainTitle); !hasExact && hasExtras && len(chars) >= 3 {
+		prefix := string(chars[:min(4, len(chars)-1)])
+		extra, err := p.searchRows(ctx, prefix)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err == nil {
+			for _, row := range extra {
+				if row.CatName == "电影" && normalizeDirectTitle(row.TitleTxt) == queryNorm {
+					rows = append(rows, row)
+				}
+			}
+		}
+	}
 
 	type candidateRow struct {
 		row           so360Row
@@ -200,9 +237,8 @@ func (p *directProvider) Search(ctx context.Context, title, episode string) ([]E
 		sites         []string
 		exact         bool
 	}
-	queryNorm := normalizeDirectTitle(title)
 	var candidates []candidateRow
-	for _, row := range parsed.Rows {
+	for _, row := range rows {
 		if strings.TrimSpace(row.TitleTxt) == "" {
 			continue
 		}
@@ -397,6 +433,10 @@ func (p *directProvider) Search(ctx context.Context, title, episode string) ([]E
 		row := c.row
 		switch row.CatName {
 		case "电影":
+			label := "正片"
+			if !c.exact && strings.Contains(row.TitleTxt, quotedTitle) {
+				label = "相关视频"
+			}
 			for _, site := range c.sites {
 				id, ok := directEpisodeID(site, c.playlinks[site])
 				if !ok {
@@ -406,7 +446,7 @@ func (p *directProvider) Search(ctx context.Context, title, episode string) ([]E
 					ID:      id,
 					AnimeID: row.EnID + ":" + site,
 					Anime:   formatDirectAnime(row.TitleTxt, string(row.Year), row.CatName, site),
-					Name:    fmt.Sprintf("【%s】 正片", platformLabel(site)),
+					Name:    fmt.Sprintf("【%s】 %s", platformLabel(site), label),
 				})
 			}
 		case "电视剧", "动漫":
@@ -1176,11 +1216,11 @@ func (p *directProvider) youkuComments(ctx context.Context, vid string) ([]Comme
 
 func (p *directProvider) youkuProbeComments(ctx context.Context, vid, tk, tkEnc string) ([]Comment, error) {
 	var (
-		all        []Comment
-		firstErr   error
-		succeeded  int
-		emptyRun   int
-		foundAny   bool
+		all       []Comment
+		firstErr  error
+		succeeded int
+		emptyRun  int
+		foundAny  bool
 	)
 	for i := range youkuFallbackWindows {
 		if ctx.Err() != nil {
