@@ -18,15 +18,62 @@
 
 请将这份私钥备份到自己的密码管理器或安全离线备份。后续版本必须沿用同一密钥；丢失或更换会让已安装 App 无法验证后续更新。不要把私钥提交到仓库、发布附件或写入日志。`.gitignore` 已忽略 `mygo-update.key`。
 
-## 构建
+## 正式构建与来源核验
 
-更新 `mygo.json` 的版本、`CHANGELOG.md` 对应 `## 版本号` 的说明、README 下载版本和许可证声明中的版本；补充 `docs/releases/` 中的版本说明。运行项目测试，再使用：
+“打正式版本”只准备本地构建和来源记录。“发布新版本”还需按下文核验 PR、标签、附件和发布授权。脚本不会自动提交、推送、合并、打标签、上传或切换 stable。普通测试和指定最新 main 的测试见[本地构建说明](local-build.md)。
+
+### 1. 从远程 main 准备版本
+
+在 macOS 上从仓库根目录执行，脚本只接受 `arixbit/xiaomu-desktop` 的 GitHub HTTPS 或 SSH 地址。SSH 别名须经 `ssh -G` 解析到 `github.com` 的 22 端口或 `ssh.github.com` 的 443 端口。要求单一有效拉取地址，准备后切换地址需要重新准备。不要在远程地址中嵌入凭据。将示例中的 X.Y.Z 换成高于主线的新版本。工作目录必须尚不存在。
 
 ```sh
-go test ./...
-go vet ./...
-sh scripts/build-release.sh -o build/releases/vX.Y.Z
+python3 -B scripts/release.py prepare X.Y.Z ../xiaomu-release-vX.Y.Z
+cd ../xiaomu-release-vX.Y.Z
 ```
+
+脚本在线查询远端 main 和版本标签，按完整提交号创建独立的 `release/vX.Y.Z` 分支及 worktree，在该 worktree 的 Git 私有目录记录基准和远端地址。旧记录未绑定地址时需重新准备。远程不可用、版本已打标签、目录或分支冲突时停止。原工作区的改动不参与打包。不要从旧功能分支复制源码或复用其他 worktree 的记录。
+
+在新 worktree 中更新 `mygo.json` 的顶层 version、`CHANGELOG.md`、`README.md`、`resources/THIRD_PARTY_NOTICES.txt` 和 `docs/releases/vX.Y.Z.md`，按需同步 `docs/index.html` 和 `docs/llms.txt`。核对预期功能的 PR 已合入基准，按授权提交版本资料。脚本只允许这些文件发生变化，业务修改应先通过其他 PR 合入 main。正式构建前保留干净工作区，构建期间不要切分支或并行修改文件。
+
+### 2. 锁定提交并构建六个目标
+
+```sh
+python3 -B scripts/release.py build -o build/releases/vX.Y.Z
+```
+
+统一入口直接执行前置检查、各平台构建和结果核验，只有完整记录与全部附件吻合才返回报告路径。三个原有平台入口也可在同一发布 worktree 依次调用，均执行相同检查。两种方式任选其一。首步必须指定尚不存在的输出目录。后续步骤必须继续使用同一路径。
+
+```sh
+sh scripts/build-release.sh -o build/releases/vX.Y.Z
+sh scripts/build-release-windows.sh -o build/releases/vX.Y.Z
+sh scripts/build-release-linux.sh -o build/releases/vX.Y.Z
+```
+
+统一构建从发布提交的 Git 对象读取原始文件，绕开检出过滤器。检查和六个目标使用同一份私有临时快照。跟踪文件只读，MyGo 仍可在快照中临时生成 Windows 资源。分开调用平台入口时，各次按锁定的提交和源码树重建相同内容的快照。脚本在检查和编译前后核对文件字节、变更时间及额外文件，异常即停止。正常退出或捕获的失败会清理本次临时快照，不删除原 worktree 和历史产物。
+
+首次构建会运行 `sh scripts/check-local.sh`（离线打包回归、Go 测试、vet 和竞态检查）。每个平台核对远程基准、Git 提交与源码树、工作区状态、工具链版本、输出目录身份及已有附件的 SHA-256。使用独立进程环境禁用父级 go.work 和本机 GOFLAGS 覆盖。不得跳过检查、覆盖版本或用 MyGo 直接上传。
+
+中断或失败的输出目录保留供核查，不得混入下一批次。修复问题后从 macOS 步骤开始，选择全新目录，例如 `build/releases/vX.Y.Z-retry1`。远端 main 前进时先停止并核对新增提交，确认后重新准备独立 worktree 和构建。旧分支同名时先由维护者保留并改名，不自动删除或强制覆盖。
+
+完整构建成功后查看 `release-info.json`。记录包含基准 main、构建提交、源码树、版本号、Go/MyGo 版本、时间、检查结果、平台及附件相对路径、大小和哈希。它仅供内部核验和本地归档，不加入公开附件或 SHA256SUMS。不要删除发布 worktree 或其 Git 私有记录，直至完成核验和归档。
+
+### 3. 合并版本 PR 后再核验
+
+按授权提交版本 PR。合并后，在原发布 worktree 中，准备 GitHub 草稿前及公开 latest 前都执行以下检查。
+
+```sh
+python3 -B scripts/release.py verify -o build/releases/vX.Y.Z
+```
+
+远端 main 必须为本次构建提交本身，或以原基准和构建提交为两个父提交的正常合并提交，且源码树完全一致。压缩合并、变基重写、额外提交或附件变化都会中止。未建标签时草稿的目标必须指定输出的完整 commit，不能使用浮动分支名。标签存在时必须指向构建提交。公开后、切换 stable 前再次核对实际标签。
+
+```sh
+python3 -B scripts/release.py verify -o build/releases/vX.Y.Z --require-tag
+```
+
+核验在远程查询前后都比对 Git 私有记录、来源报告和全部附件。准备上传时只使用本次核验返回的附件路径、大小与 SHA-256，同名的两份 `install.sh` 只上传一份。逐一比对草稿上实际文件的字节与此次核验结果，再进行镜像和公开。核验成功后文件仍可被外部程序改写，勿按扩展名扫描上传，文件有变化必须中止。脚本不操作线上发布，仍须按下文验证线上附件与客户端升级。任何一步失败都不得继续对外发布。
+
+### 平台产物和签名
 
 脚本默认读取上述私钥路径，也可用 `XIAOMU_UPDATE_KEY_FILE` 指定路径，或让 CI 从密钥库注入 `MYGO_UPDATER_PRIVATE_KEY`。缺少密钥时脚本会停止；MyGo 会拒绝与公钥不匹配的密钥。脚本固定分架构构建 `darwin/arm64`（Apple Silicon）与 `darwin/amd64`（Intel）两套独立包，并在所选输出目录检查全部 DMG、ZIP、签名更新包、更新清单及单架构二进制，缺少或架构不符都会失败。普通 `go tool mygo build` 仍可用于本地测试，但缺少私钥时不会生成在线更新附件，不能直接用作公开发布。
 
@@ -78,7 +125,7 @@ CNB 仓库为 `https://cnb.cool/arixbit/xiaomu-releases`。GitHub 保留权威�
 1. **准备 GitHub 草稿。** 在干净提交上运行 `go test ./...` 和 `go vet ./...`，构建三平台全部目标并核对大小、签名与最终 `SHA256SUMS`。草稿共 25 份附件，包括 16 个包（12 个手动包与 6 个更新包共用两份 Linux 归档）、6 份分架构清单、原 Universal 桥接清单、`SHA256SUMS` 和 `install.sh`。保存 `github.json`（`draft: true`）与六份已验签的原始清单。
 2. **验证全部 25 份 CNB 附件。** 将同字节副本上传至对应 `desktop-vX.Y.Z`。每份都用公开 HTTPS 直链匿名完整 GET，最终须返回 200，按实际字节核对大小和 SHA-256 与 GitHub 草稿一致。另发匿名 `Range: bytes=0-0`，核对 206、`Content-Range: bytes 0-0/<总字节数>` 和首字节。将全部实测结果保存为 `mirror.json`，禁止使用临时签名地址或记录令牌。
 3. **用 `-stage` 预置并验证 16 条版本化路由。** GitHub 保持草稿。以当前生产目录完整副本为 `-previous`，差异仅允许新增 16 条同版本同名 CNB 包规则和绑定 25 份附件的摘要注释。保留历史路径、旧清单、当前 stable 文件和跳转，首次预置保留 v0.11.5 的七条清单跳转。两个域名共用同一份 `downloads/` 和 `_redirects`。将同一预置快照部署至 `https://dl.arixbit.me` 和 `https://xiaomu.arixbit.me` 后，**每个域名分别**匿名验证全部 16 条 302、最终文件大小、SHA-256、Range 206 和断点内容，复核两端旧 stable 均未动。任一域名尚未就绪都不公开 latest。
-4. **公开同一份 GitHub 草稿为 latest。** 验证旧客户端从 GitHub 查清单、按清单从 dl 下载的链路，核对同版本备用包。以公开后的真实附件快照更新 `github.json`（`draft: false`），保留原 `mirror.json` 和六份原始清单。
+4. **公开同一份 GitHub 草稿为 latest。** 先在原发布 worktree 重跑上文的 `verify`，通过后再公开。公开后执行 `verify --require-tag` 并验证旧客户端从 GitHub 查清单、按清单从 dl 下载的链路，核对同版本备用包。以公开后的真实附件快照更新 `github.json`（`draft: false`），保留原 `mirror.json` 和六份原始清单。
 5. **用 `-promote` 切换 stable。** 以实际已部署的预置目录为 `-previous`，复核镜像记录、签名和预置摘要。仅允许更新 `downloads.json`、六份分架构清单和对应 stable 规则。保留 Universal 规则。在获授权的预览环境验证两域清单字节一致、匿名跨域、缓存、升级、主域失效后的官网回退、GitHub 兜底与续传后，在两个域名上同步切换，再更新官网下载入口并记录每份 CNB 附件的 `download_count`。
 
 保留 GitHub 全部历史 Release、标签、旧清单和附件，特别是 v0.11.5 及 v0.9.8 桥接资源。回退 stable 时两个域名一起恢复上次快照的 `desktop/stable/` 和对应跳转，保留所有版本化路由和摘要，确保已取得新清单的客户端仍能下载。移动端更新源独立迁移。

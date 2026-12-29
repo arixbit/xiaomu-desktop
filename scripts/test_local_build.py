@@ -321,11 +321,12 @@ class LocalBuild(unittest.TestCase):
         with b.locked(path, timeout=0):
             pass
 
-    def test_archive(self):
+    def test_legacy_archive(self):
+        version = "0.11.9"
         src = b.mkdirs(self.root, "release")
         dest = b.mkdirs(self.root, "archives")
         hashes = {}
-        for target, name in b.release_files(VERSION):
+        for target, name in b.release_files(version):
             path = b.mkdirs(src, target) / name
             if target == "darwin-universal":
                 shutil.copyfile(Path("scripts/update-darwin-universal-bridge.json"), path)
@@ -334,14 +335,16 @@ class LocalBuild(unittest.TestCase):
             hashes[name] = b.file_hash(path)
         sums = src / "SHA256SUMS"
         sums.write_text("".join(f"{value}  {name}\n" for name, value in hashes.items()))
-        b.archive(dest, src, VERSION)
-        self.assertEqual(sums.read_bytes(), (dest / VERSION / sums.name).read_bytes())
+        with self.assertRaisesRegex(ValueError, "历史版本"):
+            b.archive(dest, src, "0.11.10", legacy=True)
+        b.archive(dest, src, version, legacy=True)
+        self.assertEqual(sums.read_bytes(), (dest / version / sums.name).read_bytes())
         with self.assertRaises(ValueError):
-            b.archive(dest, src, VERSION)
+            b.archive(dest, src, version, legacy=True)
         (src / "linux-arm64/install.sh").write_text("changed")
         with self.assertRaises(ValueError):
-            b.archive(b.mkdirs(self.root, "another"), src, VERSION)
-        self.assertFalse((self.root / "another" / VERSION).exists())
+            b.archive(b.mkdirs(self.root, "another"), src, version, legacy=True)
+        self.assertFalse((self.root / "another" / version).exists())
 
     def test_shell_entry(self):
         # Two real shell processes share a disposable Git repo and stub MyGo.
