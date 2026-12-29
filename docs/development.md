@@ -42,7 +42,7 @@ go tool mygo build -platform darwin/arm64,darwin/amd64
 
 在 macOS 上，如需为每次测试打包生成独立目录并管理历史版本，可用 `sh scripts/build-test.sh darwin-arm64`。其他目标、安装和可选的外置存储见[本地构建说明](local-build.md)。
 
-对外发布使用 `sh scripts/build-release.sh`，它要求签名密钥并生成在线更新所需文件。密钥保管、发布步骤和更新附件见 [发布维护说明](releasing.md)。开发模式不会自动检查更新。
+正式版本从远程 main 的独立 worktree 构建，准备、签名与发布前核验见[发布维护说明](releasing.md)。开发模式不会自动检查更新。
 
 正式版默认在后台检查更新。发现新版后，侧边栏左下角会显示“有新版本”和提示圆点，悬停可查看版本号，点击进入更新窗口。选择“稍后提醒”后提示保留，选择“跳过此版本”后隐藏该版本的提示。
 

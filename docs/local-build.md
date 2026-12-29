@@ -17,6 +17,16 @@ sh scripts/build-test.sh linux-arm64
 
 macOS 产出 ad hoc 签名 App 和 DMG，需要 macOS、lipo、codesign、hdiutil。Windows 需要已有 makensis，缺失安装包即失败。Linux 提供 deb、rpm 与普通 tar.gz。MyGo 可能下载缺失的播放器运行库，GOPROXY 仅控制 Go 模块，离线时先确认依赖缓存和联网授权。测试子进程剔除更新私钥环境变量，禁止配置文件私钥、上传和公证，不制作签名更新附件。MyGo 生成的 install.sh、install.ps1 可能联网取正式版，禁止用来安装测试包。测试版沿用应用标识和内置更新逻辑，注意与日常用户数据、自动更新隔离。
 
+## 测试最新 main
+
+普通测试包和修复后的验证包使用当前工作区，包含本地编辑。明确要求“打最新 main 测试包”时，指定一个全新的 worktree 路径，按需添加 `--hold`。
+
+```sh
+python3 -B scripts/release.py test-main darwin-arm64 ../xiaomu-main-test
+```
+
+命令按[发布规范](releasing.md)检查 origin 的 GitHub 地址，实时读取 main，在独立 worktree 中检出对应提交并调用相同的测试脚本。检查返回的 commit、dirty 和 paths。原工作区不变。未配置外置盘时，包留在新 worktree 的 build/tests 中，各 worktree 分开轮换。使用和安装结束前保留该目录，后续管理命令在该 worktree 内执行。用完后先核实没有保留、安装或未备份文件，再按授权处理临时 worktree。
+
 ## 可选的外置盘
 
 `scripts/build-test.sh` 读取仓库外的 `~/.config/xiaomu/build.env`。没有这个文件时，脚本使用 `mygo.json` 的 `out` 目录（当前为 `build/`）。如果其他项目已配置这个共享文件，本脚本也会使用它。启用时请将示例卷名替换为实际卷名。
@@ -107,10 +117,12 @@ printf '%s\n' "$TOKEN" | sh scripts/build-test.sh darwin-arm64 --end-install "$I
 sh scripts/build-test.sh --archive build/releases/vX.Y.Z
 ```
 
-归档版本取当前 mygo.json。前提是已按发布流程完成签名及来源验证。归档只核对最终 SHA256SUMS 与六目标固定附件、冻结桥接文件并逐字节复制，两个 Linux install.sh 须一致。不会重新签名、改写清单、覆盖同版本或清理历史。GitHub 仍是权威源。
+新版本须在 **原发布 worktree** 中于版本 PR 合并后执行。命令会访问 GitHub，复用 `release.py verify` 核对权威 main、发布提交、标签（若已存在）、Git 私有记录和 `release-info.json`。在发布锁内复制并比对全部附件和来源记录，任一缺失或不匹配都停止。若已发布，还需按发布规范执行 `verify --require-tag`。
+
+仅当维护者已人工确认无来源记录的历史包时，使用 `sh scripts/build-test.sh --archive-legacy 0.11.9 <历史目录>`，明确填写历史版本号和目录。兼容范围截至 0.11.9，仍须满足六目标附件规范、最终 SHA256SUMS 和固定桥接文件校验。两种归档都要求 Linux 的两份 install.sh 一致，不重新签名、改写清单、覆盖同版本或清理历史。GitHub 仍是权威源。
 
 MyGo 的 `-o` 同时指定平台暂存和 DMG 工作目录。脚本保留现有的 `GOCACHE`、`.mygo/dev` 和系统临时目录设置，不迁移 SDK、模块缓存、证书或历史构建。
 
 ## 本地常规检查
 
-在 macOS 上可运行 `sh scripts/check-local.sh`，一次完成打包回归、Go 测试、vet 和竞态检查。只复测打包管理时可运行 `python3 -B -m unittest discover -s scripts -p 'test_local_build.py'`。打包回归使用临时 Git 仓库、模拟安装和隔离构建目录。
+在 macOS 上可运行 `sh scripts/check-local.sh`，一次完成打包回归、Go 测试、vet 和竞态检查。只复测打包与发布保护时可运行 `python3 -B -m unittest discover -s scripts -p 'test_*.py'`。打包回归使用临时 Git 仓库、模拟安装和隔离构建目录。

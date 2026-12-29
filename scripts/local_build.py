@@ -18,6 +18,7 @@ import uuid
 from build_lock import locked, workspace_lock
 
 PROJECT = "xiaomu-desktop"
+REPORT = "release-info.json"
 TARGETS = [f"{system}-{arch}" for system in ("darwin", "windows", "linux")
            for arch in ("amd64", "arm64")]
 ID = re.compile("[0-9a-f]{32}")
@@ -719,7 +720,24 @@ def release_files(version):
     yield "darwin-universal", "update-darwin-universal.json"
 
 
-def archive(base, source, version):
+def archive(base, source, version, *, legacy=False):
+    if legacy:
+        require(re.fullmatch(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", version)
+                and tuple(map(int, version.split("."))) <= (0, 11, 9)
+                and not os.path.lexists(source / REPORT), "仅支持无来源记录的历史版本（截至 0.11.9）")
+        return copy_archive(base, source, version, None)
+
+    from release import environment, verified_output
+
+    environment()
+    os.environ.pop("MYGO_UPDATER_PRIVATE_KEY", None)
+    os.environ.pop("XIAOMU_UPDATE_KEY_FILE", None)
+    with verified_output(source, require_tag=False) as (info, _):
+        require(info["version"] == version, "归档版本不符")
+        return copy_archive(base, source, version, info)
+
+
+def copy_archive(base, source, version, verified):
     import shutil
 
     source = source.resolve(strict=True)
@@ -740,6 +758,7 @@ def archive(base, source, version):
         stage = base / (".pending-" + uuid.uuid4().hex)
         stage.mkdir(mode=0o700)
         try:
+            copied = []
             for target, name in release_files(version):
                 src = source / target / name
                 require(stat.S_ISDIR(src.parent.lstat().st_mode)
@@ -747,8 +766,16 @@ def archive(base, source, version):
                 copy = mkdirs(stage, target) / name
                 shutil.copy2(src, copy)
                 require(file_hash(copy) == expected[name], f"附件校验不符 {name}")
+                copied.append(dict(path=f"{target}/{name}", size=copy.stat().st_size, sha256=expected[name]))
             shutil.copy2(sums, stage / sums.name)
             require(file_hash(stage / sums.name) == checksum, "校验文件已变化")
+            copied.append(dict(path=sums.name, size=sums.stat().st_size, sha256=checksum))
+            if verified is not None:
+                sha = file_hash(source / REPORT)
+                shutil.copy2(source / REPORT, stage / REPORT)
+                require(file_hash(stage / REPORT) == sha, "来源记录已变化")
+                info = json.loads((stage / REPORT).read_bytes())
+                require(info == verified and copied == verified["artifacts"], "来源记录与归档附件不符")
             require(not os.path.lexists(dest), "版本归档已存在")
             stage.rename(dest)
         except BaseException:
@@ -758,7 +785,7 @@ def archive(base, source, version):
 
 
 def main():
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument("target", choices=TARGETS, nargs="?")
     opts = parser.add_mutually_exclusive_group()
     opts.add_argument("--hold", action="store_true")
@@ -769,10 +796,13 @@ def main():
     opts.add_argument("--begin-install", metavar="ID")
     opts.add_argument("--end-install", metavar="ID")
     opts.add_argument("--archive", type=Path, metavar="VERIFIED_RELEASE_DIR")
+    opts.add_argument("--archive-legacy", nargs=2, metavar=("VERSION", "DIR"))
     parser.add_argument("--session", metavar="SESSION_ID", help="结束安装时传入本轮会话 ID")
     args = parser.parse_args()
     require((args.session is not None) == (args.end_install is not None),
             "--end-install 必须同时指定 --session")
+    if args.archive_legacy:
+        args.archive = Path(args.archive_legacy[1])
     require(bool(args.target) != bool(args.archive), "指定单个测试目标或 --archive 目录")
     manifest = json.loads(Path("mygo.json").read_bytes())
     version = manifest["version"]
@@ -780,6 +810,8 @@ def main():
     root, keep = config(Path.home() / ".config/xiaomu/build.env")
     base = storage(root, manifest.get("out") or "dist", bool(args.archive))
     if args.archive:
+        if args.archive_legacy:
+            return archive(base, args.archive, args.archive_legacy[0], legacy=True)
         return archive(base, args.archive, version)
     folder = mkdirs(base, args.target)
     if args.status:
