@@ -793,18 +793,18 @@ func liveIndexTab(c *ui.Context, key, label, a11yLabel string, count int, select
 				if icon != nil {
 					ui.Icon(c, icon).Size(12, 12).TextColor(iconColor).PassThrough()
 				}
-				t := ui.Text(c, label).FontSize(13.5).TextColor(fg).SingleLine().PassThrough()
+				t := ui.Text(c, label).FontSize(14).TextColor(fg).SingleLine().PassThrough()
 				if selected {
 					t.Bold()
 				}
 				if count >= 0 {
-					ui.Text(c, fmt.Sprintf("%d", count)).FontSize(10.5).FontFeatures("tnum").
+					ui.Text(c, fmt.Sprintf("%d", count)).FontSize(11).FontFeatures("tnum").
 						TextColor(animCnt).SingleLine().ContentTransition(ctNumeric).PassThrough()
 				}
 			})
 			ui.Box(c).FillWidth().Height(2.5).PassThrough().Children(func() {
 				if selected {
-					ui.Box(c.Key("lit-bar-" + key)).Fill().Radius(1.5).Background(p.accent).
+					ui.Box(c.Key("lit-bar-" + key)).Fill().Radius(6).Background(p.accent).
 						Transition(transMatchIndicator(liveGroupIndicatorMatch{}, false)).PassThrough()
 				}
 			})
@@ -915,7 +915,7 @@ func (a *app) liveChannelTile(c *ui.Context, index int, isLast bool) {
 	shadow := ui.RGBA(0, 0, 0, 0.22)
 	if hovered {
 		glowAlpha = 0.28
-		borderTarget = ui.RGBA(255, 255, 255, 0.20)
+		borderTarget = p.lineStrong
 		shadow = ui.RGBA(0, 0, 0, 0.34)
 	}
 	if isLast {
@@ -927,7 +927,7 @@ func (a *app) liveChannelTile(c *ui.Context, index int, isLast bool) {
 
 	card.Children(func() {
 		if isLast {
-			ui.Box(c).Absolute().Left(14).Right(14).Bottom(0).Height(2).Radius(1).
+			ui.Box(c).Absolute().Left(14).Right(14).Bottom(0).Height(2).Radius(6).
 				Background(p.accent).PassThrough()
 		}
 		mainArea := ui.Column(c).Fill().Padding(12, 13, 11, 13).Justify(ui.SpaceBetween).
@@ -941,7 +941,7 @@ func (a *app) liveChannelTile(c *ui.Context, index int, isLast bool) {
 				if curEPG != nil && len(channel.Streams) > 0 {
 					ui.Text(c, fmt.Sprintf("%d 源", len(channel.Streams))).Padding(2, 6).Radius(6).
 						FontSize(10).FontFeatures("tnum").TextColor(p.textFaint).
-						Background(ui.RGBA(255, 255, 255, 0.05)).SingleLine().PassThrough()
+						Background(p.fill).SingleLine().PassThrough()
 				}
 			})
 
@@ -954,7 +954,7 @@ func (a *app) liveChannelTile(c *ui.Context, index int, isLast bool) {
 							nameText.Tooltip(channel.Name)
 						}
 						if isLast {
-							ui.Box(c).Size(6, 6).Radius(3).Background(p.accent).PassThrough()
+							ui.Box(c).Size(6, 6).Radius(6).Background(p.accent).PassThrough()
 						}
 					})
 					if curEPG != nil {
@@ -963,15 +963,15 @@ func (a *app) liveChannelTile(c *ui.Context, index int, isLast bool) {
 							dotColor = p.accent
 						}
 						ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).PassThrough().Children(func() {
-							ui.Box(c).Size(5, 5).Radius(3).Background(dotColor).PassThrough()
-							ui.Text(c, "正在播出："+curEPG.Title).FontSize(11.5).TextColor(p.textMuted).SingleLine().Grow(1).MinWidth(0).PassThrough()
+							ui.Box(c).Size(5, 5).Radius(6).Background(dotColor).PassThrough()
+							ui.Text(c, "正在播出："+curEPG.Title).FontSize(11).TextColor(p.textMuted).SingleLine().Grow(1).MinWidth(0).PassThrough()
 						})
 					} else if meta := liveChannelMeta(channel, live.group); meta != "" {
 						ui.Text(c, meta).FontSize(11).TextColor(p.textFaint).SingleLine().PassThrough()
 					}
 				})
 				if hovered {
-					ui.Box(c).Size(26, 26).Radius(13).Background(p.accent).Center().
+					ui.Box(c).Size(26, 26).Radius(14).Background(p.accent).Center().
 						Shadow(0, 4, 12, 0, ui.RGBA(255, 90, 64, 0.42)).PassThrough().Children(func() {
 						ui.Icon(c, iconPlay).Size(10, 10).TextColor(p.accentText).PassThrough()
 					})
@@ -998,10 +998,10 @@ func (a *app) liveChannelListRow(c *ui.Context, pos, index int, isLast bool) {
 	curEPG, _ := a.channelEPGCurrent(channel)
 
 	row := ui.Row(c).Key(fmt.Sprintf("live-channel-%d", index)).Grow(1).MinWidth(0).Height(54).
-		Padding(0, 10).Gap(10).Radius(11).AlignItems(ui.Center)
+		Padding(0, 10).Gap(10).Radius(9).AlignItems(ui.Center)
 	hovered := row.Hovered()
 	bgTarget := ui.Transparent
-	bdTarget := ui.RGBA(255, 255, 255, 0.05)
+	bdTarget := p.line
 	if isLast {
 		bgTarget = ui.RGBA(255, 90, 64, 0.09)
 		bdTarget = p.accentBorder
@@ -1022,17 +1022,17 @@ func (a *app) liveChannelListRow(c *ui.Context, pos, index int, isLast bool) {
 			a.renderChannelEmblem(c, channel, 34, 24, 6)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).PassThrough().Children(func() {
 				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).PassThrough().Children(func() {
-					nameText := ui.Text(c, displayName).FontSize(13.5).Bold().TextColor(p.text).SingleLine().PassThrough()
+					nameText := ui.Text(c, displayName).FontSize(14).Bold().TextColor(p.text).SingleLine().PassThrough()
 					if displayName != channel.Name {
 						nameText.Tooltip(channel.Name)
 					}
 					if isLast {
-						ui.Box(c).Size(6, 6).Radius(3).Background(p.accent).PassThrough()
+						ui.Box(c).Size(6, 6).Radius(6).Background(p.accent).PassThrough()
 					}
 				})
 				if curEPG != nil {
 					ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).PassThrough().Children(func() {
-						ui.Box(c).Size(5, 5).Radius(3).Background(p.success).PassThrough()
+						ui.Box(c).Size(5, 5).Radius(6).Background(p.success).PassThrough()
 						ui.Text(c, "正在播出："+curEPG.Title).FontSize(11).TextColor(p.textMuted).SingleLine().Grow(1).MinWidth(0).PassThrough()
 					})
 				} else if meta := liveChannelMeta(channel, live.group); meta != "" {
@@ -1063,7 +1063,7 @@ func (a *app) liveHeader(c *ui.Context, showSources, showSearch, showCount, show
 	live := &a.live
 	p := paletteFor(c)
 	ui.Row(c.Key("live-header")).FillWidth().Height(36).Padding(0, scrollGutter, 0, 0).Gap(12).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "电视直播").FontSize(20).Bold().TextColor(p.text).SingleLine()
+		ui.Text(c, "电视直播").FontSize(22).Bold().TextColor(p.text).SingleLine()
 
 		if showSources {
 			ui.ScrollHorizontal(c).Grow(1).MinWidth(0).Gap(16).Scrollbars(false).Children(func() {
@@ -1079,7 +1079,7 @@ func (a *app) liveHeader(c *ui.Context, showSources, showSearch, showCount, show
 				if srcName == "" {
 					srcName = "默认频道表"
 				}
-				chip := ui.ButtonBase(c.Key("live-source-pill")).Height(26).Padding(0, 10).Gap(6).Radius(13).
+				chip := ui.ButtonBase(c.Key("live-source-pill")).Height(26).Padding(0, 10).Gap(6).Radius(14).
 					AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("管理当前直播源").Tooltip("点击更换直播源")
 				bg, bd, fg := p.surfaceSubtle, p.border, p.textMuted
 				if chip.Hovered() {
@@ -1088,8 +1088,8 @@ func (a *app) liveHeader(c *ui.Context, showSources, showSearch, showCount, show
 				animFg := animateButtonChrome(chip, "lsrcp", bg, bd, fg)
 				applyPressPose(chip)
 				chip.Children(func() {
-					ui.Box(c).Size(6, 6).Radius(3).Background(p.success).PassThrough()
-					ui.Text(c, fmt.Sprintf("%s · %d 台", srcName, live.visibleChannelTotal())).FontSize(11.5).FontFeatures("tnum").
+					ui.Box(c).Size(6, 6).Radius(6).Background(p.success).PassThrough()
+					ui.Text(c, fmt.Sprintf("%s · %d 台", srcName, live.visibleChannelTotal())).FontSize(11).FontFeatures("tnum").
 						TextColor(animFg).SingleLine().ContentTransition(ctNumeric).PassThrough()
 				})
 				if chip.Clicked() {
@@ -1100,10 +1100,10 @@ func (a *app) liveHeader(c *ui.Context, showSources, showSearch, showCount, show
 		}
 
 		if showSearch {
-			sf := ui.SearchField(c, &live.query).Label("频道搜索").Placeholder("搜索频道或分组…").Width(174).Radius(17)
+			sf := ui.SearchField(c, &live.query).Label("频道搜索").Placeholder("搜索频道或分组…").Width(174).Radius(14)
 			sfBorder := p.borderControl
 			if sf.Hovered() {
-				sfBorder = ui.RGBA(255, 255, 255, 0.22)
+				sfBorder = p.lineStrong
 			}
 			sf.Border(1, sf.AnimateColor("live-sf-bd", sfBorder, animColor))
 			if p.reduceTransparency {
@@ -1132,7 +1132,7 @@ func (a *app) liveHeader(c *ui.Context, showSources, showSearch, showCount, show
 			live.epgSettingsOpen = true
 		}
 		if len(live.channels) > 0 {
-			refreshBtn := ui.ButtonBase(c.Key("live-hdr-refresh")).Size(32, 32).Radius(16).Center().
+			refreshBtn := ui.ButtonBase(c.Key("live-hdr-refresh")).Size(32, 32).Radius(14).Center().
 				Cursor(ui.CursorPointer).Label("刷新频道表").Tooltip("刷新频道表").Disabled(a.running(jobLive))
 			rBg, rBd, rFg := p.surfaceSubtle, p.border, p.textMuted
 			if refreshBtn.Hovered() {
@@ -1156,7 +1156,7 @@ func (a *app) liveHeader(c *ui.Context, showSources, showSearch, showCount, show
 			}
 		}
 
-		addBtn := ui.ButtonBase(c.Key("live-hdr-add")).Size(32, 32).Radius(16).Center().
+		addBtn := ui.ButtonBase(c.Key("live-hdr-add")).Size(32, 32).Radius(14).Center().
 			Cursor(ui.CursorPointer).Label("更换直播源").Tooltip("更换或导入直播源")
 		aBg, aBd, aFg := p.surfaceSubtle, p.border, p.textMuted
 		if addBtn.Hovered() {
@@ -1236,8 +1236,8 @@ func (a *app) liveIndexRail(c *ui.Context, contentWidth float32, coreGroups, ove
 						moreBtn.Children(func() {
 							ui.Column(c).Gap(7).AlignItems(ui.Center).PassThrough().Children(func() {
 								ui.Row(c).Gap(4).AlignItems(ui.Center).PassThrough().Children(func() {
-									ui.Text(c, "地方与更多").FontSize(13.5).TextColor(animMFg).SingleLine().PassThrough()
-									ui.Text(c, fmt.Sprintf("%d", len(overflowGroups))).FontSize(10.5).FontFeatures("tnum").
+									ui.Text(c, "地方与更多").FontSize(14).TextColor(animMFg).SingleLine().PassThrough()
+									ui.Text(c, fmt.Sprintf("%d", len(overflowGroups))).FontSize(11).FontFeatures("tnum").
 										TextColor(p.textFaint).SingleLine().PassThrough()
 									chev := ui.Icon(c.Key("lmore-chev"), iconChevronDown).Size(12, 12).TextColor(animMFg).PassThrough()
 									if live.regionOpen {
@@ -1271,10 +1271,10 @@ func (a *app) liveIndexRail(c *ui.Context, contentWidth float32, coreGroups, ove
 						case live.group != "":
 							caption = fmt.Sprintf("%s · %d 台", cleanLiveGroupName(live.group), visibleCount)
 						}
-						ui.Text(c, caption).FontSize(11.5).FontFeatures("tnum").TextColor(p.textFaint).SingleLine()
+						ui.Text(c, caption).FontSize(11).FontFeatures("tnum").TextColor(p.textFaint).SingleLine()
 					}
 
-					toggle := ui.Row(c.Key("live-view-toggle")).Padding(2).Gap(2).Radius(8).
+					toggle := ui.Row(c.Key("live-view-toggle")).Padding(2).Gap(2).Radius(9).
 						Background(p.surfaceSubtle).Border(1, p.border).AlignItems(ui.Center)
 					toggle.Children(func() {
 						for _, mode := range []struct {
@@ -1346,7 +1346,7 @@ func (a *app) liveRegionTray(c *ui.Context, contentWidth float32, overflowGroups
 
 	tray.Children(func() {
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "地方频道与更多分组").FontSize(12).Bold().TextColor(p.textMuted).SingleLine()
+			ui.Text(c, "地方频道与更多分组").FontSize(12.5).Bold().TextColor(p.textMuted).SingleLine()
 			ui.Spacer(c)
 			if len(overflowGroups) > 8 {
 				rf := ui.SearchField(c, &live.regionFilter).Label("筛选分组").Placeholder("筛选地区或分组…").Width(176).Height(28).Radius(14)
@@ -1355,7 +1355,7 @@ func (a *app) liveRegionTray(c *ui.Context, contentWidth float32, overflowGroups
 		})
 
 		if len(filtered) == 0 {
-			ui.Text(c, "没有匹配的地区分组").FontSize(12).TextColor(p.textFaint).Padding(8, 0)
+			ui.Text(c, "没有匹配的地区分组").FontSize(12.5).TextColor(p.textFaint).Padding(8, 0)
 		} else {
 			ui.Scroll(c).FillWidth().MaxHeight(196).Gap(6).ScrollbarStyle(appScrollbar).Children(func() {
 				for start := 0; start < len(filtered); start += cols {
@@ -1369,9 +1369,9 @@ func (a *app) liveRegionTray(c *ui.Context, contentWidth float32, overflowGroups
 							g := filtered[pos]
 							clean := cleanLiveGroupName(g)
 							selected := live.group == g
-							cell := ui.ButtonBase(c.Key("reg-"+g)).Grow(1).MinWidth(0).Height(32).Padding(0, 10).Gap(6).Radius(8).
+							cell := ui.ButtonBase(c.Key("reg-"+g)).Grow(1).MinWidth(0).Height(32).Padding(0, 10).Gap(6).Radius(9).
 								AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(clean)
-							cBg, cBd, cFg := ui.RGBA(255, 255, 255, 0.04), ui.Transparent, p.textMuted
+							cBg, cBd, cFg := p.fill, ui.Transparent, p.textMuted
 							cntFg := p.textFaint
 							if selected {
 								cBg, cBd, cFg = p.accentSoft, p.accentBorder, p.text
@@ -1564,8 +1564,8 @@ func (a *app) liveDialog(c *ui.Context) {
 	p := paletteFor(c)
 	_, winH := c.Size()
 	keyedDialog(c, "dlg-live", &live.importOpen, func(backdrop, panel ui.Element) {
-		backdrop.Background(p.dialogScrim).Transition(transDialogScrim)
-		panel.Width(520).MaxWidth(520).MaxHeight(max(float32(240), winH-32)).Padding(24).Gap(12).Radius(26).TextColor(p.text)
+		backdrop.Background(p.scrim).Transition(transDialogScrim)
+		panel.Width(520).MaxWidth(520).MaxHeight(max(float32(240), winH-32)).Padding(24).Gap(12).Radius(14).TextColor(p.text)
 		applyPane(panel, p, p.dialogMat)
 		applyDialogPanelPose(c, panel)
 		title := "添加直播源"
@@ -1592,7 +1592,7 @@ func (a *app) liveDialog(c *ui.Context) {
 				}
 			}
 			if live.importErr != "" {
-				ui.Text(c.Key("live-import-err"), live.importErr).FontSize(13).TextColor(p.warning).Transition(transInlineBanner)
+				ui.Text(c.Key("live-import-err"), live.importErr).FontSize(12.5).TextColor(p.warning).Transition(transInlineBanner)
 			}
 		})
 		ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
@@ -1667,8 +1667,8 @@ func (a *app) epgSettingsDialog(c *ui.Context) {
 	l := &a.live
 	keyedDialog(c, "dlg-epg-settings", &l.epgSettingsOpen, func(backdrop, panel ui.Element) {
 		p := paletteFor(c)
-		backdrop.Background(p.dialogScrim).Transition(transDialogScrim)
-		panel.Width(500).Padding(24).Gap(14).Radius(24).TextColor(p.text)
+		backdrop.Background(p.scrim).Transition(transDialogScrim)
+		panel.Width(500).Padding(24).Gap(14).Radius(14).TextColor(p.text)
 		applyPane(panel, p, p.dialogMat)
 		applyDialogPanelPose(c, panel)
 		ui.Text(c, "直播设置").FontSize(dialogTitleFontSize).Bold()
@@ -1676,12 +1676,12 @@ func (a *app) epgSettingsDialog(c *ui.Context) {
 			ui.Text(c, "灰屏时在小幕内播放原网页").Grow(1).FontSize(14).Bold()
 			ui.Switch(c, &l.webFallbackInput).Label("网页直播兼容播放")
 		})
-		ui.Text(c, "仅在网页直播画面异常且没有可用备用线路时启用。").FontSize(12).TextColor(p.textMuted)
+		ui.Text(c, "仅在网页直播画面异常且没有可用备用线路时启用。").FontSize(12.5).TextColor(p.textMuted)
 		ui.Text(c, "节目单设置").FontSize(14).Bold()
-		ui.Text(c, "所有直播源共用。优先使用自定义地址，留空时使用直播源自带的节目单。").FontSize(13).TextColor(p.textMuted)
+		ui.Text(c, "所有直播源共用。优先使用自定义地址，留空时使用直播源自带的节目单。").FontSize(12.5).TextColor(p.textMuted)
 		submitted := ui.TextInput(c, &l.epgInput).Label("自定义节目单地址").Placeholder("XMLTV 地址或 DIYP 模板（可选）").FillWidth().AutoFocus().Submitted()
-		ui.Text(c, "支持 XML、XML.GZ，或带 {name}、{date} 的 DIYP 地址。").FontSize(12).TextColor(p.textMuted)
-		ui.Text(c, "加载失败或频道缺少今日节目时，自动尝试备用节目单。").FontSize(12).TextColor(p.textMuted)
+		ui.Text(c, "支持 XML、XML.GZ，或带 {name}、{date} 的 DIYP 地址。").FontSize(12.5).TextColor(p.textMuted)
+		ui.Text(c, "加载失败或频道缺少今日节目时，自动尝试备用节目单。").FontSize(12.5).TextColor(p.textMuted)
 		current := a.activeEPGURL()
 		var label string
 		switch current {
@@ -1695,14 +1695,14 @@ func (a *app) epgSettingsDialog(c *ui.Context) {
 			label = "默认备用"
 		}
 		if l.epgInputErr != "" {
-			ui.Text(c, l.epgInputErr).TextColor(p.warning).FontSize(13)
+			ui.Text(c, l.epgInputErr).TextColor(p.warning).FontSize(12.5)
 		} else if l.epgErr != "" {
-			ui.Text(c, "节目单加载失败，请检查地址或稍后刷新").TextColor(p.warning).FontSize(13)
+			ui.Text(c, "节目单加载失败，请检查地址或稍后刷新").TextColor(p.warning).FontSize(12.5)
 		} else {
 			if a.running(jobEPG) {
 				label += " · 正在加载"
 			}
-			ui.Text(c, "当前节目单来源 · "+label).FontSize(13).TextColor(p.accent)
+			ui.Text(c, "当前节目单来源 · "+label).FontSize(12.5).TextColor(p.accent)
 		}
 		ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
 			if glassButton(c, "恢复自动").Clicked() {

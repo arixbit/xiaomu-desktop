@@ -314,7 +314,7 @@ func updateButton(c *ui.Context, version string) ui.Element {
 	if version != "" {
 		label = "有新版本"
 	}
-	button := ui.ButtonBase(c.Key("side-act-update")).FillWidth().Height(34).Padding(0, 12).Gap(10).Radius(8).
+	button := ui.ButtonBase(c.Key("side-act-update")).FillWidth().Height(34).Padding(0, 12).Gap(10).Radius(9).
 		Justify(ui.Start).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(label)
 	bg := ui.Transparent
 	fg := p.textMuted
@@ -334,10 +334,10 @@ func updateButton(c *ui.Context, version string) ui.Element {
 	}
 	button.Children(func() {
 		ui.Icon(c, navIconUpdate).Size(16, 16).TextColor(animFg).PassThrough()
-		ui.Text(c, label).FontSize(13).TextColor(animFg).SingleLine().ContentTransition(ctReplace).PassThrough()
+		ui.Text(c, label).FontSize(12.5).TextColor(animFg).SingleLine().ContentTransition(ctReplace).PassThrough()
 		if version != "" {
 			ui.Spacer(c)
-			ui.Box(c.Key("upd-dot")).Size(7, 7).Radius(4).Background(p.accent).
+			ui.Box(c.Key("upd-dot")).Size(7, 7).Radius(6).Background(p.accent).
 				Label("新版本提示").Transition(transMicroBadge).PassThrough()
 		}
 	})
@@ -373,7 +373,7 @@ func updateRailButton(c *ui.Context, version string, height float32) ui.Element 
 	btn.Children(func() {
 		ui.Icon(c, navIconUpdate).Size(17, 17).TextColor(animFg).PassThrough()
 		if version != "" {
-			ui.Box(c.Key("rail-upd-dot")).Size(7, 7).Radius(4).Absolute().Right(10).Top(8).
+			ui.Box(c.Key("rail-upd-dot")).Size(7, 7).Radius(6).Absolute().Right(10).Top(8).
 				Background(p.accent).Label("新版本提示").Transition(transMicroBadge).PassThrough()
 		}
 	})

@@ -265,6 +265,7 @@ func (a *app) closeMediaWorkbench() {
 // dock's 弹 icon. A transparent bottom padding bridges the gap to the icon so
 // moving the pointer upward never flickers or dismisses the card.
 func (a *app) danmakuHoverTray(c *ui.Context, anchor ui.Element) {
+	pal := paletteFor(c)
 	h := &a.danmaku.hover
 	suppressed := a.mediaWorkbenchOpen() || a.playerPopovers.speed || a.playerPopovers.audio || a.playerPopovers.stream || a.playerPopovers.more
 	h.update(c, anchor.Hovered(), suppressed)
@@ -288,7 +289,7 @@ func (a *app) danmakuHoverTray(c *ui.Context, anchor ui.Element) {
 			Shadow(0, 14, 34, 0, ui.RGBA(0, 0, 0, 0.50)).TextColor(playerText)
 		card.Children(func() {
 			statusText, statusColor := a.danmakuPopoverStatus()
-			tagBg := ui.RGBA(255, 255, 255, 0.08)
+			tagBg := pal.fillHover
 			if a.preferences.Danmaku.Enabled && len(a.danmaku.comments) > 0 {
 				tagBg = ui.RGBA(69, 209, 130, 0.14)
 			} else if a.preferences.Danmaku.Enabled && (a.danmaku.failed || (len(a.danmaku.episodes) > 0 && a.danmaku.selected == nil)) {
@@ -297,15 +298,15 @@ func (a *app) danmakuHoverTray(c *ui.Context, anchor ui.Element) {
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "弹幕").FontSize(12.5).Bold()
 				ui.Box(c).Padding(2, 7).Radius(99).Background(tagBg).Children(func() {
-					ui.Text(c, statusText).FontSize(10.5).TextColor(statusColor).SingleLine()
+					ui.Text(c, statusText).FontSize(11).TextColor(statusColor).SingleLine()
 				})
 				ui.Spacer(c)
 				if a.danmaku.failed && !a.running(jobDanmaku) {
-					retry := ui.ButtonBase(c.Key("dm-hover-retry")).Padding(2, 7).Radius(7).Center().
-						Cursor(ui.CursorPointer).Label("重试获取弹幕").Background(ui.RGBA(255, 255, 255, 0.10))
+					retry := ui.ButtonBase(c.Key("dm-hover-retry")).Padding(2, 7).Radius(6).Center().
+						Cursor(ui.CursorPointer).Label("重试获取弹幕").Background(pal.fillHover)
 					applyPressPose(retry)
 					retry.Children(func() {
-						ui.Text(c, "重试").FontSize(10.5).TextColor(playerText).SingleLine().PassThrough()
+						ui.Text(c, "重试").FontSize(11).TextColor(playerText).SingleLine().PassThrough()
 					})
 					if retry.Clicked() {
 						a.loadCurrentDanmaku()
@@ -326,19 +327,19 @@ func (a *app) danmakuHoverTray(c *ui.Context, anchor ui.Element) {
 			case a.danmaku.message != "":
 				meta = a.danmaku.message
 			}
-			ui.Text(c, meta).FontSize(11.5).TextColor(playerMutedText).MaxLines(2)
+			ui.Text(c, meta).FontSize(11).TextColor(playerMutedText).MaxLines(2)
 
 			openBtn := ui.ButtonBase(c.Key("dm-hover-open")).FillWidth().Height(30).Padding(0, 10).Gap(4).
 				Radius(8.5).Center().Cursor(ui.CursorPointer).Label("打开弹幕匹配与调节")
-			bg := playerCoralSoft
+			bg := pal.accentSoft
 			if openBtn.Hovered() {
 				bg = ui.RGBA(255, 90, 64, 0.26)
 			}
-			openBtn.Background(openBtn.AnimateColor("dm-h-open-bg", bg, animColor)).Border(1, playerCoralBorder)
+			openBtn.Background(openBtn.AnimateColor("dm-h-open-bg", bg, animColor)).Border(1, pal.accentBorder)
 			applyPressPose(openBtn)
 			openBtn.Children(func() {
-				ui.Text(c, "打开弹幕匹配与调节").FontSize(11.5).Bold().TextColor(ui.RGB(255, 176, 156)).SingleLine().PassThrough()
-				ui.Icon(c, iconChevronRight).Size(12, 12).TextColor(ui.RGB(255, 176, 156)).PassThrough()
+				ui.Text(c, "打开弹幕匹配与调节").FontSize(11).Bold().TextColor(pal.accentLightText).SingleLine().PassThrough()
+				ui.Icon(c, iconChevronRight).Size(12, 12).TextColor(pal.accentLightText).PassThrough()
 			})
 			if openBtn.Clicked() {
 				h.close()
@@ -346,8 +347,8 @@ func (a *app) danmakuHoverTray(c *ui.Context, anchor ui.Element) {
 			}
 
 			ui.Row(c).FillWidth().Children(func() {
-				ui.Text(c, "单击图标或按 D 开关").FontSize(10.5).TextColor(ui.RGBA(248, 249, 255, 0.44)).Grow(1).SingleLine()
-				ui.Text(c, "右键直达").FontSize(10.5).TextColor(ui.RGBA(248, 249, 255, 0.44)).SingleLine()
+				ui.Text(c, "单击图标或按 D 开关").FontSize(11).TextColor(ui.RGBA(248, 249, 255, 0.44)).Grow(1).SingleLine()
+				ui.Text(c, "右键直达").FontSize(11).TextColor(ui.RGBA(248, 249, 255, 0.44)).SingleLine()
 			})
 		})
 	})
@@ -355,6 +356,7 @@ func (a *app) danmakuHoverTray(c *ui.Context, anchor ui.Element) {
 
 // subtitleHoverTray renders the symmetric hover quick-entry card above CC.
 func (a *app) subtitleHoverTray(c *ui.Context, anchor ui.Element, p mediaPlayer, tracks []mediaTrack, hasActive bool) {
+	pal := paletteFor(c)
 	h := &a.playerExtra.subHover
 	suppressed := a.mediaWorkbenchOpen() || a.playerPopovers.speed || a.playerPopovers.audio || a.playerPopovers.stream || a.playerPopovers.more
 	h.update(c, anchor.Hovered(), suppressed)
@@ -378,7 +380,7 @@ func (a *app) subtitleHoverTray(c *ui.Context, anchor ui.Element, p mediaPlayer,
 			Shadow(0, 14, 34, 0, ui.RGBA(0, 0, 0, 0.50)).TextColor(playerText)
 		card.Children(func() {
 			tagText := "已关闭"
-			tagBg := ui.RGBA(255, 255, 255, 0.08)
+			tagBg := pal.fillHover
 			tagFg := playerMutedText
 			if hasActive {
 				tagText = "已开启"
@@ -390,7 +392,7 @@ func (a *app) subtitleHoverTray(c *ui.Context, anchor ui.Element, p mediaPlayer,
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "字幕").FontSize(12.5).Bold()
 				ui.Box(c).Padding(2, 7).Radius(99).Background(tagBg).Children(func() {
-					ui.Text(c, tagText).FontSize(10.5).TextColor(tagFg).SingleLine()
+					ui.Text(c, tagText).FontSize(11).TextColor(tagFg).SingleLine()
 				})
 			})
 
@@ -405,19 +407,19 @@ func (a *app) subtitleHoverTray(c *ui.Context, anchor ui.Element, p mediaPlayer,
 			} else if len(tracks) == 0 {
 				meta = "当前视频无内嵌字幕，可加载本地或在线匹配字幕。"
 			}
-			ui.Text(c, meta).FontSize(11.5).TextColor(playerMutedText).MaxLines(2)
+			ui.Text(c, meta).FontSize(11).TextColor(playerMutedText).MaxLines(2)
 
 			openBtn := ui.ButtonBase(c.Key("sub-hover-open")).FillWidth().Height(30).Padding(0, 10).Gap(4).
 				Radius(8.5).Center().Cursor(ui.CursorPointer).Label("打开字幕匹配与样式")
-			bg := playerCoralSoft
+			bg := pal.accentSoft
 			if openBtn.Hovered() {
 				bg = ui.RGBA(255, 90, 64, 0.26)
 			}
-			openBtn.Background(openBtn.AnimateColor("sub-h-open-bg", bg, animColor)).Border(1, playerCoralBorder)
+			openBtn.Background(openBtn.AnimateColor("sub-h-open-bg", bg, animColor)).Border(1, pal.accentBorder)
 			applyPressPose(openBtn)
 			openBtn.Children(func() {
-				ui.Text(c, "打开字幕匹配与样式").FontSize(11.5).Bold().TextColor(ui.RGB(255, 176, 156)).SingleLine().PassThrough()
-				ui.Icon(c, iconChevronRight).Size(12, 12).TextColor(ui.RGB(255, 176, 156)).PassThrough()
+				ui.Text(c, "打开字幕匹配与样式").FontSize(11).Bold().TextColor(pal.accentLightText).SingleLine().PassThrough()
+				ui.Icon(c, iconChevronRight).Size(12, 12).TextColor(pal.accentLightText).PassThrough()
 			})
 			if openBtn.Clicked() {
 				h.close()
@@ -425,8 +427,8 @@ func (a *app) subtitleHoverTray(c *ui.Context, anchor ui.Element, p mediaPlayer,
 			}
 
 			ui.Row(c).FillWidth().Children(func() {
-				ui.Text(c, "单击 CC 开关").FontSize(10.5).TextColor(ui.RGBA(248, 249, 255, 0.44)).Grow(1).SingleLine()
-				ui.Text(c, "[ / ] 调偏移").FontSize(10.5).TextColor(ui.RGBA(248, 249, 255, 0.44)).SingleLine()
+				ui.Text(c, "单击 CC 开关").FontSize(11).TextColor(ui.RGBA(248, 249, 255, 0.44)).Grow(1).SingleLine()
+				ui.Text(c, "[ / ] 调偏移").FontSize(11).TextColor(ui.RGBA(248, 249, 255, 0.44)).SingleLine()
 			})
 		})
 	})
@@ -436,6 +438,7 @@ func (a *app) subtitleHoverTray(c *ui.Context, anchor ui.Element, p mediaPlayer,
 // enabled but needs manual episode selection or retry, giving a 1-click entry
 // straight into the wide workbench without blocking playback.
 func (a *app) danmakuNudgePill(c *ui.Context, p mediaPlayer, showControls bool) {
+	pal := paletteFor(c)
 	if !showControls || !a.canUseDanmaku() || !a.preferences.Danmaku.Enabled || a.mediaWorkbenchOpen() || a.playerExtra.miniMode || a.running(jobDanmaku) {
 		return
 	}
@@ -459,10 +462,10 @@ func (a *app) danmakuNudgePill(c *ui.Context, p mediaPlayer, showControls bool) 
 			Border(1, ui.RGBA(245, 185, 91, 0.40)).
 			Shadow(0, 10, 26, 0, ui.RGBA(0, 0, 0, 0.42))
 		pill.Children(func() {
-			ui.Box(c).Size(7, 7).Radius(3.5).Background(ui.RGB(245, 185, 91)).PassThrough()
-			ui.Text(c, msg).FontSize(12).TextColor(playerText).SingleLine()
+			ui.Box(c).Size(7, 7).Radius(6).Background(ui.RGB(245, 185, 91)).PassThrough()
+			ui.Text(c, msg).FontSize(12.5).TextColor(playerText).SingleLine()
 			btn := ui.ButtonBase(c.Key("dm-nudge-btn")).Padding(3, 10).Radius(99).Center().
-				Cursor(ui.CursorPointer).Label(action).Background(playerCoral)
+				Cursor(ui.CursorPointer).Label(action).Background(pal.accent)
 			applyPressPose(btn)
 			btn.Children(func() {
 				ui.Text(c, action).FontSize(11).Bold().TextColor(ui.RGB(255, 255, 255)).SingleLine().PassThrough()
@@ -478,6 +481,7 @@ func (a *app) danmakuNudgePill(c *ui.Context, p mediaPlayer, showControls bool) 
 // workbench shared by Danmaku and Subtitle matching & styling. It sits flush
 // above the bottom playback dock so the upper video & live danmaku stay open.
 func (a *app) mediaWorkbench(c *ui.Context, p mediaPlayer) {
+	pal := paletteFor(c)
 	open := a.mediaWorkbenchOpen()
 	if !open {
 		return
@@ -522,7 +526,7 @@ func (a *app) mediaWorkbench(c *ui.Context, p mediaPlayer) {
 
 		panel.Width(panelW).MaxWidth(panelW).Height(panelH).
 			Radius(22).Padding(0).Gap(0).Clip().
-			Border(1, ui.RGBA(255, 255, 255, 0.13)).
+			Border(1, pal.lineStrong).
 			Shadow(0, 20, 52, 0, ui.RGBA(0, 0, 0, 0.56)).
 			TextColor(playerText)
 		if c.Preferences().ReduceTransparency {
@@ -533,7 +537,7 @@ func (a *app) mediaWorkbench(c *ui.Context, p mediaPlayer) {
 		applyDialogPanelPose(c, panel)
 
 		a.mediaWorkbenchHeader(c, p, hasTracks, modeSubtitle)
-		ui.Box(c).FillWidth().Height(1).Background(ui.RGBA(255, 255, 255, 0.08)).PassThrough()
+		ui.Box(c).FillWidth().Height(1).Background(pal.fillHover).PassThrough()
 
 		if modeSubtitle {
 			a.subtitleWorkbenchBody(c, p, panelW, panelH-45)
@@ -547,11 +551,12 @@ func (a *app) mediaWorkbench(c *ui.Context, p mediaPlayer) {
 }
 
 func (a *app) mediaWorkbenchHeader(c *ui.Context, p mediaPlayer, hasTracks, modeSubtitle bool) {
+	pal := paletteFor(c)
 	ui.Row(c).FillWidth().Height(44).Padding(0, 14, 0, 14).Gap(10).AlignItems(ui.Center).Children(func() {
 		// Left: unified mode switcher (弹幕 / 字幕)
 		if a.canUseDanmaku() && hasTracks {
-			ui.Row(c).Padding(2.5).Gap(2).Radius(9).Background(ui.RGBA(255, 255, 255, 0.055)).
-				Border(1, ui.RGBA(255, 255, 255, 0.075)).Children(func() {
+			ui.Row(c).Padding(2.5).Gap(2).Radius(9).Background(pal.fill).
+				Border(1, pal.line).Children(func() {
 				for _, tab := range []struct {
 					label string
 					isSub bool
@@ -560,12 +565,12 @@ func (a *app) mediaWorkbenchHeader(c *ui.Context, p mediaPlayer, hasTracks, mode
 					{"字幕", true},
 				} {
 					active := modeSubtitle == tab.isSub
-					btn := ui.ButtonBase(c.Key("wb-mode-"+tab.label)).Height(24).Padding(0, 11).Radius(6.5).
+					btn := ui.ButtonBase(c.Key("wb-mode-"+tab.label)).Height(24).Padding(0, 11).Radius(6).
 						Center().Cursor(ui.CursorPointer).Label("切换到" + tab.label + "工作台")
 					bg := ui.Transparent
 					fg := playerMutedText
 					if active {
-						bg = ui.RGBA(255, 255, 255, 0.14)
+						bg = pal.fillSelected
 						fg = playerText
 					} else if btn.Hovered() {
 						fg = playerText
@@ -574,7 +579,7 @@ func (a *app) mediaWorkbenchHeader(c *ui.Context, p mediaPlayer, hasTracks, mode
 					animFg := btn.AnimateColor("wbm-fg", fg, animColor)
 					applyPressPose(btn)
 					btn.Children(func() {
-						t := ui.Text(c, tab.label).FontSize(12).TextColor(animFg).SingleLine().PassThrough()
+						t := ui.Text(c, tab.label).FontSize(12.5).TextColor(animFg).SingleLine().PassThrough()
 						if active {
 							t.Bold()
 						}
@@ -593,7 +598,7 @@ func (a *app) mediaWorkbenchHeader(c *ui.Context, p mediaPlayer, hasTracks, mode
 			if modeSubtitle {
 				title = "字幕设置与在线匹配"
 			}
-			ui.Text(c, title).FontSize(13.5).Bold().SingleLine()
+			ui.Text(c, title).FontSize(14).Bold().SingleLine()
 		}
 
 		// Middle: status dot + platform icon (if matched) + concise status summary
@@ -620,8 +625,8 @@ func (a *app) mediaWorkbenchHeader(c *ui.Context, p mediaPlayer, hasTracks, mode
 						dotColor = ui.RGB(255, 122, 102)
 					}
 				}
-				ui.Box(c).Size(6.5, 6.5).Radius(3.5).Background(dotColor).Shrink(0).PassThrough()
-				ui.Text(c, status).FontSize(12).TextColor(playerMutedText).SingleLine().Grow(1).ContentTransition(ctReplace)
+				ui.Box(c).Size(6.5, 6.5).Radius(6).Background(dotColor).Shrink(0).PassThrough()
+				ui.Text(c, status).FontSize(12.5).TextColor(playerMutedText).SingleLine().Grow(1).ContentTransition(ctReplace)
 			} else {
 				s := &a.danmaku
 				dotColor := ui.RGBA(168, 176, 198, 0.50)
@@ -661,14 +666,14 @@ func (a *app) mediaWorkbenchHeader(c *ui.Context, p mediaPlayer, hasTracks, mode
 				default:
 					status = "弹幕已开启"
 				}
-				ui.Box(c).Size(6.5, 6.5).Radius(3.5).Background(dotColor).Shrink(0).PassThrough()
+				ui.Box(c).Size(6.5, 6.5).Radius(6).Background(dotColor).Shrink(0).PassThrough()
 				if platMark != nil {
-					ui.Image(c, platMark).Size(16, 16).Radius(4).Shrink(0).PassThrough()
+					ui.Image(c, platMark).Size(16, 16).Radius(6).Shrink(0).PassThrough()
 				}
-				ui.Text(c, status).FontSize(12).FontFeatures("tnum").TextColor(playerMutedText).SingleLine().Grow(1).ContentTransition(ctReplace)
+				ui.Text(c, status).FontSize(12.5).FontFeatures("tnum").TextColor(playerMutedText).SingleLine().Grow(1).ContentTransition(ctReplace)
 				if s.failed && !a.running(jobDanmaku) {
-					retry := ui.ButtonBase(c.Key("wb-dm-retry")).Padding(3, 9).Radius(7).Center().
-						Cursor(ui.CursorPointer).Label("重试获取弹幕").Background(ui.RGBA(255, 255, 255, 0.10))
+					retry := ui.ButtonBase(c.Key("wb-dm-retry")).Padding(3, 9).Radius(6).Center().
+						Cursor(ui.CursorPointer).Label("重试获取弹幕").Background(pal.fillHover)
 					applyPressPose(retry)
 					retry.Children(func() {
 						ui.Text(c, "重试").FontSize(11).TextColor(playerText).SingleLine().PassThrough()
@@ -685,23 +690,23 @@ func (a *app) mediaWorkbenchHeader(c *ui.Context, p mediaPlayer, hasTracks, mode
 			if modeSubtitle {
 				if tp, ok := p.(trackCapablePlayer); ok {
 					subOn := hasActiveSubtitleTrack(p)
-					ui.Text(c, "显示字幕").FontSize(12).TextColor(playerText).SingleLine()
+					ui.Text(c, "显示字幕").FontSize(12.5).TextColor(playerText).SingleLine()
 					if ui.Switch(c, &subOn).Label("字幕开关").Disabled(len(tp.SubtitleTracks()) == 0).Changed() {
 						a.setSubtitleEnabled(p, subOn)
 					}
 				}
 			} else {
-				ui.Text(c, "显示弹幕").FontSize(12).TextColor(playerText).SingleLine()
+				ui.Text(c, "显示弹幕").FontSize(12.5).TextColor(playerText).SingleLine()
 				if ui.Switch(c, &a.preferences.Danmaku.Enabled).Label("弹幕开关").Changed() {
 					a.applyDanmakuEnabled()
 					a.savePreferences()
 				}
 			}
-			closeBtn := ui.ButtonBase(c.Key("wb-close")).Size(28, 28).Radius(8).Center().
+			closeBtn := ui.ButtonBase(c.Key("wb-close")).Size(28, 28).Radius(9).Center().
 				Cursor(ui.CursorPointer).Label("完成").Tooltip("收起工作台 (Esc)")
 			bg := ui.Transparent
 			if closeBtn.Hovered() {
-				bg = ui.RGBA(255, 255, 255, 0.12)
+				bg = pal.fillHover
 			}
 			closeBtn.Background(closeBtn.AnimateColor("wbc-bg", bg, animColor))
 			applyPressPose(closeBtn)
@@ -718,13 +723,14 @@ func (a *app) mediaWorkbenchHeader(c *ui.Context, p mediaPlayer, hasTracks, mode
 // ── Danmaku Workbench Body (Left: Wide Platform-Icon Match | Right: 3 Clear Cards) ──
 
 func (a *app) danmakuWorkbenchBody(c *ui.Context, panelW, bodyH float32) {
+	pal := paletteFor(c)
 	if panelW < 720 {
 		ui.Scroll(c).Label("弹幕设置内容").FillWidth().Height(bodyH).
 			Padding(10, 14, 12, 12).Gap(10).
 			ScrollbarStyle(danmakuScrollbar).ScrollbarInsets(4, 0, 4, 0).
 			Children(func() {
 				a.danmakuWorkbenchLeft(c, false)
-				ui.Box(c).FillWidth().Height(1).Background(ui.RGBA(255, 255, 255, 0.08)).PassThrough()
+				ui.Box(c).FillWidth().Height(1).Background(pal.fillHover).PassThrough()
 				a.danmakuWorkbenchRight(c)
 			})
 		return
@@ -734,7 +740,7 @@ func (a *app) danmakuWorkbenchBody(c *ui.Context, panelW, bodyH float32) {
 		ui.Column(c).Grow(1).MinWidth(0).FillHeight().Padding(11, 14, 11, 14).Gap(8).Children(func() {
 			a.danmakuWorkbenchLeft(c, true)
 		})
-		ui.Box(c).Width(1).FillHeight().Background(ui.RGBA(255, 255, 255, 0.08)).PassThrough()
+		ui.Box(c).Width(1).FillHeight().Background(pal.fillHover).PassThrough()
 		ui.Scroll(c).Label("弹幕设置内容").Width(rightW).FillHeight().
 			Padding(8, 14, 8, 12).Gap(7).
 			ScrollbarStyle(danmakuScrollbar).ScrollbarInsets(4, 0, 4, 0).
@@ -745,11 +751,12 @@ func (a *app) danmakuWorkbenchBody(c *ui.Context, panelW, bodyH float32) {
 }
 
 func (a *app) danmakuWorkbenchLeft(c *ui.Context, fillHeight bool) {
+	pal := paletteFor(c)
 	s := &a.danmaku
 	// 1. Search bar + custom service button
 	ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
 		titleInput := ui.TextInput(c, &s.query).Label("弹幕片名").Placeholder("输入片名或综艺名搜索弹幕").Grow(1)
-		ui.Text(c, "集数").FontSize(12).TextColor(playerMutedText)
+		ui.Text(c, "集数").FontSize(12.5).TextColor(playerMutedText)
 		epInput := ui.TextInput(c, &s.episodeQuery).Label("弹幕集数").Placeholder("全部").Width(62)
 		if titleInput.Changed() || epInput.Changed() {
 			a.cancelDanmakuJob()
@@ -774,19 +781,19 @@ func (a *app) danmakuWorkbenchLeft(c *ui.Context, fillHeight bool) {
 		}
 		srvBtn := ui.ButtonBase(c.Key("wb-dm-srv-toggle")).Height(32).Padding(0, 10).Gap(5).Radius(9).
 			Center().Cursor(ui.CursorPointer).Label("服务设置（可选）").Tooltip("配置自定义弹弹play兼容服务")
-		srvBg := ui.RGBA(255, 255, 255, 0.06)
-		srvBd := ui.RGBA(255, 255, 255, 0.10)
+		srvBg := pal.fill
+		srvBd := pal.line
 		srvFg := playerMutedText
 		if s.advanced || strings.TrimSpace(a.preferences.Danmaku.API) != "" {
-			srvBg, srvBd, srvFg = playerCoralSoft, playerCoralBorder, ui.RGB(255, 176, 156)
+			srvBg, srvBd, srvFg = pal.accentSoft, pal.accentBorder, pal.accentLightText
 		} else if srvBtn.Hovered() {
-			srvBg, srvFg = ui.RGBA(255, 255, 255, 0.11), playerText
+			srvBg, srvFg = pal.fillHover, playerText
 		}
 		animFg := animateButtonChrome(srvBtn, "wb-srv", srvBg, srvBd, srvFg)
 		applyPressPose(srvBtn)
 		srvBtn.Children(func() {
 			ui.Icon(c, iconServer).Size(13, 13).TextColor(animFg).PassThrough()
-			ui.Text(c, srvLabel).FontSize(11.5).TextColor(animFg).SingleLine().PassThrough()
+			ui.Text(c, srvLabel).FontSize(11).TextColor(animFg).SingleLine().PassThrough()
 		})
 		if srvBtn.Clicked() {
 			s.advanced = !s.advanced
@@ -795,17 +802,17 @@ func (a *app) danmakuWorkbenchLeft(c *ui.Context, fillHeight bool) {
 
 	// 2. Collapsible inline custom server bar
 	if s.advanced {
-		ui.Column(c.Key("danmaku-advanced-body")).FillWidth().Padding(8, 10).Gap(6).Radius(10).
-			Background(ui.RGBA(0, 0, 0, 0.24)).Border(1, ui.RGBA(255, 255, 255, 0.09)).
+		ui.Column(c.Key("danmaku-advanced-body")).FillWidth().Padding(8, 10).Gap(6).Radius(9).
+			Background(ui.RGBA(0, 0, 0, 0.24)).Border(1, pal.line).
 			Transition(transInlineReveal).Children(func() {
 			ui.Text(c, "留空使用内置国内直连弹幕，也可填写兼容弹弹play的服务地址。").FontSize(11).TextColor(playerMutedText)
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 				urlIn := ui.TextInput(c, &s.address).Label("弹幕服务地址").Placeholder("留空使用内置直连，或填 https://danmaku.example.com").Grow(1)
-				if glassButton(c, "恢复内置").Padding(5, 9).FontSize(11.5).Clicked() {
+				if glassButton(c, "恢复内置").Padding(5, 9).FontSize(11).Clicked() {
 					s.address = ""
 					a.saveDanmakuServiceAddress("")
 				}
-				save := primaryButton(c, "保存并匹配").Padding(5, 10).FontSize(11.5).Clicked()
+				save := primaryButton(c, "保存并匹配").Padding(5, 10).FontSize(11).Clicked()
 				if urlIn.Submitted() {
 					save = true
 				}
@@ -858,9 +865,9 @@ func (a *app) danmakuWorkbenchLeft(c *ui.Context, fillHeight bool) {
 	// 4. Candidate list: [Platform Icon] [Maximized Title + Count below] [Checkmark]
 	renderCandidates := func() {
 		if a.running(jobDanmaku) {
-			ui.Row(c).FillWidth().Padding(22, 12).Gap(8).Center().Radius(11).
-				Background(ui.RGBA(255, 255, 255, 0.035)).Children(func() {
-				loadingIndicator(c, 15, playerCoral)
+			ui.Row(c).FillWidth().Padding(22, 12).Gap(8).Center().Radius(9).
+				Background(pal.fill).Children(func() {
+				loadingIndicator(c, 15, pal.accent)
 				ui.Text(c, "正在搜索匹配弹幕…").FontSize(12.5).TextColor(playerMutedText)
 			})
 			return
@@ -870,11 +877,11 @@ func (a *app) danmakuWorkbenchLeft(c *ui.Context, fillHeight bool) {
 			if s.message != "" && s.message != "弹幕已关闭" {
 				emptyMsg = s.message
 			}
-			ui.Column(c).FillWidth().Padding(22, 14).Gap(8).Center().Radius(11).
-				Background(ui.RGBA(255, 255, 255, 0.035)).Border(1, ui.RGBA(255, 255, 255, 0.08)).Children(func() {
-				ui.Text(c, emptyMsg).FontSize(12).TextColor(playerMutedText).TextAlign(ui.Center)
+			ui.Column(c).FillWidth().Padding(22, 14).Gap(8).Center().Radius(9).
+				Background(pal.fill).Border(1, pal.line).Children(func() {
+				ui.Text(c, emptyMsg).FontSize(12.5).TextColor(playerMutedText).TextAlign(ui.Center)
 				if s.failed {
-					if primaryButton(c, "重新匹配").Padding(5, 12).FontSize(12).Clicked() {
+					if primaryButton(c, "重新匹配").Padding(5, 12).FontSize(12.5).Clicked() {
 						a.loadCurrentDanmaku()
 					}
 				}
@@ -907,24 +914,25 @@ func (a *app) danmakuWorkbenchLeft(c *ui.Context, fillHeight bool) {
 }
 
 func danmakuPlatformFilterPill(c *ui.Context, key, label string, mark ui.ImageSource, active bool) ui.Element {
+	pal := paletteFor(c)
 	btn := ui.ButtonBase(c.Key("dm-pf-"+key)).Height(24).Padding(0, 9).Gap(5).Radius(99).
 		Center().Cursor(ui.CursorPointer).Label("筛选 " + label)
-	bg := ui.RGBA(255, 255, 255, 0.055)
-	bd := ui.RGBA(255, 255, 255, 0.08)
+	bg := pal.fill
+	bd := pal.line
 	fg := playerMutedText
 	if active {
-		bg = ui.RGBA(255, 255, 255, 0.16)
-		bd = ui.RGBA(255, 255, 255, 0.25)
+		bg = pal.fillSelected
+		bd = pal.lineStrong
 		fg = playerText
 	} else if btn.Hovered() {
-		bg = ui.RGBA(255, 255, 255, 0.10)
+		bg = pal.fillHover
 		fg = playerText
 	}
 	animFg := animateButtonChrome(btn, "dm-pf", bg, bd, fg)
 	applyPressPose(btn)
 	btn.Children(func() {
 		if mark != nil {
-			ui.Image(c, mark).Size(15, 15).Radius(3.5).Shrink(0).PassThrough()
+			ui.Image(c, mark).Size(15, 15).Radius(6).Shrink(0).PassThrough()
 		}
 		t := ui.Text(c, label).FontSize(11).TextColor(animFg).SingleLine().PassThrough()
 		if active {
@@ -935,18 +943,19 @@ func danmakuPlatformFilterPill(c *ui.Context, key, label string, mark ui.ImageSo
 }
 
 func (a *app) danmakuCandidateRow(c *ui.Context, ep danmaku.Episode, selected bool, count int, hasCount bool) ui.Element {
+	pal := paletteFor(c)
 	plat := danmakuEpisodePlatform(ep)
 	title := danmakuCandidateTitle(ep)
-	row := ui.ButtonBase(c.Key("dm-cand-"+ep.ID)).FillWidth().Padding(9, 11).Gap(10).Radius(11).
+	row := ui.ButtonBase(c.Key("dm-cand-"+ep.ID)).FillWidth().Padding(9, 11).Gap(10).Radius(9).
 		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(title)
-	bg := ui.RGBA(255, 255, 255, 0.048)
-	bd := ui.RGBA(255, 255, 255, 0.075)
+	bg := pal.fill
+	bd := pal.line
 	if selected {
 		bg = ui.RGBA(255, 90, 64, 0.14)
 		bd = ui.RGBA(255, 90, 64, 0.46)
 	} else if row.Hovered() {
-		bg = ui.RGBA(255, 255, 255, 0.095)
-		bd = ui.RGBA(255, 255, 255, 0.15)
+		bg = pal.fillHover
+		bd = pal.lineStrong
 	}
 	row.Background(row.AnimateColor("dmc-bg", bg, animColor)).
 		Border(1, row.AnimateColor("dmc-bd", bd, animColor))
@@ -954,7 +963,7 @@ func (a *app) danmakuCandidateRow(c *ui.Context, ep danmaku.Episode, selected bo
 	row.Children(func() {
 		// 1. Authentic platform App icon (28x28 rounded PNG from IconLibrary, matching Xiaomu Mobile)
 		if plat.mark != nil {
-			ui.Image(c, plat.mark).Size(28, 28).Radius(7).Shrink(0).PassThrough()
+			ui.Image(c, plat.mark).Size(28, 28).Radius(6).Shrink(0).PassThrough()
 		}
 
 		// 2. Maximized title + count subline below
@@ -974,7 +983,7 @@ func (a *app) danmakuCandidateRow(c *ui.Context, ep danmaku.Episode, selected bo
 				default:
 					sub = fmt.Sprintf("弹幕 %s", formatGroupedInt(count))
 					if selected {
-						subColor = ui.RGB(255, 176, 156)
+						subColor = pal.accentLightText
 					}
 				}
 			}
@@ -983,12 +992,12 @@ func (a *app) danmakuCandidateRow(c *ui.Context, ep danmaku.Episode, selected bo
 
 		// 3. Trailing selection indicator
 		chkBg := ui.Transparent
-		chkBd := ui.RGBA(255, 255, 255, 0.18)
+		chkBd := pal.lineStrong
 		if selected {
-			chkBg = playerCoral
-			chkBd = playerCoral
+			chkBg = pal.accent
+			chkBd = pal.accent
 		}
-		ui.Box(c).Size(19, 19).Radius(9.5).Center().Shrink(0).
+		ui.Box(c).Size(19, 19).Radius(9).Center().Shrink(0).
 			Background(chkBg).Border(1.4, chkBd).PassThrough().Children(func() {
 			if selected {
 				ui.Icon(c, iconCheck).Size(11, 11).TextColor(ui.RGB(255, 255, 255)).PassThrough()
@@ -1022,12 +1031,14 @@ func (a *app) saveDanmakuServiceAddress(address string) {
 }
 
 func workbenchCard(c *ui.Context, body func()) {
-	ui.Column(c).FillWidth().Padding(8, 11).Gap(6).Radius(12).
-		Background(ui.RGBA(255, 255, 255, 0.04)).
-		Border(1, ui.RGBA(255, 255, 255, 0.075)).Children(body)
+	pal := paletteFor(c)
+	ui.Column(c).FillWidth().Padding(8, 11).Gap(6).Radius(14).
+		Background(pal.fill).
+		Border(1, pal.line).Children(body)
 }
 
 func (a *app) danmakuWorkbenchRight(c *ui.Context) {
+	pal := paletteFor(c)
 	s := &a.danmaku
 	dp := &a.preferences.Danmaku
 	dimmed := !dp.Enabled
@@ -1045,7 +1056,7 @@ func (a *app) danmakuWorkbenchRight(c *ui.Context) {
 					Cursor(ui.CursorPointer).Label("恢复默认样式")
 				rBg := ui.Transparent
 				if resetBtn.Hovered() {
-					rBg = ui.RGBA(255, 255, 255, 0.09)
+					rBg = pal.fillHover
 				}
 				resetBtn.Background(resetBtn.AnimateColor("dm-rst-bg", rBg, animColor))
 				applyPressPose(resetBtn)
@@ -1069,7 +1080,7 @@ func (a *app) danmakuWorkbenchRight(c *ui.Context) {
 				densityIndex = 2
 			}
 			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "弹幕密度").FontSize(12).TextColor(playerMutedText).Width(54)
+				ui.Text(c, "弹幕密度").FontSize(12.5).TextColor(playerMutedText).Width(54)
 				ui.Box(c).Grow(1).Children(func() {
 					if slidingSegmentedAccent(c, "danmaku-wb-density", &densityIndex, "稀疏", "适中", "密集").FillWidth().Label("弹幕密度").Changed() {
 						switch densityIndex {
@@ -1087,32 +1098,32 @@ func (a *app) danmakuWorkbenchRight(c *ui.Context) {
 			})
 
 			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "不透明度").FontSize(12).TextColor(playerMutedText).Width(54)
+				ui.Text(c, "不透明度").FontSize(12.5).TextColor(playerMutedText).Width(54)
 				if ui.Slider(c, &dp.Opacity, 0.1, 1).Label("弹幕不透明度").Grow(1).Changed() {
 					a.savePreferences()
 				}
-				ui.Text(c, fmt.Sprintf("%.0f%%", dp.Opacity*100)).FontSize(11.5).FontFeatures("tnum").Width(42).TextAlign(ui.End).TextColor(playerMutedText).ContentTransition(ctNumeric)
+				ui.Text(c, fmt.Sprintf("%.0f%%", dp.Opacity*100)).FontSize(11).FontFeatures("tnum").Width(42).TextAlign(ui.End).TextColor(playerMutedText).ContentTransition(ctNumeric)
 			})
 			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "显示区域").FontSize(12).TextColor(playerMutedText).Width(54)
+				ui.Text(c, "显示区域").FontSize(12.5).TextColor(playerMutedText).Width(54)
 				if ui.Slider(c, &dp.Area, 0.25, 1).Label("弹幕显示区域").Grow(1).Changed() {
 					a.savePreferences()
 				}
-				ui.Text(c, fmt.Sprintf("%.0f%%", dp.Area*100)).FontSize(11.5).FontFeatures("tnum").Width(42).TextAlign(ui.End).TextColor(playerMutedText).ContentTransition(ctNumeric)
+				ui.Text(c, fmt.Sprintf("%.0f%%", dp.Area*100)).FontSize(11).FontFeatures("tnum").Width(42).TextAlign(ui.End).TextColor(playerMutedText).ContentTransition(ctNumeric)
 			})
 			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "字号").FontSize(12).TextColor(playerMutedText).Width(54)
+				ui.Text(c, "字号").FontSize(12.5).TextColor(playerMutedText).Width(54)
 				if ui.Slider(c, &dp.Size, 14, 36).Label("弹幕字号").Grow(1).Changed() {
 					a.savePreferences()
 				}
-				ui.Text(c, strconv.Itoa(int(math.Round(dp.Size)))+" pt").FontSize(11.5).FontFeatures("tnum").Width(42).TextAlign(ui.End).TextColor(playerMutedText).ContentTransition(ctNumeric)
+				ui.Text(c, strconv.Itoa(int(math.Round(dp.Size)))+" pt").FontSize(11).FontFeatures("tnum").Width(42).TextAlign(ui.End).TextColor(playerMutedText).ContentTransition(ctNumeric)
 			})
 			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "滚动速度").FontSize(12).TextColor(playerMutedText).Width(54)
+				ui.Text(c, "滚动速度").FontSize(12.5).TextColor(playerMutedText).Width(54)
 				if ui.Slider(c, &dp.Speed, 0.25, 1.5).Label("弹幕滚动速度").Grow(1).Changed() {
 					a.savePreferences()
 				}
-				ui.Text(c, fmt.Sprintf("%.2f×", dp.Speed)).FontSize(11.5).FontFeatures("tnum").Width(42).TextAlign(ui.End).TextColor(playerMutedText).ContentTransition(ctNumeric)
+				ui.Text(c, fmt.Sprintf("%.2f×", dp.Speed)).FontSize(11).FontFeatures("tnum").Width(42).TextAlign(ui.End).TextColor(playerMutedText).ContentTransition(ctNumeric)
 			})
 		})
 
@@ -1120,7 +1131,7 @@ func (a *app) danmakuWorkbenchRight(c *ui.Context) {
 		workbenchCard(c, func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "显示开关").FontSize(11).Bold().TextColor(ui.RGBA(248, 249, 255, 0.50)).Grow(1)
-				ui.Text(c, "悬停查看说明 · 默认全开").FontSize(10.5).TextColor(ui.RGBA(248, 249, 255, 0.42))
+				ui.Text(c, "悬停查看说明 · 默认全开").FontSize(11).TextColor(ui.RGBA(248, 249, 255, 0.42))
 			})
 
 			changed := false
@@ -1143,7 +1154,7 @@ func (a *app) danmakuWorkbenchRight(c *ui.Context) {
 				}
 			})
 
-			ui.Box(c).FillWidth().Height(1).Background(ui.RGBA(255, 255, 255, 0.075)).PassThrough()
+			ui.Box(c).FillWidth().Height(1).Background(pal.fill).PassThrough()
 
 			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 				if danmakuPositiveSwitch(c, "dm-sw-protect", "防挡字幕", "画面底部预留约 14% 空白区，防止弹幕遮盖字幕", &dp.ProtectSubtitle) {
@@ -1163,7 +1174,7 @@ func (a *app) danmakuWorkbenchRight(c *ui.Context) {
 		// ── Card 3: 时间偏移与屏蔽词 ──
 		workbenchCard(c, func() {
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "时间偏移").FontSize(12).TextColor(playerMutedText).Width(54)
+				ui.Text(c, "时间偏移").FontSize(12.5).TextColor(playerMutedText).Width(54)
 				ui.Row(c).Grow(1).Gap(4).AlignItems(ui.Center).Children(func() {
 					for _, step := range []struct {
 						label string
@@ -1180,9 +1191,9 @@ func (a *app) danmakuWorkbenchRight(c *ui.Context) {
 					}
 					offColor := playerMutedText
 					if s.offset != 0 {
-						offColor = ui.RGB(255, 176, 156)
+						offColor = pal.accentLightText
 					}
-					ui.Text(c, formatDanmakuOffset(s.offset)).FontSize(11.5).FontFeatures("tnum").
+					ui.Text(c, formatDanmakuOffset(s.offset)).FontSize(11).FontFeatures("tnum").
 						TextColor(offColor).TextAlign(ui.Center).Grow(1).SingleLine().ContentTransition(ctNumeric)
 					for _, step := range []struct {
 						label string
@@ -1208,7 +1219,7 @@ func (a *app) danmakuWorkbenchRight(c *ui.Context) {
 			// Interactive blocked keyword tags
 			terms := danmaku.ParseBlockedTerms(dp.Blocked)
 			ui.Column(c).FillWidth().Padding(6, 8).Gap(6).Radius(9).
-				Background(ui.RGBA(0, 0, 0, 0.24)).Border(1, ui.RGBA(255, 255, 255, 0.08)).Children(func() {
+				Background(ui.RGBA(0, 0, 0, 0.24)).Border(1, pal.line).Children(func() {
 				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 					in := ui.TextInput(c, &s.blockedInput).Label("弹幕屏蔽词").
 						Placeholder("屏蔽词（回车添加，如 剧透、广告）").Grow(1)
@@ -1218,7 +1229,7 @@ func (a *app) danmakuWorkbenchRight(c *ui.Context) {
 					}
 					if strings.TrimSpace(s.blockedInput) != "" {
 						addBtn := ui.ButtonBase(c.Key("dm-tag-add")).Padding(3, 8).Radius(6).Center().
-							Cursor(ui.CursorPointer).Label("添加屏蔽词").Background(ui.RGBA(255, 255, 255, 0.12))
+							Cursor(ui.CursorPointer).Label("添加屏蔽词").Background(pal.fillHover)
 						applyPressPose(addBtn)
 						addBtn.Children(func() {
 							ui.Text(c, "添加").FontSize(11).TextColor(playerText).SingleLine().PassThrough()
@@ -1231,7 +1242,7 @@ func (a *app) danmakuWorkbenchRight(c *ui.Context) {
 						clr := ui.ButtonBase(c.Key("dm-tag-clear")).Padding(2, 6).Radius(6).Center().
 							Cursor(ui.CursorPointer).Label("清空屏蔽词")
 						if clr.Hovered() {
-							clr.Background(ui.RGBA(255, 255, 255, 0.09))
+							clr.Background(pal.fillHover)
 						}
 						clr.Children(func() {
 							ui.Text(c, "清空").FontSize(11).TextColor(playerMutedText).SingleLine().PassThrough()
@@ -1264,7 +1275,7 @@ func (a *app) danmakuWorkbenchRight(c *ui.Context) {
 						for i, term := range terms {
 							chip := ui.ButtonBase(c.Key("dm-btag-"+term)).Padding(2, 7).Gap(4).Radius(6).
 								Center().Cursor(ui.CursorPointer).Label("移除屏蔽词 " + term).
-								Background(ui.RGBA(255, 255, 255, 0.085)).Border(1, ui.RGBA(255, 255, 255, 0.10))
+								Background(pal.fillHover).Border(1, pal.line)
 							applyPressPose(chip)
 							chip.Children(func() {
 								ui.Text(c, term).FontSize(11).TextColor(playerText).SingleLine().PassThrough()
@@ -1286,15 +1297,16 @@ func (a *app) danmakuWorkbenchRight(c *ui.Context) {
 }
 
 func danmakuPositiveSwitch(c *ui.Context, key, label, tooltip string, val *bool) bool {
-	btn := ui.ButtonBase(c.Key(key)).Grow(1).Padding(3, 4).Gap(6).Radius(7).
+	pal := paletteFor(c)
+	btn := ui.ButtonBase(c.Key(key)).Grow(1).Padding(3, 4).Gap(6).Radius(6).
 		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(label).Tooltip(tooltip)
 	bg := ui.Transparent
 	if btn.Hovered() {
-		bg = ui.RGBA(255, 255, 255, 0.06)
+		bg = pal.fill
 	}
 	btn.Background(btn.AnimateColor("dm-sw-bg", bg, animColor))
 	btn.Children(func() {
-		ui.Text(c, label).FontSize(12).TextColor(playerText).Grow(1).SingleLine().PassThrough()
+		ui.Text(c, label).FontSize(12.5).TextColor(playerText).Grow(1).SingleLine().PassThrough()
 		v := *val
 		ui.Switch(c, &v).PassThrough()
 	})
@@ -1308,6 +1320,7 @@ func danmakuPositiveSwitch(c *ui.Context, key, label, tooltip string, val *bool)
 // ── Subtitle Workbench Body (Symmetric 2-Column Layout inside the SAME Sheet!) ──
 
 func (a *app) subtitleWorkbenchBody(c *ui.Context, p mediaPlayer, panelW, bodyH float32) {
+	pal := paletteFor(c)
 	tp, ok := p.(trackCapablePlayer)
 	if !ok {
 		return
@@ -1318,7 +1331,7 @@ func (a *app) subtitleWorkbenchBody(c *ui.Context, p mediaPlayer, panelW, bodyH 
 			ScrollbarStyle(danmakuScrollbar).ScrollbarInsets(4, 0, 4, 0).
 			Children(func() {
 				a.subtitleWorkbenchLeft(c, tp, false)
-				ui.Box(c).FillWidth().Height(1).Background(ui.RGBA(255, 255, 255, 0.08)).PassThrough()
+				ui.Box(c).FillWidth().Height(1).Background(pal.fillHover).PassThrough()
 				a.subtitleWorkbenchRight(c, p)
 			})
 		return
@@ -1328,7 +1341,7 @@ func (a *app) subtitleWorkbenchBody(c *ui.Context, p mediaPlayer, panelW, bodyH 
 		ui.Column(c).Grow(1).MinWidth(0).FillHeight().Padding(11, 14, 11, 14).Gap(8).Children(func() {
 			a.subtitleWorkbenchLeft(c, tp, true)
 		})
-		ui.Box(c).Width(1).FillHeight().Background(ui.RGBA(255, 255, 255, 0.08)).PassThrough()
+		ui.Box(c).Width(1).FillHeight().Background(pal.fillHover).PassThrough()
 		ui.Scroll(c).Label("字幕设置内容").Width(rightW).FillHeight().
 			Padding(10, 14, 10, 12).Gap(8).
 			ScrollbarStyle(danmakuScrollbar).ScrollbarInsets(4, 0, 4, 0).
@@ -1339,6 +1352,7 @@ func (a *app) subtitleWorkbenchBody(c *ui.Context, p mediaPlayer, panelW, bodyH 
 }
 
 func (a *app) subtitleWorkbenchLeft(c *ui.Context, tp trackCapablePlayer, fillHeight bool) {
+	pal := paletteFor(c)
 	so := &a.playerExtra.subOnline
 	sp := &a.preferences.Subtitle
 	hasToken := strings.TrimSpace(sp.ASSRTToken) != ""
@@ -1384,13 +1398,13 @@ func (a *app) subtitleWorkbenchLeft(c *ui.Context, tp trackCapablePlayer, fillHe
 		tokBtn := ui.ButtonBase(c.Key("assrt-token-toggle")).Height(32).Padding(0, 9).Radius(9).
 			Center().Cursor(ui.CursorPointer).Label("伪射手 Token 设置").Expanded(so.tokenOpen).
 			Tooltip("配置个人 ASSRT Token 用于按片名搜索")
-		tBg := ui.RGBA(255, 255, 255, 0.06)
-		tBd := ui.RGBA(255, 255, 255, 0.10)
+		tBg := pal.fill
+		tBd := pal.line
 		tFg := playerMutedText
 		if so.tokenOpen || hasToken {
-			tBg, tBd, tFg = playerCoralSoft, playerCoralBorder, ui.RGB(255, 176, 156)
+			tBg, tBd, tFg = pal.accentSoft, pal.accentBorder, pal.accentLightText
 		} else if tokBtn.Hovered() {
-			tBg, tFg = ui.RGBA(255, 255, 255, 0.11), playerText
+			tBg, tFg = pal.fillHover, playerText
 		}
 		animFg := animateButtonChrome(tokBtn, "sub-tok", tBg, tBd, tFg)
 		applyPressPose(tokBtn)
@@ -1408,17 +1422,17 @@ func (a *app) subtitleWorkbenchLeft(c *ui.Context, tp trackCapablePlayer, fillHe
 
 	// 2. Inline ASSRT Token disclosure
 	if so.tokenOpen {
-		ui.Column(c.Key("assrt-token-body")).FillWidth().Padding(8, 10).Gap(6).Radius(10).
-			Background(ui.RGBA(0, 0, 0, 0.24)).Border(1, ui.RGBA(255, 255, 255, 0.09)).
+		ui.Column(c.Key("assrt-token-body")).FillWidth().Padding(8, 10).Gap(6).Radius(9).
+			Background(ui.RGBA(0, 0, 0, 0.24)).Border(1, pal.line).
 			Transition(transInlineReveal).Children(func() {
 			tokTitle := "按片名搜索设置（需填写 ASSRT Token）"
 			if hasToken {
 				tokTitle = "按片名搜索设置（已配置 ASSRT Token）"
 			}
-			ui.Text(c, tokTitle).FontSize(11.5).TextColor(playerMutedText)
+			ui.Text(c, tokTitle).FontSize(11).TextColor(playerMutedText)
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 				tokInput := ui.TextInput(c, &so.tokenInput).Label("ASSRT Token").Placeholder("粘贴个人 ASSRT API Token（仅保存在本机）").Grow(1)
-				save := primaryButton(c, "保存 Token").Padding(5, 10).FontSize(11.5).Clicked()
+				save := primaryButton(c, "保存 Token").Padding(5, 10).FontSize(11).Clicked()
 				if tokInput.Submitted() {
 					save = true
 				}
@@ -1442,9 +1456,9 @@ func (a *app) subtitleWorkbenchLeft(c *ui.Context, tp trackCapablePlayer, fillHe
 		tracks := tp.SubtitleTracks()
 		visible := tp.SubtitleVisible()
 		if len(tracks) == 0 && len(so.results) == 0 {
-			ui.Column(c).FillWidth().Padding(22, 14).Gap(6).Center().Radius(11).
-				Background(ui.RGBA(255, 255, 255, 0.035)).Border(1, ui.RGBA(255, 255, 255, 0.08)).Children(func() {
-				ui.Text(c, "当前视频无内嵌或已加载字幕").FontSize(12).TextColor(playerMutedText)
+			ui.Column(c).FillWidth().Padding(22, 14).Gap(6).Center().Radius(9).
+				Background(pal.fill).Border(1, pal.line).Children(func() {
+				ui.Text(c, "当前视频无内嵌或已加载字幕").FontSize(12.5).TextColor(playerMutedText)
 			})
 			return
 		}
@@ -1509,16 +1523,17 @@ func (a *app) subtitleWorkbenchLeft(c *ui.Context, tp trackCapablePlayer, fillHe
 }
 
 func subtitleWorkbenchRow(c *ui.Context, key, title, meta string, selected, disabled bool) ui.Element {
-	row := ui.ButtonBase(c.Key(key)).FillWidth().Padding(9, 11).Gap(10).Radius(11).
+	pal := paletteFor(c)
+	row := ui.ButtonBase(c.Key(key)).FillWidth().Padding(9, 11).Gap(10).Radius(9).
 		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(title).Disabled(disabled)
-	bg := ui.RGBA(255, 255, 255, 0.048)
-	bd := ui.RGBA(255, 255, 255, 0.075)
+	bg := pal.fill
+	bd := pal.line
 	if selected {
 		bg = ui.RGBA(255, 90, 64, 0.14)
 		bd = ui.RGBA(255, 90, 64, 0.46)
 	} else if row.Hovered() {
-		bg = ui.RGBA(255, 255, 255, 0.095)
-		bd = ui.RGBA(255, 255, 255, 0.15)
+		bg = pal.fillHover
+		bd = pal.lineStrong
 	}
 	row.Background(row.AnimateColor("subc-bg", bg, animColor)).
 		Border(1, row.AnimateColor("subc-bd", bd, animColor))
@@ -1532,12 +1547,12 @@ func subtitleWorkbenchRow(c *ui.Context, key, title, meta string, selected, disa
 			ui.Text(c, meta).FontSize(11).TextColor(playerMutedText).SingleLine().PassThrough()
 		})
 		chkBg := ui.Transparent
-		chkBd := ui.RGBA(255, 255, 255, 0.18)
+		chkBd := pal.lineStrong
 		if selected {
-			chkBg = playerCoral
-			chkBd = playerCoral
+			chkBg = pal.accent
+			chkBd = pal.accent
 		}
-		ui.Box(c).Size(19, 19).Radius(9.5).Center().Shrink(0).
+		ui.Box(c).Size(19, 19).Radius(9).Center().Shrink(0).
 			Background(chkBg).Border(1.4, chkBd).PassThrough().Children(func() {
 			if selected {
 				ui.Icon(c, iconCheck).Size(11, 11).TextColor(ui.RGB(255, 255, 255)).PassThrough()
@@ -1548,34 +1563,35 @@ func subtitleWorkbenchRow(c *ui.Context, key, title, meta string, selected, disa
 }
 
 func (a *app) subtitleWorkbenchRight(c *ui.Context, p mediaPlayer) {
+	pal := paletteFor(c)
 	sp := &a.preferences.Subtitle
 	subActive := hasActiveSubtitleTrack(p)
 
 	workbenchCard(c, func() {
 		ui.Text(c, "字幕外观").FontSize(11).Bold().TextColor(ui.RGBA(248, 249, 255, 0.50))
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "字号缩放").FontSize(12).TextColor(playerMutedText).Width(56)
+			ui.Text(c, "字号缩放").FontSize(12.5).TextColor(playerMutedText).Width(56)
 			if ui.Slider(c, &sp.Scale, 0.5, 2.0).Label("字幕字号缩放").Grow(1).Changed() {
 				a.applySubtitlePreferences(p)
 				a.savePreferences()
 			}
-			ui.Text(c, fmt.Sprintf("%.0f%%", sp.Scale*100)).FontSize(11.5).FontFeatures("tnum").Width(42).TextAlign(ui.End).
+			ui.Text(c, fmt.Sprintf("%.0f%%", sp.Scale*100)).FontSize(11).FontFeatures("tnum").Width(42).TextAlign(ui.End).
 				TextColor(playerMutedText).ContentTransition(ctNumeric)
 		})
 		posFloat := float64(sp.Pos)
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "垂直位置").FontSize(12).TextColor(playerMutedText).Width(56)
+			ui.Text(c, "垂直位置").FontSize(12.5).TextColor(playerMutedText).Width(56)
 			if ui.Slider(c, &posFloat, 50, 100).Label("字幕垂直位置").Grow(1).Changed() {
 				sp.Pos = int(math.Round(posFloat))
 				a.applySubtitlePreferences(p)
 				a.savePreferences()
 			}
-			ui.Text(c, fmt.Sprintf("%d%%", sp.Pos)).FontSize(11.5).FontFeatures("tnum").Width(42).TextAlign(ui.End).
+			ui.Text(c, fmt.Sprintf("%d%%", sp.Pos)).FontSize(11).FontFeatures("tnum").Width(42).TextAlign(ui.End).
 				TextColor(playerMutedText).ContentTransition(ctNumeric)
 		})
-		ui.Box(c).FillWidth().Height(1).Background(ui.RGBA(255, 255, 255, 0.075)).PassThrough()
+		ui.Box(c).FillWidth().Height(1).Background(pal.fill).PassThrough()
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "优先自动选择中文字幕").FontSize(12).TextColor(playerText).Grow(1)
+			ui.Text(c, "优先自动选择中文字幕").FontSize(12.5).TextColor(playerText).Grow(1)
 			if ui.Switch(c, &sp.PreferChinese).Label("优先中文字幕").Changed() {
 				a.applySubtitlePreferences(p)
 				a.savePreferences()
@@ -1586,7 +1602,7 @@ func (a *app) subtitleWorkbenchRight(c *ui.Context, p mediaPlayer) {
 	workbenchCard(c, func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "时间偏移").FontSize(11).Bold().TextColor(ui.RGBA(248, 249, 255, 0.50)).Grow(1)
-			ui.Text(c, "[ / ] 微调").FontSize(10.5).TextColor(ui.RGBA(248, 249, 255, 0.42))
+			ui.Text(c, "[ / ] 微调").FontSize(11).TextColor(ui.RGBA(248, 249, 255, 0.42))
 		})
 		ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
 			for _, step := range []struct {
@@ -1603,9 +1619,9 @@ func (a *app) subtitleWorkbenchRight(c *ui.Context, p mediaPlayer) {
 			}
 			offColor := playerMutedText
 			if a.playerExtra.subDelay != 0 {
-				offColor = ui.RGB(255, 176, 156)
+				offColor = pal.accentLightText
 			}
-			ui.Text(c, formatSubtitleDelay(a.playerExtra.subDelay)).FontSize(11.5).FontFeatures("tnum").
+			ui.Text(c, formatSubtitleDelay(a.playerExtra.subDelay)).FontSize(11).FontFeatures("tnum").
 				TextColor(offColor).TextAlign(ui.Center).Grow(1).SingleLine().ContentTransition(ctNumeric)
 			for _, step := range []struct {
 				label string

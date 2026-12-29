@@ -149,7 +149,7 @@ func (a *app) panCredentialsSection(c *ui.Context) {
 		// Section header directly on canvas.
 		ui.Row(c).FillWidth().Wrap().Gap(10).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 			ui.Row(c).Wrap().Gap(9).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "网盘原画授权").FontSize(15).Bold().SingleLine()
+				ui.Text(c, "网盘原画授权").FontSize(14).Bold().SingleLine()
 				var sub string
 				switch {
 				case signedCount > 0:
@@ -159,7 +159,7 @@ func (a *app) panCredentialsSection(c *ui.Context) {
 				default:
 					sub = "未登录 · 播放网盘影片时自动按需授权，凭证仅存本机"
 				}
-				ui.Text(c, sub).FontSize(12).FontFeatures("tnum").TextColor(p.textFaint)
+				ui.Text(c, sub).FontSize(12.5).FontFeatures("tnum").TextColor(p.textFaint)
 			})
 			ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 				if expanded && len(cleanProviders) > 0 {
@@ -167,7 +167,7 @@ func (a *app) panCredentialsSection(c *ui.Context) {
 					scope := fmt.Sprintf("将清空 %s 中的「%s」目录（夸克/UC 会同时清理回收站），不影响其他目录",
 						strings.Join(cleanProviders, "、"), tempDir)
 					if a.running(jobPan) {
-						glassButton(c, "清理中…").Padding(4, 10).FontSize(11.5).Tooltip(scope).Disabled(true)
+						glassButton(c, "清理中…").Padding(4, 10).FontSize(11).Tooltip(scope).Disabled(true)
 					} else if a.armedDangerButtonStyled(c, "pan-cleanup-temp", "清理临时文件", "确认清理？", scope, 4, 10, 11.5) {
 						a.cleanupPanTempFiles()
 					}
@@ -178,7 +178,7 @@ func (a *app) panCredentialsSection(c *ui.Context) {
 					toggleText = "收起"
 					toggleLabel = "收起网盘原画授权"
 				}
-				toggle := ui.ButtonBase(c.Key("pan-toggle-collapse")).Padding(4, 8).Radius(7).Cursor(ui.CursorPointer).Label(toggleLabel)
+				toggle := ui.ButtonBase(c.Key("pan-toggle-collapse")).Padding(4, 8).Radius(6).Cursor(ui.CursorPointer).Label(toggleLabel)
 				tFg := p.textMuted
 				if toggle.Hovered() {
 					tFg = p.text
@@ -186,7 +186,7 @@ func (a *app) panCredentialsSection(c *ui.Context) {
 				}
 				applyPressPose(toggle)
 				toggle.Children(func() {
-					ui.Text(c, toggleText).FontSize(12).TextColor(tFg).SingleLine().PassThrough()
+					ui.Text(c, toggleText).FontSize(12.5).TextColor(tFg).SingleLine().PassThrough()
 				})
 				if toggle.Clicked() {
 					if hasRelevant {
@@ -219,21 +219,21 @@ func (a *app) panCredentialsSection(c *ui.Context) {
 						signedIn := creds.Has(provider)
 						card := ui.Row(c).Key("pan-card-"+string(provider)).Grow(1).MinWidth(0).Height(50).
 							Padding(0, 13).Gap(8).AlignItems(ui.Center)
-						applyInteractiveSurface(card, p, 11, card.Hovered()).Children(func() {
+						applyInteractiveSurface(card, p, 9, card.Hovered()).Children(func() {
 							dotColor := p.textFaint
 							if signedIn {
 								dotColor = p.success
 							}
 							animDot := card.AnimateColor("pan-dot", dotColor, animColor)
-							ui.Box(c).Size(7, 7).Radius(4).Background(animDot).PassThrough()
-							ui.Text(c, provider.Label()).FontSize(13).Bold().SingleLine().Grow(1).MinWidth(0)
+							ui.Box(c).Size(7, 7).Radius(6).Background(animDot).PassThrough()
+							ui.Text(c, provider.Label()).FontSize(12.5).Bold().SingleLine().Grow(1).MinWidth(0)
 							if signedIn {
-								ui.Text(c, creds.Masked(provider)).FontSize(11.5).TextColor(p.successText).SingleLine().ContentTransition(ctReplace)
+								ui.Text(c, creds.Masked(provider)).FontSize(11).TextColor(p.successText).SingleLine().ContentTransition(ctReplace)
 								if a.armedDangerButtonCompact(c, "pan-logout-"+string(provider), "退出", "确认退出？") {
 									a.logoutPanProvider(provider)
 								}
 							} else {
-								if primaryButton(c, "登录").Padding(4, 11).FontSize(12).Label("登录 " + provider.Label()).Clicked() {
+								if primaryButton(c, "登录").Padding(4, 11).FontSize(12.5).Label("登录 " + provider.Label()).Clicked() {
 									a.beginPanWebLogin(provider, nil)
 								}
 							}
@@ -275,8 +275,8 @@ func (a *app) panAuthPromptDialog(c *ui.Context) {
 	pal := paletteFor(c)
 	keyedDialog(c, "dlg-pan-auth", &a.panUI.promptOpen, func(backdrop, panel ui.Element) {
 		p := a.panUI.promptProvider
-		backdrop.Background(pal.dialogScrim).Transition(transDialogScrim)
-		panel.Width(520).MaxWidth(520).Padding(26).Gap(14).Radius(26).TextColor(pal.text)
+		backdrop.Background(pal.scrim).Transition(transDialogScrim)
+		panel.Width(520).MaxWidth(520).Padding(26).Gap(14).Radius(14).TextColor(pal.text)
 		applyPane(panel, pal, pal.dialogMat)
 		applyDialogPanelPose(c, panel)
 		ui.Text(c, "需要登录"+p.Label()).FontSize(dialogTitleFontSize).Bold()

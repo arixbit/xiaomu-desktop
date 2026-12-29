@@ -737,7 +737,7 @@ func (a *app) sourcesMediaTab(c *ui.Context) {
 	ui.Scroll(c).Key("sources-scroll-media").Grow(1).FillWidth().MinHeight(0).Padding(4, scrollGutter, 24, 0).Gap(14).ScrollbarStyle(appScrollbar).Children(func() {
 		ui.Row(c).FillWidth().Wrap().Gap(10).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 			ui.Row(c).Wrap().Gap(9).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "我的服务器").FontSize(15).Bold()
+				ui.Text(c, "我的服务器").FontSize(14).Bold()
 				ui.Text(c, "支持 Emby / Jellyfin、SMB、OpenList 与 WebDAV · 地址和登录信息仅保存在本机").
 					FontSize(12).TextColor(p.textFaint)
 			})
@@ -749,8 +749,8 @@ func (a *app) sourcesMediaTab(c *ui.Context) {
 
 		if total == 0 {
 			emptyBox := ui.Column(c).FillWidth().Padding(36, 20).Gap(10).Center()
-			applyInteractiveSurface(emptyBox, p, 12, false).Children(func() {
-				ui.Text(c, "还没有服务器").FontSize(15.5).Bold()
+			applyInteractiveSurface(emptyBox, p, 14, false).Children(func() {
+				ui.Text(c, "还没有服务器").FontSize(14).Bold()
 				ui.Text(c, "连接你自己的 Emby / Jellyfin、局域网 SMB、OpenList 或 WebDAV 媒体目录。").
 					FontSize(12.5).TextColor(p.textMuted)
 				if primaryButton(c, "添加服务器").Label("空态添加服务器").Clicked() {
@@ -787,9 +787,9 @@ func (a *app) mediaServerRow(c *ui.Context, srv savedMediaServer) {
 			if srv.Username != "" {
 				meta += " · " + srv.Username
 			}
-			ui.Text(c, meta).FontSize(12).TextColor(p.textMuted).SingleLine()
+			ui.Text(c, meta).FontSize(12.5).TextColor(p.textMuted).SingleLine()
 			if srv.BaseURL != "" {
-				ui.Text(c, srv.BaseURL).FontSize(11.5).TextColor(p.textFaint).SingleLine().Selectable()
+				ui.Text(c, srv.BaseURL).FontSize(11).TextColor(p.textFaint).SingleLine().Selectable()
 			}
 		})
 		if glassButton(c, "进入").Label("进入 " + srv.Name).Clicked() {
@@ -812,8 +812,8 @@ func (a *app) mediaServerDialog(c *ui.Context) {
 	p := paletteFor(c)
 	_, winH := c.Size()
 	keyedDialog(c, "dlg-media-server", &m.addOpen, func(backdrop, panel ui.Element) {
-		backdrop.Background(p.dialogScrim).Transition(transDialogScrim)
-		panel.Width(520).MaxWidth(520).MaxHeight(max(float32(280), winH-32)).Padding(24).Gap(12).Radius(26).TextColor(p.text)
+		backdrop.Background(p.scrim).Transition(transDialogScrim)
+		panel.Width(520).MaxWidth(520).MaxHeight(max(float32(280), winH-32)).Padding(24).Gap(12).Radius(14).TextColor(p.text)
 		applyPane(panel, p, p.dialogMat)
 		applyDialogPanelPose(c, panel)
 		title := "添加服务器"
@@ -829,12 +829,12 @@ func (a *app) mediaServerDialog(c *ui.Context) {
 				title = "重新登录"
 			}
 		}
-		ui.Text(c, title).FontSize(24).Bold()
+		ui.Text(c, title).FontSize(22).Bold()
 		if m.replaceID == "" {
 			kinds := []string{"", addKindSMB, addKindOpenList, addKindWebDAV}
 			kind := max(0, slices.Index(kinds, m.addKind))
 			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "类型").FontSize(13).TextColor(p.textMuted)
+				ui.Text(c, "类型").FontSize(12.5).TextColor(p.textMuted)
 				if slidingSegmented(c, "server-kind", &kind, "Emby / Jellyfin", "SMB", "OpenList", "WebDAV").
 					Grow(1).Height(40).Label("服务器类型").Changed() {
 					a.cancelJob(jobMediaConnect)
@@ -884,8 +884,8 @@ func (a *app) mediaServerDialog(c *ui.Context) {
 						return ui.TextInput(c, &m.addDomain).Placeholder("例如 CORP")
 					})
 				})
-				ui.Text(c, `公司 Windows 账号若写作 CORP\alice，登录域填 CORP。Mac 本地账号留空。`).FontSize(12).TextColor(p.textMuted)
-				ui.Text(c, "密码仅保存在本机，用于重新连接。").FontSize(12).TextColor(p.textMuted)
+				ui.Text(c, `公司 Windows 账号若写作 CORP\alice，登录域填 CORP。Mac 本地账号留空。`).FontSize(12.5).TextColor(p.textMuted)
+				ui.Text(c, "密码仅保存在本机，用于重新连接。").FontSize(12.5).TextColor(p.textMuted)
 			})
 		} else if fileServer {
 			placeholder := "https://openlist.example.com"
@@ -902,9 +902,9 @@ func (a *app) mediaServerDialog(c *ui.Context) {
 				a.submitFileServer()
 			}
 			if m.addKind == addKindWebDAV {
-				ui.Text(c, "连接 OpenList 的 WebDAV 时，地址通常以 /dav 结尾。").FontSize(12).TextColor(p.textMuted)
+				ui.Text(c, "连接 OpenList 的 WebDAV 时，地址通常以 /dav 结尾。").FontSize(12.5).TextColor(p.textMuted)
 			}
-			ui.Text(c, "密码仅保存在本机，用于重新连接。").FontSize(12).TextColor(p.textMuted)
+			ui.Text(c, "密码仅保存在本机，用于重新连接。").FontSize(12.5).TextColor(p.textMuted)
 		} else {
 			ui.Text(c, "填写你自己的 Emby 或 Jellyfin 地址。密码只用于这次登录，不会写入磁盘；保存的是服务器返回的访问令牌。").
 				TextColor(p.textMuted)
@@ -919,7 +919,7 @@ func (a *app) mediaServerDialog(c *ui.Context) {
 			}
 		}
 		if m.addErr != "" {
-			ui.Text(c.Key("media-add-err"), m.addErr).FontSize(13).TextColor(p.warning).Transition(transInlineBanner)
+			ui.Text(c.Key("media-add-err"), m.addErr).FontSize(12.5).TextColor(p.warning).Transition(transInlineBanner)
 		}
 		ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
 			if glassButton(c, "取消").Clicked() {
@@ -1042,7 +1042,7 @@ func (a *app) mediaLibraryView(c *ui.Context) {
 		}
 		if m.err != "" && !loading {
 			ui.Row(c.Key("media-page-error")).FillWidth().Gap(10).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				ui.Text(c, m.err).FontSize(13).TextColor(p.textMuted).SingleLine()
+				ui.Text(c, m.err).FontSize(12.5).TextColor(p.textMuted).SingleLine()
 				if glassButton(c, "重试").Padding(5, 12).Clicked() {
 					a.readMediaPage()
 				}

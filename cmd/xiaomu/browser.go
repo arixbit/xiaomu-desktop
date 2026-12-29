@@ -648,13 +648,13 @@ func underlineTab(c *ui.Context, group, key, label string, selected bool) ui.Ele
 	fg := btn.AnimateColor("utab-fg", fgTarget, animColor)
 	btn.Children(func() {
 		ui.Column(c).Gap(6).AlignItems(ui.Center).PassThrough().Children(func() {
-			t := ui.Text(c, label).FontSize(13).TextColor(fg).SingleLine().PassThrough()
+			t := ui.Text(c, label).FontSize(12.5).TextColor(fg).SingleLine().PassThrough()
 			if selected {
 				t.Bold()
 			}
 			ui.Box(c).FillWidth().Height(2.5).PassThrough().Children(func() {
 				if selected {
-					ui.Box(c.Key("utab-bar-" + group + "-" + key)).Fill().Radius(1.5).Background(p.accent).
+					ui.Box(c.Key("utab-bar-" + group + "-" + key)).Fill().Radius(6).Background(p.accent).
 						Transition(transMatchIndicator(tabUnderlineMatch{group: group}, false)).PassThrough()
 				}
 			})
@@ -666,15 +666,15 @@ func underlineTab(c *ui.Context, group, key, label string, selected bool) ui.Ele
 // specMicroBadge renders a crisp player-HUD-style 5px hairline metadata badge (e.g. 网盘).
 func specMicroBadge(c *ui.Context, label string, accent bool) {
 	p := paletteFor(c)
-	bg := ui.RGBA(255, 255, 255, 0.05)
-	border := ui.RGBA(255, 255, 255, 0.22)
+	bg := p.fill
+	border := p.lineStrong
 	fg := ui.RGBA(236, 240, 248, 0.90)
 	if accent {
 		bg = p.accentSoft
 		border = p.accentBorder
 		fg = p.accentLightText
 	}
-	ui.Text(c, label).Padding(2, 6).Radius(5).FontSize(10.5).Bold().
+	ui.Text(c, label).Padding(2, 6).Radius(6).FontSize(11).Bold().
 		Background(bg).Border(1, border).TextColor(fg).SingleLine().PassThrough()
 }
 
@@ -740,13 +740,13 @@ func sourceStatusChip(c *ui.Context, key, name string, isPan bool, latencyText s
 	animName := animateButtonChrome(btn, "src-chip", bg, border, nameColor)
 	animDot := btn.AnimateColor("src-chip-dot", dot, animColor)
 	btn.Children(func() {
-		ui.Box(c).Size(6, 6).Radius(3).Background(animDot).PassThrough()
-		nt := ui.Text(c, name).FontSize(12).TextColor(animName).SingleLine().PassThrough()
+		ui.Box(c).Size(6, 6).Radius(6).Background(animDot).PassThrough()
+		nt := ui.Text(c, name).FontSize(12.5).TextColor(animName).SingleLine().PassThrough()
 		if boldName {
 			nt.Bold()
 		}
 		if isPan {
-			ui.Text(c, "网盘").FontSize(9.5).Bold().TextColor(p.accentLightText).SingleLine().PassThrough()
+			ui.Text(c, "网盘").FontSize(11).Bold().TextColor(p.accentLightText).SingleLine().PassThrough()
 		}
 		if latencyText != "" {
 			lc := p.textMuted
@@ -879,9 +879,9 @@ func (a *app) welcomeView(c *ui.Context) {
 	p := paletteFor(c)
 	winW, winH := c.Size()
 	compact := winW < sidebarCompactAt || winH < 540
-	padding, gap, titleSize := float32(23), float32(12), float32(28)
+	padding, gap, titleSize := float32(23), float32(12), float32(22)
 	if compact {
-		padding, gap, titleSize = 15, 8, 23
+		padding, gap, titleSize = 15, 8, 22
 	}
 
 	zone := ui.Box(c.Key("welcome-drop")).Fill()
@@ -896,7 +896,7 @@ func (a *app) welcomeView(c *ui.Context) {
 			box.Children(func() {
 				ui.Column(c).Gap(3).FillWidth().Children(func() {
 					ui.Text(c, "开始播放").FontSize(titleSize).Bold()
-					ui.Text(c, "本地视频、视频链接和媒体服务器都无需导入片源。").FontSize(13).TextColor(p.textMuted)
+					ui.Text(c, "本地视频、视频链接和媒体服务器都无需导入片源。").FontSize(12.5).TextColor(p.textMuted)
 				})
 				ui.Column(c).FillWidth().Gap(5).Children(func() {
 					if welcomeAction(c, p, navIconFile, "打开本地视频", "选择文件，或拖入视频", compact, true).Clicked() {
@@ -916,7 +916,7 @@ func (a *app) welcomeView(c *ui.Context) {
 		})
 		if dragging {
 			ui.Column(c).Absolute().Top(6).Right(6).Bottom(6).Left(6).Center().Gap(10).
-				Radius(16).Background(p.dialogScrim).Border(2, p.accentBorder).PassThrough().Children(func() {
+				Radius(16).Background(p.scrim).Border(2, p.accentBorder).PassThrough().Children(func() {
 				ui.Icon(c, navIconFile).Size(28, 28).TextColor(p.accentLightText).PassThrough()
 				ui.Text(c, "松开以打开本地视频").FontSize(22).Bold().TextColor(p.text).PassThrough()
 			})
@@ -930,14 +930,14 @@ func welcomeAction(c *ui.Context, p appPalette, icon *ui.SVG, title, detail stri
 		height = 49
 	}
 	btn := ui.ButtonBase(c.Key("welcome-"+title)).FillWidth().MinHeight(height).Padding(5, 10).Gap(10).
-		Justify(ui.Start).Radius(10).Cursor(ui.CursorPointer).Label(title).Description(detail).
+		Justify(ui.Start).Radius(9).Cursor(ui.CursorPointer).Label(title).Description(detail).
 		FocusRingColor(p.accent).FocusRingOffset(0)
 	bg, border, iconBg, iconFg := p.surfaceSubtle, ui.Transparent, p.controlBg, p.textMuted
 	if btn.Hovered() {
 		bg, border = p.surfaceHover, p.borderControl
 	}
 	if primary {
-		bg, border, iconBg, iconFg = p.accentSoft, p.accentBorder, p.accentBorder, p.accentText
+		bg, border, iconBg, iconFg = p.accentSoft, p.accentBorder, p.accentBorder, p.accentLightText
 		if btn.Hovered() {
 			border = p.accentHover
 		}
@@ -946,16 +946,16 @@ func welcomeAction(c *ui.Context, p appPalette, icon *ui.SVG, title, detail stri
 		Border(1, btn.AnimateColor("welcome-border", border, animColor))
 	applyPressPose(btn)
 	btn.Children(func() {
-		ui.Column(c).Size(32, 32).Shrink(0).Center().Radius(8).Background(iconBg).PassThrough().Children(func() {
+		ui.Column(c).Size(32, 32).Shrink(0).Center().Radius(9).Background(iconBg).PassThrough().Children(func() {
 			ui.Icon(c, icon).Size(17, 17).TextColor(iconFg).PassThrough()
 		})
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).PassThrough().Children(func() {
-			ui.Text(c, title).FontSize(15).Bold().TextColor(p.text).PassThrough()
-			ui.Text(c, detail).FontSize(12).TextColor(p.textMuted).PassThrough()
+			ui.Text(c, title).FontSize(14).Bold().TextColor(p.text).PassThrough()
+			ui.Text(c, detail).FontSize(12.5).TextColor(p.textMuted).PassThrough()
 		})
 		if primary && !compact {
 			ui.Text(c, openFileShortcutHint()).FontSize(11).TextColor(p.accentLightText).
-				Padding(2, 5).Radius(4).Border(1, p.accentBorder).SingleLine().PassThrough()
+				Padding(2, 5).Radius(6).Border(1, p.accentBorder).SingleLine().PassThrough()
 		}
 		ui.Icon(c, iconChevronRight).Size(15, 15).TextColor(p.textMuted).PassThrough()
 	})
@@ -976,8 +976,8 @@ func (a *app) importDialog(c *ui.Context) {
 	p := paletteFor(c)
 	_, winH := c.Size()
 	keyedDialog(c, "dlg-import", &b.importOpen, func(backdrop, panel ui.Element) {
-		backdrop.Background(p.dialogScrim).Transition(transDialogScrim)
-		panel.Width(520).MaxWidth(520).MaxHeight(max(float32(260), winH-32)).Padding(24).Gap(12).Radius(26).TextColor(p.text)
+		backdrop.Background(p.scrim).Transition(transDialogScrim)
+		panel.Width(520).MaxWidth(520).MaxHeight(max(float32(260), winH-32)).Padding(24).Gap(12).Radius(14).TextColor(p.text)
 		applyPane(panel, p, p.dialogMat)
 		applyDialogPanelPose(c, panel)
 		title := "添加片源"
@@ -1009,7 +1009,7 @@ func (a *app) importDialog(c *ui.Context) {
 				})
 			})
 			if b.importErr != "" {
-				ui.Text(c.Key("import-err"), b.importErr).FontSize(13).TextColor(p.warning).Transition(transInlineBanner)
+				ui.Text(c.Key("import-err"), b.importErr).FontSize(12.5).TextColor(p.warning).Transition(transInlineBanner)
 			}
 		})
 		ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
@@ -1059,7 +1059,7 @@ func drawVideoCard(
 	poster ui.ImageSource,
 ) ui.Element {
 	p := paletteFor(c)
-	card.Fill().Radius(11).Clip().Background(p.cardPlaceholder).Border(1, p.border).Cursor(ui.CursorPointer)
+	card.Fill().Radius(9).Clip().Background(p.cardPlaceholder).Border(1, p.border).Cursor(ui.CursorPointer)
 	card.Children(func() {
 		applyPosterImage(c, card, poster)
 		if badge != "" {
@@ -1081,7 +1081,7 @@ func drawVideoCard(
 		}
 		ui.Column(c).Absolute().Left(0).Right(0).Bottom(0).Padding(28, 10, 10, 10).Gap(3).
 			Gradient(ui.RGBA(10, 12, 20, 0), ui.RGBA(10, 12, 20, 0.93), 180).PassThrough().Children(func() {
-			ui.Text(c, videoTitle(video)).FontSize(13).Bold().TextColor(p.text).SingleLine().PassThrough()
+			ui.Text(c, videoTitle(video)).FontSize(12.5).Bold().TextColor(p.text).SingleLine().PassThrough()
 			if meta := videoMeta(video.Year, video.Type, video.Remarks); meta != "" {
 				ui.Text(c, meta).FontSize(11).TextColor(p.textMuted).SingleLine().PassThrough()
 			}

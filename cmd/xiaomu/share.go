@@ -154,13 +154,13 @@ func (a *app) shareButton(c *ui.Context) {
 	fg := p.text
 	if btn.Hovered() {
 		bg = p.controlHover
-		border = ui.RGBA(255, 255, 255, 0.20)
+		border = p.lineStrong
 	}
 	animFg := animateButtonChrome(btn, "share-btn", bg, border, fg)
 	applyPressPose(btn)
 	btn.Children(func() {
 		ui.Icon(c, iconShare).Size(15, 15).TextColor(animFg).PassThrough()
-		ui.Text(c, "分享").FontSize(13).TextColor(animFg).SingleLine().PassThrough()
+		ui.Text(c, "分享").FontSize(12.5).TextColor(animFg).SingleLine().PassThrough()
 	})
 	if btn.Clicked() {
 		a.openShareDialog()
@@ -472,6 +472,7 @@ func buildShareCard(title, episode string, posterImg image.Image) (*image.RGBA, 
 // The outer frame fills the full rectangular canvas with solid dark ink so the
 // exported PNG never shows white or matted corners on dark chat backgrounds.
 func renderShareCardView(c *ui.Context, spec shareCardSpec) {
+	pal := paletteFor(c)
 	posterH := spec.posterH
 	if posterH <= 0 {
 		posterH = sharePosterDefaultH
@@ -498,9 +499,9 @@ func renderShareCardView(c *ui.Context, spec shareCardSpec) {
 			// Poster frame adapts its height to the poster's natural aspect ratio
 			// (clamped to [182, 576] DIP) so 16:9, 3:4, 2:3, and 9:16 posters
 			// render without clipping titles or edges.
-			posterShell := ui.Box(c).Size(sharePosterWidth, float32(posterH)).Shrink(0).Radius(12).Clip().
+			posterShell := ui.Box(c).Size(sharePosterWidth, float32(posterH)).Shrink(0).Radius(14).Clip().
 				Background(ui.RGB(27, 28, 34)).
-				Border(1, ui.RGBA(255, 255, 255, 0.10)).
+				Border(1, pal.line).
 				Shadow(0, 14, 34, 0, ui.RGBA(0, 0, 0, 0.55))
 			posterShell.Children(func() {
 				if spec.poster != nil {
@@ -513,12 +514,12 @@ func renderShareCardView(c *ui.Context, spec shareCardSpec) {
 			// Optional watching progress row for multi-episode series.
 			if spec.episode != "" {
 				ui.Row(c).FillWidth().Padding(14, 2, 0, 2).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Size(7, 7).Radius(3.5).Shrink(0).
+					ui.Box(c).Size(7, 7).Radius(6).Shrink(0).
 						Background(ui.RGB(255, 90, 64)).
 						Shadow(0, 0, 10, 0, ui.RGBA(255, 90, 64, 0.72))
 					ui.Row(c).Gap(5).AlignItems(ui.Center).Shrink(0).Children(func() {
-						ui.Text(c, "追到").FontSize(13).TextColor(ui.RGBA(243, 239, 231, 0.56)).SingleLine()
-						ui.Text(c, spec.episode).FontSize(13).Bold().TextColor(ui.RGB(243, 239, 231)).SingleLine()
+						ui.Text(c, "追到").FontSize(12.5).TextColor(ui.RGBA(243, 239, 231, 0.56)).SingleLine()
+						ui.Text(c, spec.episode).FontSize(12.5).Bold().TextColor(ui.RGB(243, 239, 231)).SingleLine()
 					})
 					ui.Box(c).Grow(1).Height(1).Margin(0, 0, 0, 6).LinearGradient(ui.LinearGradient{
 						Angle: 90,
@@ -551,17 +552,17 @@ func renderShareCardView(c *ui.Context, spec shareCardSpec) {
 			ui.Row(c).FillWidth().Padding(0, 2, 0, 2).Gap(14).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(5).Children(func() {
 					ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
-						ui.Box(c).Size(22, 22).Radius(5.5).Clip().Shrink(0).
+						ui.Box(c).Size(22, 22).Radius(6).Clip().Shrink(0).
 							Shadow(0, 2, 6, 0, ui.RGBA(0, 0, 0, 0.35)).
 							Children(func() {
 								ui.Image(c, sidebarLogo).Fill().Fit(ui.Contain)
 							})
-						ui.Text(c, "小幕").FontSize(15.5).Bold().TextColor(ui.RGB(243, 239, 231)).SingleLine()
-						ui.Text(c, "·").FontSize(12).TextColor(ui.RGBA(243, 239, 231, 0.26)).SingleLine()
-						ui.Text(c, shareBrandRole).FontSize(11.5).TextColor(ui.RGBA(243, 239, 231, 0.54)).SingleLine()
+						ui.Text(c, "小幕").FontSize(14).Bold().TextColor(ui.RGB(243, 239, 231)).SingleLine()
+						ui.Text(c, "·").FontSize(12.5).TextColor(ui.RGBA(243, 239, 231, 0.26)).SingleLine()
+						ui.Text(c, shareBrandRole).FontSize(11).TextColor(ui.RGBA(243, 239, 231, 0.54)).SingleLine()
 					})
-					ui.Text(c, shareSlogan).FontSize(12.2).TextColor(ui.RGBA(243, 239, 231, 0.86)).SingleLine().Margin(3, 0, 0, 0)
-					ui.Text(c, shareSubline).FontSize(10.5).TextColor(ui.RGBA(243, 239, 231, 0.44)).SingleLine()
+					ui.Text(c, shareSlogan).FontSize(12.5).TextColor(ui.RGBA(243, 239, 231, 0.86)).SingleLine().Margin(3, 0, 0, 0)
+					ui.Text(c, shareSubline).FontSize(11).TextColor(ui.RGBA(243, 239, 231, 0.44)).SingleLine()
 				})
 
 				ui.Column(c).AlignItems(ui.Center).Gap(5).Shrink(0).Children(func() {
@@ -573,7 +574,7 @@ func renderShareCardView(c *ui.Context, spec shareCardSpec) {
 								ui.Image(c, spec.qr).Fill().Fit(ui.Contain)
 							}
 						})
-					ui.Text(c, shareQRHint).FontSize(9.5).TextColor(ui.RGBA(243, 239, 231, 0.48)).SingleLine()
+					ui.Text(c, shareQRHint).FontSize(11).TextColor(ui.RGBA(243, 239, 231, 0.48)).SingleLine()
 				})
 			})
 		})
@@ -591,11 +592,11 @@ func renderShareFallbackPoster(c *ui.Context, title string, dominant color.RGBA)
 		},
 	}).Children(func() {
 		ui.Column(c).Fill().Padding(32).Gap(18).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			ui.Box(c).Size(52, 52).Radius(13).Clip().Opacity(0.88).Children(func() {
+			ui.Box(c).Size(52, 52).Radius(14).Clip().Opacity(0.88).Children(func() {
 				ui.Image(c, sidebarLogo).Fill().Fit(ui.Contain)
 			})
 			if title != "" {
-				ui.Text(c, title).FontSize(26).Bold().TextColor(ui.RGB(243, 239, 231)).TextAlign(ui.Center)
+				ui.Text(c, title).FontSize(22).Bold().TextColor(ui.RGB(243, 239, 231)).TextAlign(ui.Center)
 			}
 		})
 	})
@@ -607,15 +608,15 @@ func (a *app) shareDialog(c *ui.Context) {
 	_, winH := c.Size()
 
 	keyedDialog(c, "dlg-share-card", &s.open, func(backdrop, panel ui.Element) {
-		backdrop.Background(p.dialogScrim).Transition(transDialogScrim)
+		backdrop.Background(p.scrim).Transition(transDialogScrim)
 		maxPanelH := max(float32(360), winH-36)
-		panel.Width(420).MaxHeight(maxPanelH).Padding(20).Gap(14).Radius(22).TextColor(p.text)
+		panel.Width(420).MaxHeight(maxPanelH).Padding(20).Gap(14).Radius(14).TextColor(p.text)
 		applyPane(panel, p, p.dialogMat)
 		applyDialogPanelPose(c, panel)
 
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 			ui.Text(c, "分享卡片").FontSize(dialogTitleFontSize).Bold().Grow(1)
-			closeBtn := ui.ButtonBase(c.Key("share-close")).Size(28, 28).Radius(8).
+			closeBtn := ui.ButtonBase(c.Key("share-close")).Size(28, 28).Radius(9).
 				AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Label("关闭").Tooltip("关闭")
 			bg := ui.Transparent
 			fg := p.textMuted
@@ -652,9 +653,9 @@ func (a *app) shareDialog(c *ui.Context) {
 
 		busy := a.running(jobShareCard)
 		ui.Box(c).FillWidth().AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			frame := ui.Box(c).Size(prevW, prevH).Radius(16).Clip().
+			frame := ui.Box(c).Size(prevW, prevH).Radius(14).Clip().
 				Background(ui.RGB(18, 18, 22)).
-				Border(1, ui.RGBA(255, 255, 255, 0.10)).
+				Border(1, p.line).
 				Shadow(0, 14, 34, 0, ui.RGBA(0, 0, 0, 0.48))
 			frame.Children(func() {
 				if s.preview != nil {
@@ -673,9 +674,9 @@ func (a *app) shareDialog(c *ui.Context) {
 		})
 
 		if s.err != "" {
-			ui.Text(c, s.err).FontSize(12).TextColor(p.warning)
+			ui.Text(c, s.err).FontSize(12.5).TextColor(p.warning)
 		} else if s.notice != "" {
-			ui.Text(c, s.notice).FontSize(12).TextColor(p.textMuted)
+			ui.Text(c, s.notice).FontSize(12.5).TextColor(p.textMuted)
 		}
 
 		ready := len(s.png) > 0 && !busy

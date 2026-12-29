@@ -112,12 +112,12 @@ func (a *app) homeContinueWatchingSection(c *ui.Context, entries []historyEntry)
 
 	ui.Column(c).Key("home-cw-section").FillWidth().Gap(8).Children(func() {
 		ui.Row(c).FillWidth().Height(28).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "继续观看").FontSize(15).Bold().TextColor(p.text).SingleLine().Shrink(0)
+			ui.Text(c, "继续观看").FontSize(14).Bold().TextColor(p.text).SingleLine().Shrink(0)
 			if len(entries) > 1 {
-				switcher := ui.Row(c).Key("cw-switcher").Height(24).Padding(0, 4).Gap(2).Radius(12).
+				switcher := ui.Row(c).Key("cw-switcher").Height(24).Padding(0, 4).Gap(2).Radius(14).
 					Background(p.surface).Border(1, p.border).AlignItems(ui.Center).Shrink(0)
 				switcher.Children(func() {
-					prevBtn := ui.ButtonBase(c.Key("cw-prev")).Size(20, 20).Radius(10).Center().
+					prevBtn := ui.ButtonBase(c.Key("cw-prev")).Size(20, 20).Radius(9).Center().
 						Cursor(ui.CursorPointer).Label("上一部继续观看").Tooltip("上一部")
 					prevBg, prevFg := ui.Transparent, p.textMuted
 					if prevBtn.Hovered() {
@@ -138,7 +138,7 @@ func (a *app) homeContinueWatchingSection(c *ui.Context, entries []historyEntry)
 						FontSize(11.5).TextColor(p.textMuted).FontFeatures("tnum").
 						Padding(0, 3).SingleLine().ContentTransition(ctNumericDir(a.homeResumeDir < 0))
 
-					nextBtn := ui.ButtonBase(c.Key("cw-next")).Size(20, 20).Radius(10).Center().
+					nextBtn := ui.ButtonBase(c.Key("cw-next")).Size(20, 20).Radius(9).Center().
 						Cursor(ui.CursorPointer).Label("下一部继续观看").Tooltip("下一部")
 					nextBg, nextFg := ui.Transparent, p.textMuted
 					if nextBtn.Hovered() {
@@ -166,7 +166,7 @@ func (a *app) homeContinueWatchingSection(c *ui.Context, entries []historyEntry)
 			animHistFg := histLink.AnimateColor("cw-hist-fg", histFg, animColor)
 			applyPressPose(histLink)
 			histLink.Children(func() {
-				ui.Text(c, "播放历史 ›").FontSize(12).TextColor(animHistFg).SingleLine().PassThrough()
+				ui.Text(c, "播放历史 ›").FontSize(12.5).TextColor(animHistFg).SingleLine().PassThrough()
 			})
 			if histLink.Clicked() {
 				a.switchTab(routeHistory)
@@ -181,7 +181,7 @@ func (a *app) homeContinueWatchingSection(c *ui.Context, entries []historyEntry)
 		}
 		cardHost.Children(func() {
 			card := ui.Box(c).Key("continue-" + e.dedupKey()).FillWidth().MinHeight(192).Clip().Transition(cwTrans)
-			applySurface(card, p, 13).Children(func() {
+			applySurface(card, p, 14).Children(func() {
 				if !p.reduceTransparency {
 					ambient := ui.Box(c.Key("cw-ambient")).Absolute().Fill().ZIndex(-1).PassThrough()
 					ambient.Children(func() {
@@ -197,7 +197,7 @@ func (a *app) homeContinueWatchingSection(c *ui.Context, entries []historyEntry)
 				}
 
 				ui.Row(c).FillWidth().Padding(14).Gap(16).AlignItems(ui.Center).Children(func() {
-					poster := ui.Box(c).Size(108, 162).Shrink(0).Radius(10).Clip().
+					poster := ui.Box(c).Size(108, 162).Shrink(0).Radius(9).Clip().
 						Background(p.cardPlaceholder).Border(1, p.border).
 						Cursor(ui.CursorPointer).Label("继续观看 " + e.Name).Disabled(!available)
 					poster.Children(func() {
@@ -209,7 +209,7 @@ func (a *app) homeContinueWatchingSection(c *ui.Context, entries []historyEntry)
 
 					ui.Column(c).Grow(1).MinWidth(0).Gap(7).Padding(0, 26, 0, 0).Children(func() {
 						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, e.Name).FontSize(18).Bold().TextColor(p.text).SingleLine()
+							ui.Text(c, e.Name).FontSize(17).Bold().TextColor(p.text).SingleLine()
 							if followed && a.followingHasNew(fav) {
 								ui.Text(c, "已追 · 有新集").Shrink(0).Padding(2, 8).Radius(6).
 									FontSize(10.5).Bold().Background(p.accentSoft).Border(1, p.accentBorder).
@@ -236,7 +236,7 @@ func (a *app) homeContinueWatchingSection(c *ui.Context, entries []historyEntry)
 						}
 
 						if checking {
-							ui.Text(c, "正在检查文件…").FontSize(12).TextColor(p.textFaint).SingleLine()
+							ui.Text(c, "正在检查文件…").FontSize(12.5).TextColor(p.textFaint).SingleLine()
 						} else if !available {
 							missingLabel := "片源已移除"
 							if e.isLocal() {
@@ -247,9 +247,9 @@ func (a *app) homeContinueWatchingSection(c *ui.Context, entries []historyEntry)
 									missingLabel = "其他账号的记录"
 								}
 							}
-							ui.Text(c, missingLabel).FontSize(12).TextColor(p.warning).SingleLine()
+							ui.Text(c, missingLabel).FontSize(12.5).TextColor(p.warning).SingleLine()
 						} else if sub := continueWatchingSubline(e, fav, followed); sub != "" {
-							ui.Text(c, sub).FontSize(11.5).TextColor(p.textFaint).SingleLine()
+							ui.Text(c, sub).FontSize(11).TextColor(p.textFaint).SingleLine()
 						}
 
 						ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Padding(2, 0, 0, 0).Children(func() {
@@ -259,8 +259,8 @@ func (a *app) homeContinueWatchingSection(c *ui.Context, entries []historyEntry)
 							}
 							resumeBtn := ui.ButtonBase(c.Key("cw-resume-"+e.dedupKey())).Height(36).Padding(0, 16).Gap(7).Radius(9).
 								AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("续播 " + e.Name).Disabled(!available)
-							bg := ui.RGBA(255, 255, 255, 0.14)
-							border := ui.RGBA(255, 255, 255, 0.20)
+							bg := p.fillSelected
+							border := p.lineStrong
 							fg := p.text
 							if p.reduceTransparency {
 								bg = ui.Hex("#2c3246")
@@ -275,7 +275,7 @@ func (a *app) homeContinueWatchingSection(c *ui.Context, entries []historyEntry)
 							applyPressPose(resumeBtn)
 							resumeBtn.Children(func() {
 								ui.Icon(c, iconPlay).Size(11, 11).TextColor(animFg).PassThrough()
-								ui.Text(c, ctaText).FontSize(13).Bold().TextColor(animFg).SingleLine().PassThrough()
+								ui.Text(c, ctaText).FontSize(12.5).Bold().TextColor(animFg).SingleLine().PassThrough()
 							})
 							if resumeBtn.Clicked() {
 								a.resume(e)
@@ -286,7 +286,7 @@ func (a *app) homeContinueWatchingSection(c *ui.Context, entries []historyEntry)
 								if !a.localPosterOnlineAvailable() {
 									hint = "填写 TMDB Token 后可搜索封面"
 								}
-								match := ghostButton(c.Key("cw-match-"+e.dedupKey()), "匹配封面").Height(36).Padding(0, 10).FontSize(13).
+								match := ghostButton(c.Key("cw-match-"+e.dedupKey()), "匹配封面").Height(36).Padding(0, 10).FontSize(12.5).
 									Label("匹配封面 " + e.Name).Tooltip(hint)
 								if match.Clicked() {
 									if !a.localPosterOnlineAvailable() {
@@ -298,7 +298,7 @@ func (a *app) homeContinueWatchingSection(c *ui.Context, entries []historyEntry)
 							}
 
 							if !e.isLocal() && !e.isMedia() && a.library.root != nil {
-								if ghostButton(c.Key("cw-detail-"+e.dedupKey()), "详情").Height(36).Padding(0, 14).FontSize(13).
+								if ghostButton(c.Key("cw-detail-"+e.dedupKey()), "详情").Height(36).Padding(0, 14).FontSize(12.5).
 									Label("继续观看详情 " + e.Name).Clicked() {
 									a.openHistoryDetail(e)
 								}
@@ -307,14 +307,14 @@ func (a *app) homeContinueWatchingSection(c *ui.Context, entries []historyEntry)
 
 						if len(entries) > 1 {
 							ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, "其他在看：").FontSize(11.5).TextColor(p.textFaint).SingleLine().Shrink(0)
+								ui.Text(c, "其他在看：").FontSize(11).TextColor(p.textFaint).SingleLine().Shrink(0)
 								shown := 0
 								for idx, other := range entries {
 									if idx == a.homeResumeIdx {
 										continue
 									}
 									if shown > 0 {
-										ui.Text(c, "·").FontSize(11.5).TextColor(p.textFaint).Shrink(0)
+										ui.Text(c, "·").FontSize(11).TextColor(p.textFaint).Shrink(0)
 									}
 									snippet := other.Name
 									if ep := strings.TrimSpace(other.Episode); ep != "" && len([]rune(ep)) <= 6 {
@@ -323,7 +323,7 @@ func (a *app) homeContinueWatchingSection(c *ui.Context, entries []historyEntry)
 										pct := int(max(0, min(other.Position/other.Duration, 1)) * 100)
 										snippet += fmt.Sprintf(" %d%%", pct)
 									}
-									pick := ui.ButtonBase(c.Key("cw-pick-"+other.dedupKey())).Padding(2, 4).Radius(5).
+									pick := ui.ButtonBase(c.Key("cw-pick-"+other.dedupKey())).Padding(2, 4).Radius(6).
 										Cursor(ui.CursorPointer).Label("切换继续观看 " + other.Name)
 									pickBg, pickFg := ui.Transparent, p.textMuted
 									if pick.Hovered() {
@@ -333,7 +333,7 @@ func (a *app) homeContinueWatchingSection(c *ui.Context, entries []historyEntry)
 									animPickFg := pick.AnimateColor("cw-pick-fg", pickFg, animColor)
 									applyPressPose(pick)
 									pick.Children(func() {
-										ui.Text(c, snippet).FontSize(11.5).TextColor(animPickFg).SingleLine().PassThrough()
+										ui.Text(c, snippet).FontSize(11).TextColor(animPickFg).SingleLine().PassThrough()
 									})
 									if pick.Clicked() {
 										if idx > a.homeResumeIdx {
@@ -354,7 +354,7 @@ func (a *app) homeContinueWatchingSection(c *ui.Context, entries []historyEntry)
 				})
 
 				dismissBtn := ui.ButtonBase(c.Key("dismiss-"+e.dedupKey())).
-					Absolute().Top(10).Right(10).ZIndex(1).Size(24, 24).Radius(12).Center().
+					Absolute().Top(10).Right(10).ZIndex(1).Size(24, 24).Radius(14).Center().
 					Cursor(ui.CursorPointer).
 					Label("从继续观看移除 " + e.Name).Tooltip("从继续观看隐藏")
 				dismissBg := ui.Transparent

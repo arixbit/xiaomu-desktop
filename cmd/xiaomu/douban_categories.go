@@ -390,13 +390,13 @@ func (a *app) loadMoreDoubanCategory() {
 
 func (a *app) renderDoubanFilterRow(c *ui.Context, p appPalette, typeTag, dimKey, rowLabel string, options []doubanFilterOption, selectedIndex int, onSelect func(int)) {
 	ui.Row(c.Key("douban-category-row-"+dimKey)).FillWidth().Padding(0, scrollGutter, 0, 0).Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, rowLabel).Width(32).Shrink(0).FontSize(12).TextColor(p.textFaint).SingleLine()
+		ui.Text(c, rowLabel).Width(32).Shrink(0).FontSize(12.5).TextColor(p.textFaint).SingleLine()
 		ui.ScrollHorizontal(c.Key("douban-category-" + dimKey + "-" + typeTag)).Label(rowLabel).Grow(1).MinWidth(0).Gap(6).Scrollbars(false).AlignItems(ui.Center).Children(func() {
 			for i, option := range options {
 				selected := i == selectedIndex
 				btn := ui.Button(c, option.label).
 					Key("douban-category-"+dimKey+"-"+typeTag+"-"+option.label).
-					Padding(4, 10).Radius(7).FontSize(12.5).Shrink(0).
+					Padding(4, 10).Radius(6).FontSize(12.5).Shrink(0).
 					Cursor(ui.CursorPointer).
 					Role(ui.RoleTab).AccessSelected(selected)
 				if option.value == "" && option.tag == "" {
@@ -404,7 +404,7 @@ func (a *app) renderDoubanFilterRow(c *ui.Context, p appPalette, typeTag, dimKey
 				}
 				bg, border, fg := ui.Transparent, ui.Transparent, p.textMuted
 				if selected {
-					bg, border, fg = p.accentSoft, p.accentBorder, p.accentText
+					bg, border, fg = p.accentSoft, p.accentBorder, p.accentLightText
 				} else if btn.Hovered() {
 					bg, border, fg = p.surfaceHover, p.borderControl, p.text
 				}
@@ -444,11 +444,11 @@ func (a *app) doubanCategoryView(c *ui.Context) {
 				}
 			})
 
-			refresh := ui.ButtonBase(c.Key("douban-category-refresh")).Size(30, 30).Shrink(0).Radius(8).Center().
+			refresh := ui.ButtonBase(c.Key("douban-category-refresh")).Size(30, 30).Shrink(0).Radius(9).Center().
 				Cursor(ui.CursorPointer).Label("刷新分类").Tooltip("刷新分类")
 			bg, border, fg := p.controlBg, p.borderControl, p.textMuted
 			if refresh.Hovered() {
-				bg, border, fg = p.controlHover, ui.RGBA(255, 255, 255, 0.20), p.text
+				bg, border, fg = p.controlHover, p.lineStrong, p.text
 			}
 			refresh.Background(refresh.AnimateColor("category-refresh-bg", bg, animColor)).
 				Border(1, refresh.AnimateColor("category-refresh-bd", border, animColor)).
@@ -479,7 +479,7 @@ func (a *app) doubanCategoryView(c *ui.Context) {
 
 		if b.message != "" && len(b.feed.Subjects) > 0 {
 			ui.Row(c.Key("douban-category-message")).FillWidth().Padding(0, scrollGutter, 0, 0).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, b.message).FontSize(13).Grow(1)
+				ui.Text(c, b.message).FontSize(12.5).Grow(1)
 				if glassButton(c, "重试").Disabled(b.loading || b.loadingMore).Clicked() {
 					if b.moreFailed && b.feed.HasMore {
 						a.loadMoreDoubanCategory()
@@ -528,7 +528,7 @@ func (a *app) doubanCategoryView(c *ui.Context) {
 					ui.Spacer(c)
 					loadingIndicator(c, 12, p.textMuted)
 					status := fmt.Sprintf("正在加载更多…（已显示 %d 条）", len(b.feed.Subjects))
-					ui.Text(c, status).FontSize(13).TextColor(p.textMuted).ContentTransition(ctNumeric)
+					ui.Text(c, status).FontSize(12.5).TextColor(p.textMuted).ContentTransition(ctNumeric)
 					ui.Spacer(c)
 				})
 			}

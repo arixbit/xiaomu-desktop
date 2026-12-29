@@ -375,10 +375,11 @@ func (a *app) renderChannelLogo(c *ui.Context, ch iptv.Channel, size float32) {
 }
 
 func (a *app) renderChannelEmblem(c *ui.Context, ch iptv.Channel, width, height, radius float32) {
+	pal := paletteFor(c)
 	tone := liveChannelTone(ch.Name)
 	box := ui.Box(c).Size(width, height).Radius(radius).Clip().Center().PassThrough()
 	if src := a.poster(c, ch.Logo); src != nil {
-		box.Background(ui.RGBA(255, 255, 255, 0.13)).Border(1, ui.RGBA(255, 255, 255, 0.16))
+		box.Background(pal.fillSelected).Border(1, pal.lineStrong)
 		box.Children(func() {
 			ui.Image(c, src).Fill().Fit(ui.Contain).Padding(3)
 		})
@@ -390,15 +391,15 @@ func (a *app) renderChannelEmblem(c *ui.Context, ch iptv.Channel, width, height,
 			{Color: liveToneColor(tone, 0.86), At: 0},
 			{Color: liveToneColor(tone, 0.34), At: 1},
 		},
-	}).Border(1, ui.RGBA(255, 255, 255, 0.18))
+	}).Border(1, pal.lineStrong)
 	box.Children(func() {
 		fontSize := float32(11)
 		if height >= 46 {
 			fontSize = 14
 		} else if height < 28 {
-			fontSize = 9.5
+			fontSize = 11
 		}
-		ui.Text(c, channelMonogram(ch.Name)).FontSize(fontSize).Bold().TextColor(ui.RGBA(255, 255, 255, 0.96)).SingleLine().PassThrough()
+		ui.Text(c, channelMonogram(ch.Name)).FontSize(fontSize).Bold().TextColor(pal.text).SingleLine().PassThrough()
 	})
 }
 
@@ -660,6 +661,7 @@ func (a *app) playCatchupProgram(channelIndex, streamIndex int, prog iptv.Progra
 // panelChannelEPG renders the current channel's daily program schedule and
 // clickable catchup replay buttons for past broadcasts.
 func (a *app) panelChannelEPG(c *ui.Context, pad float32) {
+	pal := paletteFor(c)
 	live := &a.live
 	if live.playingChannel < 0 || live.playingChannel >= len(live.channels) {
 		return
@@ -668,7 +670,7 @@ func (a *app) panelChannelEPG(c *ui.Context, pad float32) {
 	epgURL := a.activeEPGURL()
 	if epgURL == "" {
 		ui.Box(c).FillWidth().Padding(0, pad).Children(func() {
-			ui.Text(c, "当前直播源未提供 EPG 节目单地址。").FontSize(13).TextColor(ui.RGBA(248, 249, 255, 0.72))
+			ui.Text(c, "当前直播源未提供 EPG 节目单地址。").FontSize(12.5).TextColor(ui.RGBA(248, 249, 255, 0.72))
 		})
 		return
 	}
@@ -676,11 +678,11 @@ func (a *app) panelChannelEPG(c *ui.Context, pad float32) {
 	if len(progs) == 0 {
 		ui.Box(c).FillWidth().Padding(0, pad).Children(func() {
 			if a.running(jobEPG) {
-				ui.Text(c, "正在加载节目单…").FontSize(13).TextColor(ui.RGBA(248, 249, 255, 0.75))
+				ui.Text(c, "正在加载节目单…").FontSize(12.5).TextColor(ui.RGBA(248, 249, 255, 0.75))
 			} else if live.epgErr != "" {
-				ui.Text(c, "节目单加载失败："+live.epgErr).FontSize(12).TextColor(ui.RGB(255, 166, 130))
+				ui.Text(c, "节目单加载失败："+live.epgErr).FontSize(12.5).TextColor(ui.RGB(255, 166, 130))
 			} else {
-				ui.Text(c, "暂无该频道今日节目单").FontSize(13).TextColor(ui.RGBA(248, 249, 255, 0.72))
+				ui.Text(c, "暂无该频道今日节目单").FontSize(12.5).TextColor(ui.RGBA(248, 249, 255, 0.72))
 			}
 		})
 		return
@@ -696,22 +698,22 @@ func (a *app) panelChannelEPG(c *ui.Context, pad float32) {
 				if canReplay {
 					_, canReplay = iptv.CatchupURL(ch, live.playingStream, prog, now)
 				}
-				bg := ui.RGBA(255, 255, 255, 0.05)
-				border := ui.RGBA(255, 255, 255, 0.08)
+				bg := pal.fill
+				border := pal.line
 				if isLive || isCatchup {
-					bg = playerCoralSoft
-					border = playerCoralBorder
+					bg = pal.accentSoft
+					border = pal.accentBorder
 				}
-				ui.Row(c.Key(fmt.Sprintf("epg-%d", i))).FillWidth().Padding(8, 10).Gap(8).Radius(11).
+				ui.Row(c.Key(fmt.Sprintf("epg-%d", i))).FillWidth().Padding(8, 10).Gap(8).Radius(9).
 					AlignItems(ui.Center).
 					Background(bg).Border(1, border).Children(func() {
 					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 						ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 							ui.Text(c, prog.TimeRange()).FontSize(11).TextColor(playerMutedText).SingleLine()
 							if isCatchup {
-								ui.Text(c, "回看中").FontSize(10).Bold().TextColor(ui.RGB(255, 198, 130)).SingleLine()
+								ui.Text(c, "回看中").FontSize(11).Bold().TextColor(ui.RGB(255, 198, 130)).SingleLine()
 							} else if isLive {
-								ui.Text(c, "播出中").FontSize(10).Bold().TextColor(ui.RGB(142, 230, 178)).SingleLine()
+								ui.Text(c, "播出中").FontSize(11).Bold().TextColor(ui.RGB(142, 230, 178)).SingleLine()
 							}
 						})
 						title := ui.Text(c, prog.Title).FontSize(12.5).SingleLine()
@@ -877,7 +879,7 @@ func (a *app) liveSpotlightCard(c *ui.Context, resumeSource, resumeChannel int) 
 	card := ui.Column(c.Key("live-last-resume")).FillWidth().MinHeight(196).Padding(18, 20, 16, 20).Gap(14).
 		Radius(18).Clip().
 		LinearGradient(liveCardAmbientGradient(tone, 0.28, p.reduceTransparency)).
-		Border(1, ui.RGBA(255, 255, 255, 0.12)).
+		Border(1, p.lineStrong).
 		Shadow(0, 16, 36, 0, ui.RGBA(0, 0, 0, 0.34))
 
 	card.Children(func() {
@@ -887,7 +889,7 @@ func (a *app) liveSpotlightCard(c *ui.Context, resumeSource, resumeChannel int) 
 
 		// Row 1: On-Air badge + inline route selector pills.
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-			badge := ui.Row(c.Key("live-resume-badge")).Height(24).Padding(0, 10, 0, 8).Gap(6).Radius(12).
+			badge := ui.Row(c.Key("live-resume-badge")).Height(24).Padding(0, 10, 0, 8).Gap(6).Radius(14).
 				AlignItems(ui.Center).Background(p.accentSoft).Border(1, p.accentBorder)
 			badge.Children(func() {
 				ui.Icon(c, iconAudioWave).Size(12, 12).TextColor(p.accent).PassThrough()
@@ -896,26 +898,26 @@ func (a *app) liveSpotlightCard(c *ui.Context, resumeSource, resumeChannel int) 
 			ui.Spacer(c)
 			if hasFullCh && streamCount > 1 {
 				shown := min(streamCount, 4)
-				pills := ui.Row(c.Key("live-spot-routes")).Padding(2).Gap(2).Radius(12).
-					Background(ui.RGBA(0, 0, 0, 0.24)).Border(1, ui.RGBA(255, 255, 255, 0.08)).AlignItems(ui.Center)
+				pills := ui.Row(c.Key("live-spot-routes")).Padding(2).Gap(2).Radius(14).
+					Background(ui.RGBA(0, 0, 0, 0.24)).Border(1, p.line).AlignItems(ui.Center)
 				pills.Children(func() {
 					for i := 0; i < shown; i++ {
 						selected := i == activeRoute
-						rBtn := ui.ButtonBase(c.Key(fmt.Sprintf("spot-rt-%d", i))).Height(20).Padding(0, 8).Radius(10).
+						rBtn := ui.ButtonBase(c.Key(fmt.Sprintf("spot-rt-%d", i))).Height(20).Padding(0, 8).Radius(9).
 							Center().Cursor(ui.CursorPointer).Label(fmt.Sprintf("选择线路 %d", i+1))
 						bg := ui.Transparent
 						fg := p.textFaint
 						if selected {
-							bg = ui.RGBA(255, 255, 255, 0.15)
+							bg = p.fillSelected
 							fg = p.text
 						} else if rBtn.Hovered() {
-							bg = ui.RGBA(255, 255, 255, 0.08)
+							bg = p.fillHover
 							fg = p.text
 						}
 						rBtn.Background(rBtn.AnimateColor("srt-bg", bg, animColor))
 						animFg := rBtn.AnimateColor("srt-fg", fg, animColor)
 						rBtn.Children(func() {
-							t := ui.Text(c, fmt.Sprintf("线路%d", i+1)).FontSize(10.5).FontFeatures("tnum").TextColor(animFg).SingleLine().PassThrough()
+							t := ui.Text(c, fmt.Sprintf("线路%d", i+1)).FontSize(11).FontFeatures("tnum").TextColor(animFg).SingleLine().PassThrough()
 							if selected {
 								t.Bold()
 							}
@@ -926,7 +928,7 @@ func (a *app) liveSpotlightCard(c *ui.Context, resumeSource, resumeChannel int) 
 						}
 					}
 					if streamCount > shown {
-						ui.Text(c, fmt.Sprintf("+%d", streamCount-shown)).Padding(0, 6).FontSize(10).FontFeatures("tnum").
+						ui.Text(c, fmt.Sprintf("+%d", streamCount-shown)).Padding(0, 6).FontSize(11).FontFeatures("tnum").
 							TextColor(p.textFaint).SingleLine().PassThrough()
 					}
 				})
@@ -940,7 +942,7 @@ func (a *app) liveSpotlightCard(c *ui.Context, resumeSource, resumeChannel int) 
 				ui.Text(c, displayName).FontSize(22).Bold().TextColor(p.text).SingleLine()
 				if curEPG != nil {
 					ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Box(c).Size(6, 6).Radius(3).Background(p.success).PassThrough()
+						ui.Box(c).Size(6, 6).Radius(6).Background(p.success).PassThrough()
 						ui.Text(c, "正在播出："+curEPG.Title).FontSize(12.5).TextColor(p.textMuted).SingleLine().Grow(1).MinWidth(0)
 					})
 					if frac := a.liveEPGProgress(curEPG); frac > 0 {
@@ -950,7 +952,7 @@ func (a *app) liveSpotlightCard(c *ui.Context, resumeSource, resumeChannel int) 
 							if nextEPG != nil && strings.TrimSpace(nextEPG.Title) != "" {
 								metaLine += "  ·  随后 " + nextEPG.Title
 							}
-							ui.Text(c, metaLine).FontSize(10.5).FontFeatures("tnum").TextColor(p.textFaint).SingleLine().Grow(1).MinWidth(0)
+							ui.Text(c, metaLine).FontSize(11).FontFeatures("tnum").TextColor(p.textFaint).SingleLine().Grow(1).MinWidth(0)
 						})
 					} else if nextEPG != nil && strings.TrimSpace(nextEPG.Title) != "" {
 						ui.Text(c, "随后播出："+nextEPG.Title).FontSize(11).TextColor(p.textFaint).SingleLine()
@@ -978,7 +980,7 @@ func (a *app) liveSpotlightCard(c *ui.Context, resumeSource, resumeChannel int) 
 				resumeLabel = "播放焦点频道 " + displayName
 				btnText = "立即播放"
 			}
-			resumeBtn := ui.ButtonBase(c.Key("live-last-resume-btn")).Height(34).Padding(0, 16).Gap(7).Radius(17).
+			resumeBtn := ui.ButtonBase(c.Key("live-last-resume-btn")).Height(34).Padding(0, 16).Gap(7).Radius(14).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(resumeLabel)
 			bg := p.accent
 			if resumeBtn.Hovered() {
@@ -1000,7 +1002,7 @@ func (a *app) liveSpotlightCard(c *ui.Context, resumeSource, resumeChannel int) 
 			}
 
 			if hasFullCh {
-				favBtn := ui.ButtonBase(c.Key("live-spot-fav")).Height(34).Padding(0, 13).Gap(6).Radius(17).
+				favBtn := ui.ButtonBase(c.Key("live-spot-fav")).Height(34).Padding(0, 13).Gap(6).Radius(14).
 					AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("焦点频道收藏切换")
 				fBg, fBd, fFg := p.controlBg, p.borderControl, p.textMuted
 				fIcon := iconStarOutline
@@ -1016,7 +1018,7 @@ func (a *app) liveSpotlightCard(c *ui.Context, resumeSource, resumeChannel int) 
 				applyPressPose(favBtn)
 				favBtn.Children(func() {
 					ui.Icon(c, fIcon).Size(13, 13).TextColor(animFg).ContentTransition(ctIcon).PassThrough()
-					ui.Text(c, fText).FontSize(12).TextColor(animFg).SingleLine().PassThrough()
+					ui.Text(c, fText).FontSize(12.5).TextColor(animFg).SingleLine().PassThrough()
 				})
 				if favBtn.Clicked() {
 					a.toggleLiveChannelFavorite(ch)
@@ -1024,7 +1026,7 @@ func (a *app) liveSpotlightCard(c *ui.Context, resumeSource, resumeChannel int) 
 			}
 
 			if hasFullCh && a.activeEPGURL() != "" {
-				epgBtn := ui.ButtonBase(c.Key("live-spot-epg")).Height(34).Padding(0, 12).Gap(5).Radius(17).
+				epgBtn := ui.ButtonBase(c.Key("live-spot-epg")).Height(34).Padding(0, 12).Gap(5).Radius(14).
 					AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("今日节目单")
 				eBg, eBd, eFg := p.controlBg, p.borderControl, p.textMuted
 				if live.epgPreviewOpen {
@@ -1035,7 +1037,7 @@ func (a *app) liveSpotlightCard(c *ui.Context, resumeSource, resumeChannel int) 
 				animEFg := animateButtonChrome(epgBtn, "sepg", eBg, eBd, eFg)
 				applyPressPose(epgBtn)
 				epgBtn.Children(func() {
-					ui.Text(c, "节目单").FontSize(12).TextColor(animEFg).SingleLine().PassThrough()
+					ui.Text(c, "节目单").FontSize(12.5).TextColor(animEFg).SingleLine().PassThrough()
 					chev := ui.Icon(c.Key("sepg-chev"), iconChevronDown).Size(12, 12).TextColor(animEFg).PassThrough()
 					if live.epgPreviewOpen {
 						chev.AnimatePose(ui.Pose{Rotate: 180}, animSnap)
@@ -1075,7 +1077,7 @@ func (a *app) liveSpotlightCard(c *ui.Context, resumeSource, resumeChannel int) 
 					{"live-zap-prev", "预览上一频道", iconChevronLeft, -1},
 					{"live-zap-next", "预览下一频道", iconChevronRight, 1},
 				} {
-					zb := ui.ButtonBase(c.Key(z.key)).Size(30, 30).Radius(15).Center().
+					zb := ui.ButtonBase(c.Key(z.key)).Size(30, 30).Radius(14).Center().
 						Cursor(ui.CursorPointer).Label(z.label).Tooltip(z.label)
 					zBg, zBd, zFg := p.surfaceSubtle, p.border, p.textMuted
 					if zb.Hovered() {
@@ -1110,13 +1112,13 @@ func (a *app) liveSpotlightEPGDrawer(c *ui.Context, resumeChannel int) {
 	progs := a.channelEPGPrograms(ch)
 	now := a.liveNow()
 
-	drawer := ui.Column(c.Key("live-epg-drawer")).FillWidth().Padding(13, 16, 14, 16).Gap(10).Radius(16).
+	drawer := ui.Column(c.Key("live-epg-drawer")).FillWidth().Padding(13, 16, 14, 16).Gap(10).Radius(14).
 		Background(ui.RGBA(10, 14, 26, 0.62)).Border(1, p.borderControl).
 		Shadow(0, 12, 30, 0, ui.RGBA(0, 0, 0, 0.30)).Transition(transInlineReveal)
 	drawer.Children(func() {
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 			ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(6, 6).Radius(3).Background(p.accent).PassThrough()
+				ui.Box(c).Size(6, 6).Radius(6).Background(p.accent).PassThrough()
 				ui.Text(c, "今日节目单 · "+displayName).FontSize(12.5).Bold().TextColor(p.text).SingleLine()
 			})
 			if len(progs) > 0 {
@@ -1124,7 +1126,7 @@ func (a *app) liveSpotlightEPGDrawer(c *ui.Context, resumeChannel int) {
 					TextColor(p.textFaint).SingleLine()
 			}
 			ui.Spacer(c)
-			closeBtn := ui.ButtonBase(c.Key("live-epg-close")).Size(24, 24).Radius(12).Center().
+			closeBtn := ui.ButtonBase(c.Key("live-epg-close")).Size(24, 24).Radius(14).Center().
 				Cursor(ui.CursorPointer).Label("收起节目单").Tooltip("收起节目单")
 			cBg, cFg := ui.Transparent, p.textFaint
 			if closeBtn.Hovered() {
@@ -1148,7 +1150,7 @@ func (a *app) liveSpotlightEPGDrawer(c *ui.Context, resumeChannel int) {
 				msg = "节目单加载失败：" + live.epgErr
 				msgColor = p.warning
 			}
-			ui.Text(c, msg).FontSize(12).TextColor(msgColor).Padding(4, 0)
+			ui.Text(c, msg).FontSize(12.5).TextColor(msgColor).Padding(4, 0)
 			return
 		}
 
@@ -1170,17 +1172,17 @@ func (a *app) liveSpotlightEPGDrawer(c *ui.Context, resumeChannel int) {
 					_, canReplay = iptv.CatchupURL(ch, activeRoute, prog, now)
 				}
 
-				cardBg := ui.RGBA(255, 255, 255, 0.04)
+				cardBg := p.fill
 				cardBd := p.border
 				if isLive {
 					cardBg = p.accentSoft
 					cardBd = p.accentBorder
 				} else if isEnded {
-					cardBg = ui.RGBA(255, 255, 255, 0.025)
+					cardBg = p.fill
 				}
 
 				card := ui.Column(c.Key(fmt.Sprintf("lepg-item-%d", i))).Width(182).Height(74).
-					Padding(10, 12, 9, 12).Justify(ui.SpaceBetween).Radius(12).Clip().
+					Padding(10, 12, 9, 12).Justify(ui.SpaceBetween).Radius(14).Clip().
 					Background(cardBg).Border(1, cardBd)
 				if isLive {
 					card.Cursor(ui.CursorPointer).Label("立即观看 " + prog.Title)
@@ -1191,16 +1193,16 @@ func (a *app) liveSpotlightEPGDrawer(c *ui.Context, resumeChannel int) {
 						if isLive {
 							timeColor = p.accentLightText
 						}
-						ui.Text(c, prog.TimeRange()).FontSize(10.5).FontFeatures("tnum").TextColor(timeColor).SingleLine()
+						ui.Text(c, prog.TimeRange()).FontSize(11).FontFeatures("tnum").TextColor(timeColor).SingleLine()
 						ui.Spacer(c)
 						switch {
 						case isLive:
 							ui.Row(c).Gap(4).AlignItems(ui.Center).PassThrough().Children(func() {
-								ui.Box(c).Size(5, 5).Radius(3).Background(p.success).PassThrough()
-								ui.Text(c, "播出中").FontSize(10).Bold().TextColor(p.successText).SingleLine().PassThrough()
+								ui.Box(c).Size(5, 5).Radius(6).Background(p.success).PassThrough()
+								ui.Text(c, "播出中").FontSize(11).Bold().TextColor(p.successText).SingleLine().PassThrough()
 							})
 						case canReplay:
-							rBtn := ui.ButtonBase(c.Key(fmt.Sprintf("lepg-replay-%d", i))).Height(20).Padding(0, 8).Radius(10).
+							rBtn := ui.ButtonBase(c.Key(fmt.Sprintf("lepg-replay-%d", i))).Height(20).Padding(0, 8).Radius(9).
 								Center().Cursor(ui.CursorPointer).Label("回看 " + prog.Title)
 							rBg, rBd, rFg := p.accentSoft, p.accentBorder, p.accentLightText
 							if rBtn.Hovered() {
@@ -1209,13 +1211,13 @@ func (a *app) liveSpotlightEPGDrawer(c *ui.Context, resumeChannel int) {
 							animRFg := animateButtonChrome(rBtn, "lepg-rp", rBg, rBd, rFg)
 							applyPressPose(rBtn)
 							rBtn.Children(func() {
-								ui.Text(c, "回看").FontSize(10).Bold().TextColor(animRFg).SingleLine().PassThrough()
+								ui.Text(c, "回看").FontSize(11).Bold().TextColor(animRFg).SingleLine().PassThrough()
 							})
 							if rBtn.Clicked() {
 								a.playCatchupProgram(chIdx, activeRoute, prog)
 							}
 						case i == nextIdx:
-							ui.Text(c, "即将播出").FontSize(10).TextColor(p.textFaint).SingleLine()
+							ui.Text(c, "即将播出").FontSize(11).TextColor(p.textFaint).SingleLine()
 						}
 					})
 
@@ -1244,14 +1246,14 @@ func (a *app) liveSpotlightEPGDrawer(c *ui.Context, resumeChannel int) {
 
 func (a *app) livePresetBank(c *ui.Context, presets []int) {
 	p := paletteFor(c)
-	deck := ui.Column(c.Key("live-preset-bank")).Fill().Padding(13, 14).Gap(9).Radius(18).
+	deck := ui.Column(c.Key("live-preset-bank")).Fill().Padding(13, 14).Gap(9).Radius(14).
 		Background(ui.RGBA(10, 14, 26, 0.44)).Border(1, p.border).
 		Shadow(0, 12, 28, 0, ui.RGBA(0, 0, 0, 0.24))
 	deck.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Icon(c, iconStarFilled).Size(12, 12).TextColor(p.gold).PassThrough()
-				ui.Text(c, "常看快捷台").FontSize(12).Bold().TextColor(p.textMuted).SingleLine()
+				ui.Text(c, "常看快捷台").FontSize(12.5).Bold().TextColor(p.textMuted).SingleLine()
 			})
 			ui.Spacer(c)
 			allBtn := ui.ButtonBase(c.Key("live-preset-all")).Padding(2, 6).Radius(6).
@@ -1281,9 +1283,9 @@ func (a *app) livePresetBank(c *ui.Context, presets []int) {
 						} else {
 							ui.Column(c.Key(fmt.Sprintf("live-preset-empty-%d", slot))).Grow(1).MinWidth(0).FillHeight().
 								Radius(12).Center().Gap(3).
-								Background(ui.RGBA(255, 255, 255, 0.02)).Border(1, ui.RGBA(255, 255, 255, 0.06)).Children(func() {
+								Background(p.fill).Border(1, p.line).Children(func() {
 								ui.Icon(c, iconStarOutline).Size(12, 12).TextColor(p.textFaint).PassThrough()
-								ui.Text(c, "点星加入快捷台").FontSize(10.5).TextColor(p.textFaint).SingleLine()
+								ui.Text(c, "点星加入快捷台").FontSize(11).TextColor(p.textFaint).SingleLine()
 							})
 						}
 					}
@@ -1301,7 +1303,7 @@ func (a *app) liveFavoriteStrip(c *ui.Context, presets []int) {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Icon(c, iconStarFilled).Size(12, 12).TextColor(p.gold).PassThrough()
-				ui.Text(c, "常看快捷台").FontSize(12).Bold().TextColor(p.textMuted).SingleLine()
+				ui.Text(c, "常看快捷台").FontSize(12.5).Bold().TextColor(p.textMuted).SingleLine()
 			})
 			ui.Spacer(c)
 		})
@@ -1328,11 +1330,11 @@ func (a *app) livePresetTile(c *ui.Context, index int) {
 	}
 
 	tile := ui.ButtonBase(c.Key(fmt.Sprintf("live-preset-%d", index))).Grow(1).MinWidth(0).FillHeight().
-		Padding(7, 10, 8, 10).Radius(12).Clip().Cursor(ui.CursorPointer).Label("快捷播放 " + displayName)
+		Padding(7, 10, 8, 10).Radius(14).Clip().Cursor(ui.CursorPointer).Label("快捷播放 " + displayName)
 	bdTarget := p.border
 	glowAlpha := float32(0.22)
 	if tile.Hovered() {
-		bdTarget = ui.RGBA(255, 255, 255, 0.22)
+		bdTarget = p.lineStrong
 		glowAlpha = 0.30
 	}
 	tile.LinearGradient(liveCardAmbientGradient(tone, glowAlpha, p.reduceTransparency)).
@@ -1352,7 +1354,7 @@ func (a *app) livePresetTile(c *ui.Context, index int) {
 			ui.Column(c).FillWidth().Gap(1).PassThrough().Children(func() {
 				ui.Text(c, displayName).FontSize(12.5).Bold().TextColor(p.text).SingleLine().PassThrough()
 				if sub != "" {
-					ui.Text(c, sub).FontSize(10.5).TextColor(p.textMuted).SingleLine().PassThrough()
+					ui.Text(c, sub).FontSize(11).TextColor(p.textMuted).SingleLine().PassThrough()
 				}
 			})
 		})

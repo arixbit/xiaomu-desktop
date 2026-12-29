@@ -275,17 +275,18 @@ func (a *app) playerMiniDragStrip(c *ui.Context, height float32, showHandle bool
 		Padding(0, bar.Right, 0, bar.Left).Justify(ui.Center).AlignItems(ui.Center).
 		DragWindow().Label("拖动窗口（迷你小窗）")
 	strip.Children(func() {
-		handle := ui.Box(c.Key("mini-drag-handle")).Width(36).Height(4).Radius(2).Background(ui.RGBA(248, 249, 255, 0.45)).PassThrough()
+		handle := ui.Box(c.Key("mini-drag-handle")).Width(36).Height(4).Radius(6).Background(ui.RGBA(248, 249, 255, 0.45)).PassThrough()
 		applyFadeInOut(handle, showHandle)
 	})
 }
 
 func (a *app) playerMiniControls(c *ui.Context, p mediaPlayer) {
+	pal := paletteFor(c)
 	ui.Row(c).Key("hud-mini").Absolute().Left(10).Right(10).Bottom(10).Justify(ui.Center).
 		Transition(transHUDBottom).Children(func() {
-		ui.Row(c).FillWidth().Padding(5, 8).Gap(6).Radius(18).AlignItems(ui.Center).
+		ui.Row(c).FillWidth().Padding(5, 8).Gap(6).Radius(14).AlignItems(ui.Center).
 			Material(glass.Glass{Style: glass.Clear, Tint: ui.RGBA(9, 15, 31, 0.78)}).
-			Border(1, ui.RGBA(255, 255, 255, 0.12)).
+			Border(1, pal.lineStrong).
 			TextColor(playerText).Children(func() {
 			playLabel := "暂停"
 			playIcon := iconPause
@@ -295,12 +296,12 @@ func (a *app) playerMiniControls(c *ui.Context, p mediaPlayer) {
 				playIcon = iconPlay
 				playTip = "播放 (Space)"
 			}
-			playBtn := ui.ButtonBase(c.Key("mini-play-toggle")).Size(30, 30).Radius(15).Center().
+			playBtn := ui.ButtonBase(c.Key("mini-play-toggle")).Size(30, 30).Radius(14).Center().
 				Cursor(ui.CursorPointer).Label(playLabel).Tooltip(playTip).
-				Border(1, ui.RGBA(255, 255, 255, 0.14))
-			playBg := ui.RGBA(255, 255, 255, 0.18)
+				Border(1, pal.lineStrong)
+			playBg := pal.fillSelected
 			if playBtn.Hovered() {
-				playBg = ui.RGBA(255, 255, 255, 0.28)
+				playBg = pal.fillSelected
 			}
 			playBtn.Background(playBtn.AnimateColor("mini-play-bg", playBg, animColor))
 			applyPressPose(playBtn)
@@ -493,10 +494,10 @@ func (a *app) rightHoldBoostPill(c *ui.Context) {
 	top := float32(76)
 	ui.Row(c.Key("right-hold-pill")).Absolute().Top(top).Left(0).Right(0).Justify(ui.Center).PassThrough().
 		Transition(transOSD).Children(func() {
-		ui.Row(c).Padding(7, 15).Radius(16).
+		ui.Row(c).Padding(7, 15).Radius(14).
 			Material(glass.Glass{Style: glass.Regular, Tint: ui.RGBA(12, 16, 28, 0.82)}).
 			TextColor(playerText).PassThrough().Children(func() {
-			ui.Text(c, label).FontSize(13).Bold().SingleLine()
+			ui.Text(c, label).FontSize(12.5).Bold().SingleLine()
 		})
 	})
 }
@@ -776,11 +777,11 @@ func (a *app) playbackStatsOverlay(c *ui.Context, p mediaPlayer) {
 	ui.Column(c.Key("playback-stats")).Absolute().Top(top).Left(left).Padding(10, 14).Gap(4).Radius(14).
 		Material(glass.Glass{Style: glass.Regular, Tint: ui.RGBA(10, 14, 26, 0.80)}).
 		TextColor(playerText).PassThrough().Label("播放信息浮层").Transition(transOSD).Children(func() {
-		ui.Text(c, "播放信息").FontSize(12).Bold().TextColor(ui.RGBA(248, 249, 255, 0.92))
+		ui.Text(c, "播放信息").FontSize(12.5).Bold().TextColor(ui.RGBA(248, 249, 255, 0.92))
 		for _, line := range a.playerExtra.statsCache.lines {
 			ui.Text(c, line).FontSize(11).FontFeatures("tnum").TextColor(ui.RGBA(228, 234, 250, 0.86)).SingleLine()
 		}
-		ui.Text(c, "按 I 键关闭").FontSize(10).TextColor(ui.RGBA(200, 210, 235, 0.56)).SingleLine()
+		ui.Text(c, "按 I 键关闭").FontSize(11).TextColor(ui.RGBA(200, 210, 235, 0.56)).SingleLine()
 	})
 }
 
@@ -1239,34 +1240,35 @@ func (a *app) loadOnlineSubtitle(cand subtitle.Candidate) {
 // --- More Controls Menu (画面比例/旋转/循环/定时关闭/截图/播放信息) ---
 
 func (a *app) morePlayerControls(c *ui.Context, p mediaPlayer) {
+	pal := paletteFor(c)
 	hasActive := a.playerExtra.aspect != aspectOriginal ||
 		a.playerExtra.rotation != 0 ||
 		a.playerExtra.loop ||
 		a.playerExtra.sleepMode != sleepOff ||
 		a.playerExtra.statsOpen
-	btn := ui.ButtonBase(c.Key("player-more-btn")).Size(34, 34).Radius(10).Center().
+	btn := ui.ButtonBase(c.Key("player-more-btn")).Size(34, 34).Radius(9).Center().
 		Cursor(ui.CursorPointer).Label("更多播放控制").
 		Tooltip("画面比例、旋转 (R)、循环 (L)、定时关闭、截图 (S)、播放信息 (I)")
 	bg := ui.Transparent
 	if a.playerPopovers.more {
-		bg = ui.RGBA(255, 255, 255, 0.14)
+		bg = pal.fillSelected
 	} else if btn.Hovered() {
-		bg = ui.RGBA(255, 255, 255, 0.12)
+		bg = pal.fillHover
 	}
 	btn.Background(btn.AnimateColor("more-bg", bg, animColor))
 	applyPressPose(btn)
 	btn.Children(func() {
 		ui.Icon(c, iconMore).Size(18, 18).TextColor(playerText).PassThrough()
 		if hasActive {
-			ui.Box(c.Key("more-active-dot")).Size(5, 5).Radius(3).Absolute().Top(5).Right(5).
-				Background(playerCoral).Transition(transMicroBadge).PassThrough()
+			ui.Box(c.Key("more-active-dot")).Size(5, 5).Radius(6).Absolute().Top(5).Right(5).
+				Background(pal.accent).Transition(transMicroBadge).PassThrough()
 		}
 	})
 	btn.PopoverMenuButton(func(m *ui.Menu) {
 		mutedIcon := ui.RGBA(248, 249, 255, 0.78)
 		iconTint := func(active bool) ui.Color {
 			if active {
-				return playerCoral
+				return pal.accent
 			}
 			return mutedIcon
 		}

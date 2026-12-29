@@ -171,14 +171,14 @@ func (a *app) favoriteButton(c *ui.Context) {
 		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(a11yLabel).Tooltip(tip)
 	if !followed && btn.Hovered() {
 		bg = p.controlHover
-		border = ui.RGBA(255, 255, 255, 0.20)
+		border = p.lineStrong
 	}
 	animFg := animateButtonChrome(btn, "fav-btn", bg, border, fg)
 	animIconColor := btn.AnimateColor("fav-btn-ico", iconColor, animColor)
 	applyPressPose(btn)
 	btn.Children(func() {
 		ui.Icon(c, icon).Size(15, 15).TextColor(animIconColor).ContentTransition(ctIcon).PassThrough()
-		t := ui.Text(c, label).FontSize(13).TextColor(animFg).SingleLine().ContentTransition(ctReplace).PassThrough()
+		t := ui.Text(c, label).FontSize(12.5).TextColor(animFg).SingleLine().ContentTransition(ctReplace).PassThrough()
 		if followed {
 			t.Bold()
 		}
@@ -273,7 +273,7 @@ func (a *app) homeFavoritesHeader(c *ui.Context) {
 	p := paletteFor(c)
 	ui.Row(c).FillWidth().Height(28).Gap(6).AlignItems(ui.Center).Children(func() {
 		ui.Icon(c, navIconFavoritesFilled).Size(13.5, 13.5).TextColor(p.accent).Shrink(0).PassThrough()
-		ui.Text(c, "我的追剧").FontSize(15).Bold().TextColor(p.text).SingleLine().Shrink(0)
+		ui.Text(c, "我的追剧").FontSize(14).Bold().TextColor(p.text).SingleLine().Shrink(0)
 		ui.Spacer(c)
 		if a.library.root != nil {
 			refreshing := a.favorites.refreshing
@@ -295,7 +295,7 @@ func (a *app) homeFavoritesHeader(c *ui.Context) {
 			animRefFg := refBtn.AnimateColor("hfav-ref-fg", refFg, animColor)
 			applyPressPose(refBtn)
 			refBtn.Children(func() {
-				ui.Text(c, refText).FontSize(11.5).TextColor(animRefFg).SingleLine().ContentTransition(ctReplace).PassThrough()
+				ui.Text(c, refText).FontSize(11).TextColor(animRefFg).SingleLine().ContentTransition(ctReplace).PassThrough()
 			})
 			if refBtn.Clicked() {
 				if refreshing {
@@ -315,7 +315,7 @@ func (a *app) homeFavoritesHeader(c *ui.Context) {
 		animAllFg := allBtn.AnimateColor("hfav-all-fg", allFg, animColor)
 		applyPressPose(allBtn)
 		allBtn.Children(func() {
-			ui.Text(c, fmt.Sprintf("全部 %d ›", len(a.favorites.entries))).FontSize(12).FontFeatures("tnum").
+			ui.Text(c, fmt.Sprintf("全部 %d ›", len(a.favorites.entries))).FontSize(12.5).FontFeatures("tnum").
 				TextColor(animAllFg).SingleLine().ContentTransition(ctNumeric).PassThrough()
 		})
 		if allBtn.Clicked() {
@@ -336,9 +336,9 @@ func (a *app) homeFavoriteCard(c *ui.Context, e favoriteEntry, fixedWidth float3
 	} else {
 		card.FillWidth()
 	}
-	applyInteractiveSurface(card, p, 12, card.Hovered())
+	applyInteractiveSurface(card, p, 14, card.Hovered())
 	card.Children(func() {
-		posterBox := ui.Box(c).Size(52, 74).Shrink(0).Radius(7).Clip().
+		posterBox := ui.Box(c).Size(52, 74).Shrink(0).Radius(6).Clip().
 			Background(p.cardPlaceholder).Border(1, p.border).Cursor(ui.CursorPointer)
 		posterBox.Children(func() {
 			applyPosterImage(c, posterBox, a.poster(c, e.Pic))
@@ -350,20 +350,20 @@ func (a *app) homeFavoriteCard(c *ui.Context, e favoriteEntry, fixedWidth float3
 		ui.Column(c).Grow(1).MinWidth(0).FillHeight().Justify(ui.SpaceBetween).Children(func() {
 			ui.Column(c).FillWidth().Gap(3).Children(func() {
 				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, e.Name).FontSize(13.5).Bold().TextColor(p.text).SingleLine()
+					ui.Text(c, e.Name).FontSize(14).Bold().TextColor(p.text).SingleLine()
 					if hasNew {
-						ui.Text(c, "有新集").Shrink(0).Padding(1.5, 6).Radius(5).FontSize(followingNewBadgeFontSize).Bold().
+						ui.Text(c, "有新集").Shrink(0).Padding(1.5, 6).Radius(6).FontSize(followingNewBadgeFontSize).Bold().
 							Background(p.accent).TextColor(p.accentText).SingleLine()
 					} else if !hasHist {
-						ui.Text(c, "未开始").Shrink(0).Padding(1.5, 6).Radius(5).FontSize(10).
+						ui.Text(c, "未开始").Shrink(0).Padding(1.5, 6).Radius(6).FontSize(11).
 							Background(p.controlBg).Border(1, p.border).TextColor(p.textMuted).SingleLine()
 					}
 				})
-				ui.Text(c, a.followingProgress(e)).FontSize(11.5).TextColor(p.textMuted).SingleLine()
+				ui.Text(c, a.followingProgress(e)).FontSize(11).TextColor(p.textMuted).SingleLine()
 			})
 
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-				actBtn := ui.ButtonBase(c.Key("hfav-act-"+titleKey(e.Name))).Height(24).Padding(0, 10).Radius(7).
+				actBtn := ui.ButtonBase(c.Key("hfav-act-"+titleKey(e.Name))).Height(24).Padding(0, 10).Radius(6).
 					Center().Cursor(ui.CursorPointer).Label("打开追剧 " + e.Name)
 				actBg := p.controlBg
 				actBorder := p.borderControl
@@ -376,13 +376,13 @@ func (a *app) homeFavoriteCard(c *ui.Context, e favoriteEntry, fixedWidth float3
 				animActFg := animateButtonChrome(actBtn, "hfav-act", actBg, actBorder, actFg)
 				applyPressPose(actBtn)
 				actBtn.Children(func() {
-					ui.Text(c, action).FontSize(11.5).TextColor(animActFg).SingleLine().PassThrough()
+					ui.Text(c, action).FontSize(11).TextColor(animActFg).SingleLine().PassThrough()
 				})
 				if actBtn.Clicked() {
 					a.openFollowing(e)
 				}
 
-				detailLink := ui.ButtonBase(c.Key("hfav-detail-"+titleKey(e.Name))).Padding(2, 4).Radius(5).
+				detailLink := ui.ButtonBase(c.Key("hfav-detail-"+titleKey(e.Name))).Padding(2, 4).Radius(6).
 					Cursor(ui.CursorPointer).Label("追剧详情 " + e.Name).Shrink(0)
 				detailFg := p.textFaint
 				if detailLink.Hovered() {
@@ -391,7 +391,7 @@ func (a *app) homeFavoriteCard(c *ui.Context, e favoriteEntry, fixedWidth float3
 				animDetailFg := detailLink.AnimateColor("hfav-det-fg", detailFg, animColor)
 				applyPressPose(detailLink)
 				detailLink.Children(func() {
-					ui.Text(c, "详情 ›").FontSize(11.5).TextColor(animDetailFg).SingleLine().PassThrough()
+					ui.Text(c, "详情 ›").FontSize(11).TextColor(animDetailFg).SingleLine().PassThrough()
 				})
 				if detailLink.Clicked() {
 					a.openFavorite(e)
@@ -509,7 +509,7 @@ func (a *app) favoriteGridCard(c *ui.Context, e favoriteEntry, hasLib bool) ui.E
 	hist, hasHist := a.followingHistory(e.Name)
 
 	card := ui.Box(c).Key("fav-" + key)
-	applyInteractiveSurface(card, p, 12, card.Hovered())
+	applyInteractiveSurface(card, p, 14, card.Hovered())
 	card.Children(func() {
 		ui.Row(c).FillWidth().Padding(12).Gap(14).AlignItems(ui.Center).Children(func() {
 			posterBox := ui.Box(c).Size(76, 110).Shrink(0).Radius(9).Clip().
@@ -526,14 +526,14 @@ func (a *app) favoriteGridCard(c *ui.Context, e favoriteEntry, hasLib bool) ui.E
 
 			ui.Column(c).Grow(1).MinWidth(0).Gap(7).Padding(0, 24, 0, 0).Children(func() {
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, e.Name).FontSize(15).Bold().TextColor(p.text).SingleLine()
+					ui.Text(c, e.Name).FontSize(14).Bold().TextColor(p.text).SingleLine()
 					if hasNew {
-						ui.Text(c, "有新集").Shrink(0).Padding(2, 7).Radius(5).FontSize(followingNewBadgeFontSize).Bold().
+						ui.Text(c, "有新集").Shrink(0).Padding(2, 7).Radius(6).FontSize(followingNewBadgeFontSize).Bold().
 							Background(p.accent).TextColor(p.accentText).SingleLine()
 					}
 				})
 
-				ui.Text(c, a.followingProgress(e)).FontSize(12).TextColor(p.textMuted).SingleLine()
+				ui.Text(c, a.followingProgress(e)).FontSize(12.5).TextColor(p.textMuted).SingleLine()
 
 				if hasHist && hist.Duration > 0 {
 					progress, series := followingBarProgress(e, hist)
@@ -546,19 +546,19 @@ func (a *app) favoriteGridCard(c *ui.Context, e favoriteEntry, hasLib bool) ui.E
 						})
 					}
 				} else {
-					ui.Box(c).FillWidth().Height(3).Radius(1.5).Background(ui.RGBA(255, 255, 255, 0.07)).PassThrough()
+					ui.Box(c).FillWidth().Height(3).Radius(6).Background(p.fill).PassThrough()
 				}
 
 				if message := a.favorites.refreshErrors[key]; message != "" {
 					ui.Text(c, message).FontSize(11).TextColor(p.warning).SingleLine()
 				}
 				if !hasLib {
-					ui.Text(c, "添加片源后可选集播放").FontSize(12).TextColor(p.textFaint).SingleLine()
+					ui.Text(c, "添加片源后可选集播放").FontSize(12.5).TextColor(p.textFaint).SingleLine()
 				}
 
 				if hasLib {
 					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Padding(2, 0, 0, 0).Children(func() {
-						actBtn := ui.ButtonBase(c.Key("fav-act-"+key)).Height(32).Padding(0, 14).Gap(6).Radius(8).
+						actBtn := ui.ButtonBase(c.Key("fav-act-"+key)).Height(32).Padding(0, 14).Gap(6).Radius(9).
 							AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("打开追剧 " + e.Name)
 						bg := p.accent
 						if actBtn.Hovered() {
@@ -588,7 +588,7 @@ func (a *app) favoriteGridCard(c *ui.Context, e favoriteEntry, hasLib bool) ui.E
 		})
 
 		removeBtn := ui.ButtonBase(c.Key("fav-remove-"+key)).
-			Absolute().Top(8).Right(8).Size(24, 24).Radius(7).Center().
+			Absolute().Top(8).Right(8).Size(24, 24).Radius(6).Center().
 			Cursor(ui.CursorPointer).Label("移出追剧 " + e.Name).Tooltip("移出追剧")
 		rmBg := ui.Transparent
 		rmFg := p.textFaint

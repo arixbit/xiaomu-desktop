@@ -1242,7 +1242,7 @@ func (a *app) detailHero(c *ui.Context, t *titlePage, posterSrc ui.ImageSource, 
 	showRelated := titleKey(search.query) == titleKey(t.name) && len(search.groups) > 1 && len(candidates) > 0
 
 	ui.Row(c).FillWidth().Gap(22).AlignItems(ui.Start).Children(func() {
-		posterBox := ui.Box(c).Size(154, 226).Radius(12).Clip().Shrink(0).
+		posterBox := ui.Box(c).Size(154, 226).Radius(14).Clip().Shrink(0).
 			Background(p.cardPlaceholder).Border(1, p.borderControl).
 			Shadow(0, 12, 28, 0, ui.RGBA(0, 0, 0, 0.45))
 		posterBox.Children(func() {
@@ -1250,7 +1250,7 @@ func (a *app) detailHero(c *ui.Context, t *titlePage, posterSrc ui.ImageSource, 
 		})
 		ui.Column(c).Grow(1).MinWidth(0).Gap(10).Children(func() {
 			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Wrap().Children(func() {
-				ui.Text(c, t.name).FontSize(30).Bold().Grow(1).MinWidth(0)
+				ui.Text(c, t.name).FontSize(22).Bold().Grow(1).MinWidth(0)
 				if showRelated {
 					a.detailRelatedButton(c, len(search.groups))
 				}
@@ -1265,7 +1265,7 @@ func (a *app) detailHero(c *ui.Context, t *titlePage, posterSrc ui.ImageSource, 
 						if t.score != "" {
 							detailScoreBadge(c, p, t.score)
 							if loading {
-								ui.Text(c, "·").FontSize(13).TextColor(p.textFaint).SingleLine()
+								ui.Text(c, "·").FontSize(12.5).TextColor(p.textFaint).SingleLine()
 							}
 						}
 						if loading {
@@ -1299,7 +1299,7 @@ func (a *app) detailHero(c *ui.Context, t *titlePage, posterSrc ui.ImageSource, 
 							shown = opening.message()
 						}
 					}
-					cta := ui.ButtonBase(c.Key("detail-play-cta")).Height(40).Padding(0, 20).Gap(8).Radius(10).
+					cta := ui.ButtonBase(c.Key("detail-play-cta")).Height(40).Padding(0, 20).Gap(8).Radius(9).
 						AlignItems(ui.Center).Cursor(ui.CursorPointer).Disabled(playingNow).Label(shown)
 					bg := p.accent
 					if playingNow {
@@ -1314,7 +1314,7 @@ func (a *app) detailHero(c *ui.Context, t *titlePage, posterSrc ui.ImageSource, 
 						} else {
 							ui.Icon(c, iconPlay).Size(13, 13).TextColor(p.accentText).PassThrough()
 						}
-						ui.Text(c, shown).FontSize(13.5).Bold().TextColor(p.accentText).SingleLine().ContentTransition(ctReplace).PassThrough()
+						ui.Text(c, shown).FontSize(14).Bold().TextColor(p.accentText).SingleLine().ContentTransition(ctReplace).PassThrough()
 					})
 					if applyPressPose(cta).Clicked() {
 						a.playEpisodeWalking(lineName, ep, at)
@@ -1359,9 +1359,9 @@ func (a *app) detailHeroMeta(c *ui.Context, t *titlePage) {
 		}
 		if len(parts) > 0 {
 			if t.score != "" {
-				ui.Text(c, "·").FontSize(13).TextColor(p.textFaint).SingleLine()
+				ui.Text(c, "·").FontSize(12.5).TextColor(p.textFaint).SingleLine()
 			}
-			ui.Text(c, strings.Join(parts, " · ")).FontSize(13).TextColor(p.textMuted)
+			ui.Text(c, strings.Join(parts, " · ")).FontSize(12.5).TextColor(p.textMuted)
 		}
 		if isPan {
 			specMicroBadge(c, "网盘", true)
@@ -1373,13 +1373,13 @@ func (a *app) detailHeroSynopsis(c *ui.Context, t *titlePage) {
 	p := paletteFor(c)
 	longSynopsis := len([]rune(t.detail.Content)) > 96
 	if !longSynopsis {
-		ui.Text(c, t.detail.Content).FontSize(13).LineHeight(1.58).TextColor(p.textMuted)
+		ui.Text(c, t.detail.Content).FontSize(12.5).LineHeight(1.58).TextColor(p.textMuted)
 		return
 	}
 	ui.Column(c).FillWidth().Gap(4).Children(func() {
 		ui.Box(c.Key("detail-synopsis-wrap")).FillWidth().Clip().
 			Transition(ui.ElementTransition{Animation: &animSurface, Height: true}).Children(func() {
-			synopsis := ui.Text(c, t.detail.Content).FontSize(13).LineHeight(1.58).TextColor(p.textMuted)
+			synopsis := ui.Text(c, t.detail.Content).FontSize(12.5).LineHeight(1.58).TextColor(p.textMuted)
 			if !t.synopsisExpanded {
 				synopsis.MaxLines(2)
 			}
@@ -1407,7 +1407,7 @@ func (a *app) detailHeroSynopsis(c *ui.Context, t *titlePage) {
 func (a *app) detailRelatedButton(c *ui.Context, count int) {
 	p := paletteFor(c)
 	label := fmt.Sprintf("相近结果 (%d)", count)
-	btn := ui.ButtonBase(c.Key("detail-related")).Height(28).Padding(0, 10).Gap(5).Radius(8).
+	btn := ui.ButtonBase(c.Key("detail-related")).Height(28).Padding(0, 10).Gap(5).Radius(9).
 		AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).Label(label)
 	bg := p.surfaceSubtle
 	border := p.border
@@ -1419,8 +1419,8 @@ func (a *app) detailRelatedButton(c *ui.Context, count int) {
 	}
 	animFg := animateButtonChrome(btn, "detail-related", bg, border, fg)
 	btn.Children(func() {
-		ui.Text(c, "不是这部？").FontSize(11.5).TextColor(p.textFaint).SingleLine().PassThrough()
-		ui.Text(c, label+" ›").FontSize(12).FontFeatures("tnum").TextColor(animFg).SingleLine().ContentTransition(ctNumeric).PassThrough()
+		ui.Text(c, "不是这部？").FontSize(11).TextColor(p.textFaint).SingleLine().PassThrough()
+		ui.Text(c, label+" ›").FontSize(12.5).FontFeatures("tnum").TextColor(animFg).SingleLine().ContentTransition(ctNumeric).PassThrough()
 	})
 	if applyPressPose(btn).Clicked() {
 		a.showRelated()
@@ -1448,13 +1448,13 @@ func (a *app) detailResumeProgress(c *ui.Context, t *titlePage) {
 	ui.Row(c).Gap(10).AlignItems(ui.Center).Padding(2, 0, 0, 0).Children(func() {
 		if h.Duration > 0 {
 			frac := min(max(h.Position/h.Duration, 0), 1)
-			ui.Progress(c, frac).Width(156).Height(3.5).Radius(2).
+			ui.Progress(c, frac).Width(156).Height(3.5).Radius(6).
 				Background(p.divider).TextColor(p.accent).Label("观看进度")
 		}
 		if epName != "" {
-			ui.Text(c, epName).FontSize(12).Bold().TextColor(p.text).SingleLine()
+			ui.Text(c, epName).FontSize(12.5).Bold().TextColor(p.text).SingleLine()
 		}
-		ui.Text(c, summary).FontSize(12).FontFeatures("tnum").TextColor(p.textMuted).SingleLine()
+		ui.Text(c, summary).FontSize(12.5).FontFeatures("tnum").TextColor(p.textMuted).SingleLine()
 	})
 }
 
@@ -1683,7 +1683,7 @@ func (a *app) detailWorkbenchHeader(c *ui.Context, candidates []library.Item, dr
 		// Right: background source scan progress or find-more-sources action.
 		switch {
 		case searching:
-			stopBtn := ui.ButtonBase(c.Key("detail-search-status")).Height(30).Padding(0, 10).Gap(6).Radius(8).
+			stopBtn := ui.ButtonBase(c.Key("detail-search-status")).Height(30).Padding(0, 10).Gap(6).Radius(9).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).
 				Tooltip("点击停止后台找源").Label("停止后台找源")
 			bg := p.accentSoft
@@ -1695,13 +1695,13 @@ func (a *app) detailWorkbenchHeader(c *ui.Context, candidates []library.Item, dr
 				loadingIndicator(c, 11, p.accent)
 				ui.Text(c, fmt.Sprintf("后台找源 %d/%d", lookup.progress.Completed, lookup.progress.Total)).
 					FontSize(12).FontFeatures("tnum").TextColor(p.accentLightText).SingleLine().ContentTransition(ctNumeric).PassThrough()
-				ui.Text(c, "· 停止").FontSize(11.5).TextColor(p.textMuted).SingleLine().PassThrough()
+				ui.Text(c, "· 停止").FontSize(11).TextColor(p.textMuted).SingleLine().PassThrough()
 			})
 			if applyPressPose(stopBtn).Clicked() {
 				a.stopScan(lookup)
 			}
 		case a.library.root != nil && (titleKey(lookup.query) != titleKey(t.name) || lookup.stopped):
-			findBtn := ui.ButtonBase(c.Key("detail-find-sources")).Height(30).Padding(0, 10).Gap(5).Radius(8).
+			findBtn := ui.ButtonBase(c.Key("detail-find-sources")).Height(30).Padding(0, 10).Gap(5).Radius(9).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).Label("查找其他来源")
 			bg := p.surfaceSubtle
 			border := p.border
@@ -1714,7 +1714,7 @@ func (a *app) detailWorkbenchHeader(c *ui.Context, candidates []library.Item, dr
 			animFg := animateButtonChrome(findBtn, "detail-find", bg, border, fg)
 			findBtn.Children(func() {
 				ui.Icon(c, librarySearchIcon).Size(12, 12).TextColor(animFg).PassThrough()
-				ui.Text(c, "查找其他来源").FontSize(12).TextColor(animFg).SingleLine().PassThrough()
+				ui.Text(c, "查找其他来源").FontSize(12.5).TextColor(animFg).SingleLine().PassThrough()
 			})
 			if applyPressPose(findBtn).Clicked() {
 				a.startTitleSearch()
@@ -1759,15 +1759,15 @@ func (a *app) detailSourceTrigger(c *ui.Context, t *titlePage, item library.Item
 	dotColor := btn.AnimateColor("detail-src-dot", detailSourceDotColor(p, meta.state, meta.tier), animColor)
 
 	btn.Children(func() {
-		ui.Box(c).Size(6.5, 6.5).Radius(3.5).Background(dotColor).PassThrough()
-		ui.Text(c, item.Entry.Label()).FontSize(13).Bold().TextColor(animFg).SingleLine().PassThrough()
+		ui.Box(c).Size(6.5, 6.5).Radius(6).Background(dotColor).PassThrough()
+		ui.Text(c, item.Entry.Label()).FontSize(12.5).Bold().TextColor(animFg).SingleLine().PassThrough()
 		if meta.isPan {
-			ui.Text(c, "网盘").FontSize(10).Bold().Padding(1, 5).Radius(4).
+			ui.Text(c, "网盘").FontSize(11).Bold().Padding(1, 5).Radius(6).
 				Background(p.goldSoft).TextColor(p.gold).SingleLine().PassThrough()
 		}
 		if meta.latencyText != "" {
 			lc := detailSourceLatencyColor(p, meta.state, meta.tier)
-			ui.Text(c, meta.latencyText).FontSize(11.5).FontFeatures("tnum").
+			ui.Text(c, meta.latencyText).FontSize(11).FontFeatures("tnum").
 				TextColor(btn.AnimateColor("detail-src-lat", lc, animColor)).
 				SingleLine().ContentTransition(ctNumeric).PassThrough()
 		}
@@ -1807,7 +1807,7 @@ func (a *app) detailWorkbenchLineSwitcher(c *ui.Context, t *titlePage) {
 	}
 	p := paletteFor(c)
 	ui.Row(c.Key("detail-line-group")).Gap(8).AlignItems(ui.Center).Shrink(1).MinWidth(0).Children(func() {
-		ui.Text(c, "线路").FontSize(12).Bold().TextColor(p.textFaint).SingleLine().Shrink(0)
+		ui.Text(c, "线路").FontSize(12.5).Bold().TextColor(p.textFaint).SingleLine().Shrink(0)
 		if len(t.detail.Sources) == 1 {
 			ui.Text(c, strings.TrimSpace(line.Name)).FontSize(12.5).TextColor(p.textMuted).SingleLine()
 			return
@@ -1821,7 +1821,7 @@ func (a *app) detailWorkbenchLineSwitcher(c *ui.Context, t *titlePage) {
 						name = fmt.Sprintf("线路 %d", i+1)
 					}
 					selected := i == t.line
-					btn := ui.ButtonBase(c.Key(fmt.Sprintf("line-%d", i))).Height(26).Padding(0, 10).Radius(6.5).
+					btn := ui.ButtonBase(c.Key(fmt.Sprintf("line-%d", i))).Height(26).Padding(0, 10).Radius(6).
 						AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).Label(name)
 					bg := ui.Transparent
 					fg := p.textMuted
@@ -1835,7 +1835,7 @@ func (a *app) detailWorkbenchLineSwitcher(c *ui.Context, t *titlePage) {
 					btn.Background(btn.AnimateColor("line-seg-bg", bg, animColor))
 					animFg := btn.AnimateColor("line-seg-fg", fg, animColor)
 					btn.Children(func() {
-						txt := ui.Text(c, name).FontSize(12).TextColor(animFg).SingleLine().PassThrough()
+						txt := ui.Text(c, name).FontSize(12.5).TextColor(animFg).SingleLine().PassThrough()
 						if selected {
 							txt.Bold()
 						}
@@ -1915,7 +1915,7 @@ func (a *app) detailSourceDrawer(c *ui.Context, candidates []library.Item) {
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
 			ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 				ui.Text(c, "切换片源").FontSize(12.5).Bold().TextColor(p.text).SingleLine()
-				ui.Text(c, "已按速度与可用性排序").FontSize(11.5).TextColor(p.textFaint).SingleLine()
+				ui.Text(c, "已按速度与可用性排序").FontSize(11).TextColor(p.textFaint).SingleLine()
 				if showFilters {
 					a.detailSourceFilterPill(c, t, 0, fmt.Sprintf("全部 %d", len(candidates)))
 					if healthyCount > 0 && failedCount > 0 {
@@ -1926,7 +1926,7 @@ func (a *app) detailSourceDrawer(c *ui.Context, candidates []library.Item) {
 					}
 				}
 			})
-			collapse := ui.ButtonBase(c.Key("detail-source-collapse")).Height(26).Padding(0, 10).Radius(7).
+			collapse := ui.ButtonBase(c.Key("detail-source-collapse")).Height(26).Padding(0, 10).Radius(6).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).Label("收起片源")
 			cBg := p.surfaceSubtle
 			cBorder := p.border
@@ -1938,7 +1938,7 @@ func (a *app) detailSourceDrawer(c *ui.Context, candidates []library.Item) {
 			}
 			animFg := animateButtonChrome(collapse, "src-collapse", cBg, cBorder, cFg)
 			collapse.Children(func() {
-				ui.Text(c, "收起").FontSize(11.5).TextColor(animFg).SingleLine().PassThrough()
+				ui.Text(c, "收起").FontSize(11).TextColor(animFg).SingleLine().PassThrough()
 			})
 			if applyPressPose(collapse).Clicked() {
 				t.sourcesExpanded = false
@@ -1980,7 +1980,7 @@ func (a *app) detailSourceFilterPill(c *ui.Context, t *titlePage, mode int, labe
 	}
 	animFg := animateButtonChrome(btn, "src-flt", bg, border, fg)
 	btn.Children(func() {
-		txt := ui.Text(c, label).FontSize(11.5).FontFeatures("tnum").TextColor(animFg).SingleLine().PassThrough()
+		txt := ui.Text(c, label).FontSize(11).FontFeatures("tnum").TextColor(animFg).SingleLine().PassThrough()
 		if active {
 			txt.Bold()
 		}
@@ -2025,18 +2025,18 @@ func (a *app) detailSourceGridCard(c *ui.Context, t *titlePage, item library.Ite
 	dotColor := btn.AnimateColor("src-card-dot", detailSourceDotColor(p, meta.state, meta.tier), animColor)
 
 	btn.Children(func() {
-		ui.Box(c).Size(6, 6).Radius(3).Background(dotColor).Shrink(0).PassThrough()
+		ui.Box(c).Size(6, 6).Radius(6).Background(dotColor).Shrink(0).PassThrough()
 		nameEl := ui.Text(c, item.Entry.Label()).FontSize(12.5).TextColor(animFg).SingleLine().Grow(1).MinWidth(0).PassThrough()
 		if bold {
 			nameEl.Bold()
 		}
 		if meta.isPan {
-			ui.Text(c, "网盘").FontSize(10).Bold().Padding(1, 5).Radius(4).
+			ui.Text(c, "网盘").FontSize(11).Bold().Padding(1, 5).Radius(6).
 				Background(p.goldSoft).TextColor(p.gold).SingleLine().Shrink(0).PassThrough()
 		}
 		if meta.latencyText != "" {
 			lc := detailSourceLatencyColor(p, meta.state, meta.tier)
-			ui.Text(c, meta.latencyText).FontSize(11.5).FontFeatures("tnum").
+			ui.Text(c, meta.latencyText).FontSize(11).FontFeatures("tnum").
 				TextColor(btn.AnimateColor("src-card-lat", lc, animColor)).
 				SingleLine().Shrink(0).ContentTransition(ctNumeric).PassThrough()
 		}
@@ -2049,7 +2049,7 @@ func (a *app) detailFailureBanner(c *ui.Context, f *episodeFailure) {
 	ui.Row(c.Key("detail-failure")).FillWidth().Padding(11, 14).Gap(12).AlignItems(ui.Center).Wrap().
 		Radius(11).Background(p.dangerSoft).Border(1, p.dangerBorder).Transition(transInlineReveal).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(220).Gap(3).Children(func() {
-			ui.Text(c, f.line+" · "+f.episode.Name).FontSize(13).Bold().TextColor(p.dangerLightText)
+			ui.Text(c, f.line+" · "+f.episode.Name).FontSize(12.5).Bold().TextColor(p.dangerLightText)
 			ui.Text(c, f.err.Error()).FontSize(12.5).Selectable().TextColor(p.textMuted)
 		})
 		a.recoveryActions(c)
@@ -2109,7 +2109,7 @@ func (a *app) detailPlaybackSection(c *ui.Context, candidates []library.Item) {
 			}
 			if len(candidates) == 0 && !searching {
 				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "片库里没有找到《"+t.name+"》。").FontSize(13).TextColor(p.textMuted).Grow(1)
+					ui.Text(c, "片库里没有找到《"+t.name+"》。").FontSize(12.5).TextColor(p.textMuted).Grow(1)
 					if len(search.groups) > 0 && primaryButton(c, "查看相近结果").Clicked() {
 						a.showRelated()
 					}
@@ -2118,7 +2118,7 @@ func (a *app) detailPlaybackSection(c *ui.Context, candidates []library.Item) {
 			return
 		}
 		if len(t.detail.Sources) == 0 {
-			ui.Text(c, "这个站点没有提供可播放分集，换一个来源试试。").FontSize(13).TextColor(p.textMuted)
+			ui.Text(c, "这个站点没有提供可播放分集，换一个来源试试。").FontSize(12.5).TextColor(p.textMuted)
 			return
 		}
 		line, ok := t.currentLine()
@@ -2127,7 +2127,7 @@ func (a *app) detailPlaybackSection(c *ui.Context, candidates []library.Item) {
 		}
 		count := len(line.Episodes)
 		if count == 0 {
-			ui.Text(c, "这条线路暂无可播放分集，换一条线路试试。").FontSize(13).TextColor(p.textMuted)
+			ui.Text(c, "这条线路暂无可播放分集，换一条线路试试。").FontSize(12.5).TextColor(p.textMuted)
 			return
 		}
 		if t.chunk*episodeChunk >= count {
@@ -2139,8 +2139,8 @@ func (a *app) detailPlaybackSection(c *ui.Context, candidates []library.Item) {
 			showChunks := count > episodeChunk
 			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
 				ui.Row(c).Grow(1).MinWidth(0).Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
-					ui.Text(c, "选集").FontSize(15).Bold().TextColor(p.text).SingleLine().Shrink(0)
-					ui.Text(c, fmt.Sprintf("共 %d 集", count)).FontSize(12).FontFeatures("tnum").
+					ui.Text(c, "选集").FontSize(14).Bold().TextColor(p.text).SingleLine().Shrink(0)
+					ui.Text(c, fmt.Sprintf("共 %d 集", count)).FontSize(12.5).FontFeatures("tnum").
 						TextColor(p.textFaint).SingleLine().Shrink(0).ContentTransition(ctNumeric)
 					if showChunks {
 						ui.Row(c).Gap(4).AlignItems(ui.Center).Wrap().Children(func() {
@@ -2154,7 +2154,7 @@ func (a *app) detailPlaybackSection(c *ui.Context, candidates []library.Item) {
 									label = fmt.Sprintf("%d–%d", revLo, revHi)
 								}
 								activeChunk := i == t.chunk
-								cBtn := ui.ButtonBase(c.Key(fmt.Sprintf("chunk-%d", i))).Height(26).Padding(0, 10).Radius(7).
+								cBtn := ui.ButtonBase(c.Key(fmt.Sprintf("chunk-%d", i))).Height(26).Padding(0, 10).Radius(6).
 									AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).Label(label)
 								cBg := p.surfaceSubtle
 								cBorder := ui.Transparent
@@ -2169,7 +2169,7 @@ func (a *app) detailPlaybackSection(c *ui.Context, candidates []library.Item) {
 								}
 								animFg := animateButtonChrome(cBtn, "chunk-pill", cBg, cBorder, cFg)
 								cBtn.Children(func() {
-									txt := ui.Text(c, label).FontSize(12).FontFeatures("tnum").TextColor(animFg).SingleLine().PassThrough()
+									txt := ui.Text(c, label).FontSize(12.5).FontFeatures("tnum").TextColor(animFg).SingleLine().PassThrough()
 									if activeChunk {
 										txt.Bold()
 									}
@@ -2188,7 +2188,7 @@ func (a *app) detailPlaybackSection(c *ui.Context, candidates []library.Item) {
 					orderText = "倒序"
 					orderTip = "切换为正序（第1集在前）"
 				}
-				orderBtn := ui.ButtonBase(c.Key("detail-ep-order")).Height(28).Padding(0, 10).Gap(5).Radius(8).
+				orderBtn := ui.ButtonBase(c.Key("detail-ep-order")).Height(28).Padding(0, 10).Gap(5).Radius(9).
 					AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).Label(orderText).Tooltip(orderTip)
 				oBg := p.surfaceSubtle
 				oBorder := p.border
@@ -2205,7 +2205,7 @@ func (a *app) detailPlaybackSection(c *ui.Context, candidates []library.Item) {
 				animOFg := animateButtonChrome(orderBtn, "ep-order", oBg, oBorder, oFg)
 				orderBtn.Children(func() {
 					ui.Icon(c, iconSortOrder).Size(12, 12).TextColor(animOFg).PassThrough()
-					ui.Text(c, orderText).FontSize(12).TextColor(animOFg).SingleLine().ContentTransition(ctReplace).PassThrough()
+					ui.Text(c, orderText).FontSize(12.5).TextColor(animOFg).SingleLine().ContentTransition(ctReplace).PassThrough()
 				})
 				if applyPressPose(orderBtn).Clicked() {
 					t.episodesDesc = !t.episodesDesc
@@ -2334,7 +2334,7 @@ func (a *app) detailEpisodeButton(c *ui.Context, key int, episode catalog.Episod
 		}
 	} else {
 		if watched {
-			bg = ui.RGBA(255, 255, 255, 0.025)
+			bg = p.fill
 			fg = p.textFaint
 		}
 		if hovered {
@@ -2349,7 +2349,7 @@ func (a *app) detailEpisodeButton(c *ui.Context, key int, episode catalog.Episod
 		if active && gridCell {
 			ui.Row(c.Key(fmt.Sprintf("detail-episode-selected-%d", key))).Gap(4).AlignItems(ui.Center).PassThrough().Children(func() {
 				ui.Icon(c, iconPlay).Size(9, 9).TextColor(p.accent).PassThrough()
-				ui.Text(c, label).FontSize(13).Bold().FontFeatures("tnum").TextColor(animFg).SingleLine().PassThrough()
+				ui.Text(c, label).FontSize(12.5).Bold().FontFeatures("tnum").TextColor(animFg).SingleLine().PassThrough()
 			})
 		} else {
 			a.hoverMarqueeText(c, marqueeTextOptions{
@@ -2372,10 +2372,10 @@ func (a *app) detailEpisodeButton(c *ui.Context, key int, episode catalog.Episod
 		}
 		if active {
 			if progress > 0 {
-				ui.Progress(c, progress).Absolute().Left(6).Right(6).Bottom(3.5).Height(2.5).Radius(1.5).
-					Background(ui.RGBA(255, 255, 255, 0.22)).TextColor(p.accent).PassThrough()
+				ui.Progress(c, progress).Absolute().Left(6).Right(6).Bottom(3.5).Height(2.5).Radius(6).
+					Background(p.fillSelected).TextColor(p.accent).PassThrough()
 			} else {
-				ui.Box(c).Absolute().Left(10).Right(10).Bottom(3.5).Height(2.5).Radius(1.5).
+				ui.Box(c).Absolute().Left(10).Right(10).Bottom(3.5).Height(2.5).Radius(6).
 					Background(ui.RGBA(255, 90, 64, 0.72)).PassThrough()
 			}
 		}

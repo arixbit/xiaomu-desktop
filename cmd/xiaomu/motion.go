@@ -519,7 +519,7 @@ func slidingSegmentedStyled(c *ui.Context, groupKey string, selected *int, activ
 		Border(1, p.border).Gap(2).Children(func() {
 		for i, label := range labels {
 			on := *selected == i
-			opt := seg.Segment(i).Grow(1).Padding(5, 10).Radius(7).Center().
+			opt := seg.Segment(i).Grow(1).Padding(5, 10).Radius(6).Center().
 				Cursor(ui.CursorPointer).Label(label)
 			fgTarget := p.textMuted
 			if on {
@@ -531,13 +531,13 @@ func slidingSegmentedStyled(c *ui.Context, groupKey string, selected *int, activ
 			applyPressPose(opt)
 			opt.Children(func() {
 				if on {
-					ui.Box(c.Key(fmt.Sprintf("seg-thumb-%s-%d", groupKey, i))).Absolute().Fill().Radius(7).
+					ui.Box(c.Key(fmt.Sprintf("seg-thumb-%s-%d", groupKey, i))).Absolute().Fill().Radius(6).
 						Background(activeBg).
 						Border(1, activeBorder).
 						Transition(transMatchIndicator(segmentedThumbMatch{group: groupKey}, false)).
 						PassThrough()
 				}
-				txt := ui.Text(c, label).FontSize(12).TextColor(fg).SingleLine().PassThrough()
+				txt := ui.Text(c, label).FontSize(12.5).TextColor(fg).SingleLine().PassThrough()
 				if on {
 					txt.Bold()
 				}

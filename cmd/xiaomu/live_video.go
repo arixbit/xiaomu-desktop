@@ -157,9 +157,9 @@ func (a *app) liveVideoWarning(c *ui.Context, p mediaPlayer) bool {
 		return false
 	}
 	ui.Column(c.Key("live-video-warning")).Absolute().Top(0).Bottom(0).Left(0).Right(0).Justify(ui.Center).AlignItems(ui.Center).PassThrough().Children(func() {
-		ui.Column(c).Padding(20).Gap(10).Radius(16).Background(ui.RGBA(9, 15, 31, 0.94)).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Padding(20).Gap(10).Radius(14).Background(ui.RGBA(9, 15, 31, 0.94)).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "直播画面解码异常").Bold().FontSize(17).TextColor(playerText)
-			ui.Text(c, "可前往 "+u.Hostname()+" 观看，或继续收听。").FontSize(13).TextColor(playerMutedText).MaxWidth(320)
+			ui.Text(c, "可前往 "+u.Hostname()+" 观看，或继续收听。").FontSize(12.5).TextColor(playerMutedText).MaxWidth(320)
 			ui.Row(c).Gap(10).Children(func() {
 				if playerGlassButton(c, "继续收听").Clicked() {
 					l.videoCheck.dismissed = true
