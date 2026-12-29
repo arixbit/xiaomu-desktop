@@ -33,6 +33,10 @@ import shutil
 import subprocess
 import sys
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path.cwd() / "scripts"))
+from build_lock import workspace_lock
+
 platform, *raw_args = sys.argv[1:]
 if platform not in ("darwin", "windows", "linux"):
     sys.exit("不支持的发布平台。")
@@ -86,7 +90,8 @@ out = Path(os.path.normpath(output_override or config.get("out") or "dist"))
 
 def build(targets, *options):
     args = build_args if macos else raw_args
-    result = subprocess.run(["go", "tool", "mygo", "build", "-platform", targets, *options, *args])
+    with workspace_lock() as lock:
+        result = subprocess.run(["go", "tool", "mygo", "build", "-platform", targets, *options, *args], **lock)
     if result.returncode:
         sys.exit(result.returncode)
 

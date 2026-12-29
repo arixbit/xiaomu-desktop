@@ -40,6 +40,8 @@ go tool mygo dev
 go tool mygo build -platform darwin/arm64,darwin/amd64
 ```
 
+在 macOS 上，如需为每次测试打包生成独立目录并管理历史版本，可用 `sh scripts/build-test.sh darwin-arm64`。其他目标、安装和可选的外置存储见[本地构建说明](local-build.md)。
+
 对外发布使用 `sh scripts/build-release.sh`，它要求签名密钥并生成在线更新所需文件。密钥保管、发布步骤和更新附件见 [发布维护说明](releasing.md)。开发模式不会自动检查更新。
 
 正式版默认在后台检查更新。发现新版后，侧边栏左下角会显示“有新版本”和提示圆点，悬停可查看版本号，点击进入更新窗口。选择“稍后提醒”后提示保留，选择“跳过此版本”后隐藏该版本的提示。
@@ -70,6 +72,8 @@ go vet ./...
 ```
 
 测试只用本地夹具，不访问网络，也不包含真实片源地址。
+
+macOS 上可选用 `sh scripts/check-local.sh` 一并运行[打包离线回归](local-build.md)和上述 Go 检查。
 
 macOS 上可额外验证真实 `mygo-player`（`libmpv`）与系统播放解码。用已安装的 FFmpeg 可运行选择性真机测试（会启动 macOS 事件循环，静音播放）：
 

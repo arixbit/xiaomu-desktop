@@ -41,6 +41,7 @@ go tool mygo dev
 go run ./cmd/xiaomu-probe -config '<配置URL>' -line '<线路名>' -n 3 -assets <dir>
 ```
 
+- 在 macOS 上管理、安装测试包或归档时，遵循 `docs/local-build.md`，外置存储按需配置。正式构建和发布遵循 `docs/releasing.md`。
 - macOS 真机可显式启用选择性原生播放测试（需安装 `ffmpeg`）：
   - `XIAOMU_NATIVE_MPV_TEST=1 go test ./cmd/xiaomu -run '^TestNativeMPV' -v -count=1 -timeout=60s`（验证本地多音轨/字幕 MKV、代理 HEVC MKV、chunked HTTP-FLV 直播）。
   - `XIAOMU_NATIVE_MEDIA_DIR=/tmp/xiaomu-local-hls go test ./cmd/xiaomu -run '^TestNative' -v -count=1 -timeout=45s`（验证本地 HLS 直播、末尾自动切集与防睡眠断言）。
