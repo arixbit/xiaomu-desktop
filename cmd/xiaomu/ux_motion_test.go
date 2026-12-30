@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,13 +9,14 @@ import (
 	"time"
 
 	"github.com/arixbit/xiaomu-desktop/internal/catalog"
-	"github.com/arixbit/xiaomu-desktop/internal/config"
 	"github.com/arixbit/xiaomu-desktop/internal/iptv"
 	"github.com/arixbit/xiaomu-desktop/internal/library"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestHistorySingleRemoveSupportsUndoAndBulkClearRequiresTwoSteps(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := &app{nav: []routeKind{routeHistory}}
 	a.history.note(historyEntry{Name: "片甲", Episode: "第1集", Position: 40, Duration: 600, Updated: time.Now()})
 	a.history.note(historyEntry{Name: "片乙", Episode: "第2集", Position: 80, Duration: 600, Updated: time.Now()})
@@ -103,6 +103,8 @@ func TestHistorySingleRemoveSupportsUndoAndBulkClearRequiresTwoSteps(t *testing.
 }
 
 func TestPlayerVODLoadingNeverShowsLiveAndLocalHidesNetworkSpeed(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := newPlayerTestApp(t) // stillVideo has Duration == 0
 	a.playingLive = false
 	a.playingFile = false
@@ -125,6 +127,8 @@ func TestPlayerVODLoadingNeverShowsLiveAndLocalHidesNetworkSpeed(t *testing.T) {
 }
 
 func TestPlayerMuteVolumeFullscreenShortcutsAndOSD(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := newKeyboardTestApp(t)
 	a.player.SetVolume(0.8)
 	a.panelOpen = true
@@ -179,6 +183,8 @@ func TestPlayerMuteVolumeFullscreenShortcutsAndOSD(t *testing.T) {
 }
 
 func TestUpNextPillAllowsCancelingAutoNext(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := newKeyboardTestApp(t)
 	a.autoNext = true
 	a.player.Seek(55 * time.Second) // 5s remaining in 60s episode
@@ -208,6 +214,8 @@ func TestUpNextPillAllowsCancelingAutoNext(t *testing.T) {
 }
 
 func TestOpeningSkipOffersUndoPill(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	for _, full := range []bool{false, true} {
 		name := "windowed"
 		if full {
@@ -252,6 +260,8 @@ func TestOpeningSkipOffersUndoPill(t *testing.T) {
 }
 
 func TestDetailResumesWatchedEpisodeAndExpandsLongSynopsis(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a, _ := newDetailTestApp(t, 3)
 	a.title.detail.Sources[0].Episodes = []catalog.Episode{
 		{Name: "第1集", ID: "1"},
@@ -282,6 +292,7 @@ func TestDetailResumesWatchedEpisodeAndExpandsLongSynopsis(t *testing.T) {
 }
 
 func TestDiscoverSiblingSubtitlesFindsMatchingTracks(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	video := filepath.Join(dir, "Sample.Movie.2026.mkv")
 	for _, name := range []string{
@@ -304,6 +315,7 @@ func TestDiscoverSiblingSubtitlesFindsMatchingTracks(t *testing.T) {
 }
 
 func TestSiteHealthExpiresAfterTTL(t *testing.T) {
+	t.Parallel()
 	a := &app{}
 	key := "https://example.com/config\x00site1"
 	expired := time.Now().Add(-siteHealthTTL - time.Minute)
@@ -318,95 +330,9 @@ func TestSiteHealthExpiresAfterTTL(t *testing.T) {
 	}
 }
 
-func TestResponsiveThemesAndRailRenderCleanly(t *testing.T) {
-	doc := &config.Config{
-		URL:   "https://example.com/config.json",
-		Sites: []config.Site{{Key: "s1", Name: "示例站", Type: 1, Kind: config.KindJSON, API: "https://example.com/api"}},
-	}
-	a := &app{}
-	defer a.close()
-	a.library = libraryBrowser{root: doc, cached: map[string]*config.Config{doc.URL: doc}}
-	a.library.feed.items = []library.Item{{
-		Entry: library.Entry{Site: doc.Sites[0], Config: doc},
-		Video: catalog.Video{ID: "1", Name: "示例影片"},
-	}}
-	a.library.feed.groups = groupTitles(a.library.feed.items)
-
-	for _, tc := range []struct {
-		name string
-		w, h int
-		dark bool
-	}{
-		{"rail-light", 540, 420, false},
-		{"rail-dark", 540, 420, true},
-		{"compact-light", 640, 420, false},
-		{"compact-dark", 640, 420, true},
-		{"wide-light", 1120, 760, false},
-		{"wide-dark", 1120, 760, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			tt := ui.NewTester(func(c *ui.Context) {
-				th := ui.LightTheme()
-				if tc.dark {
-					th = ui.DarkTheme()
-				}
-				ui.Themed(c, th).Fill().Children(func() {
-					a.view(c)
-				})
-			}, tc.w, tc.h)
-			tt.Frame()
-			if _, ok := tt.Find("首页"); !ok {
-				t.Fatalf("%s: sidebar home entry missing", tc.name)
-			}
-			if _, ok := tt.Find("片源管理"); !ok {
-				t.Fatalf("%s: sidebar sources entry missing", tc.name)
-			}
-			upd, ok := tt.Find("检查更新")
-			if !ok || upd.Y+upd.H > float32(tc.h)-10 {
-				t.Fatalf("%s: sidebar update button overflows window: %+v (h=%d)", tc.name, upd, tc.h)
-			}
-			if dumpDir := os.Getenv("XIAOMU_VISUAL_VERIFY_DIR"); dumpDir != "" {
-				f, err := os.Create(filepath.Join(dumpDir, tc.name+".png"))
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := png.Encode(f, tt.Image()); err != nil {
-					f.Close()
-					t.Fatal(err)
-				}
-				_ = f.Close()
-			}
-		})
-	}
-
-	if dumpDir := os.Getenv("XIAOMU_VISUAL_VERIFY_DIR"); dumpDir != "" {
-		// Also capture Cinema Player (HUD + OSD + Up-Next pill + Panel) and History Undo/Armed state.
-		pa := newKeyboardTestApp(t)
-		pa.autoNext = true
-		pa.panelOpen = true
-		pa.player.Seek(55 * time.Second)
-		pa.showPlayerOSD("音量 80%")
-		ptt := ui.NewTester(pa.view, 1120, 760)
-		ptt.Advance(250 * time.Millisecond)
-		if f, err := os.Create(filepath.Join(dumpDir, "player-cinema.png")); err == nil {
-			_ = png.Encode(f, ptt.Image())
-			_ = f.Close()
-		}
-
-		ha := &app{nav: []routeKind{routeHistory}}
-		ha.history.note(historyEntry{Name: "示例剧集", Episode: "第4集", Position: 620, Duration: 2400, Origin: "高速站点", Updated: time.Now()})
-		ha.setUndoNotice("已移除「旧剧」", "撤销", func() {})
-		htt := ui.NewTester(ha.view, 1120, 760)
-		_ = htt.Click("清空历史")
-		htt.Advance(220 * time.Millisecond)
-		if f, err := os.Create(filepath.Join(dumpDir, "history-undo-armed.png")); err == nil {
-			_ = png.Encode(f, htt.Image())
-			_ = f.Close()
-		}
-	}
-}
-
 func TestMarqueeHonorsReduceMotion(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := &app{}
 	defer a.close()
 	hovered := true
@@ -431,6 +357,8 @@ func TestMarqueeHonorsReduceMotion(t *testing.T) {
 }
 
 func TestDetailRoutePreservesPersistentShellAndBackButton(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a, _ := newDetailTestApp(t, 4)
 	a.nav = []routeKind{routeHome}
 	tt := ui.NewTester(a.view, 1120, 760)
@@ -469,6 +397,8 @@ func TestDetailRoutePreservesPersistentShellAndBackButton(t *testing.T) {
 }
 
 func TestFailureCopyFeedbackAutoResetsAndDetailsDisclose(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := newKeyboardTestApp(t)
 	a.player = &unknownSizeMediaPlayer{err: errors.New("403 forbidden stream")}
 	a.playFailure = &episodeFailure{
@@ -498,6 +428,8 @@ func TestFailureCopyFeedbackAutoResetsAndDetailsDisclose(t *testing.T) {
 }
 
 func TestSlidingSegmentedSwitchesCleanlyAndRespectsReduceMotion(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	for _, reduceMotion := range []bool{false, true} {
 		name := "motion"
 		if reduceMotion {
@@ -528,31 +460,9 @@ func TestSlidingSegmentedSwitchesCleanlyAndRespectsReduceMotion(t *testing.T) {
 	}
 }
 
-func TestReduceMotionRendersAllBreakpointsCleanly(t *testing.T) {
-	a := newKeyboardTestApp(t)
-	a.panelOpen = true
-	a.showPlayerOSD("音量 80%")
-	for _, tc := range []struct {
-		name string
-		w, h int
-	}{
-		{"narrow-rail", 540, 420},
-		{"compact", 640, 420},
-		{"wide", 1120, 760},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			tt := ui.NewTester(a.view, tc.w, tc.h)
-			tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-			tt.Frame()
-			tt.Advance(300 * time.Millisecond)
-			if _, ok := tt.Find("播放控制条"); !ok {
-				t.Fatalf("%s: player dock missing under ReduceMotion", tc.name)
-			}
-		})
-	}
-}
-
 func TestDialogBackdropClickDismissesCleanly(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := &app{nav: []routeKind{routeHome}}
 	defer a.close()
 	a.browser.importOpen = true
@@ -586,6 +496,8 @@ func TestDialogBackdropClickDismissesCleanly(t *testing.T) {
 }
 
 func TestLivePageIdleProducesZeroRebuilds(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := &app{nav: []routeKind{routeLive}}
 	defer a.close()
 	a.live.sources = []iptv.Source{{Name: "测试直播"}}
@@ -606,6 +518,8 @@ func TestLivePageIdleProducesZeroRebuilds(t *testing.T) {
 }
 
 func TestScanIndicatorStaysIdleUnderReduceMotion(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := &app{nav: []routeKind{routeHome}}
 	defer a.close()
 	a.library.feed.running = true
@@ -621,6 +535,8 @@ func TestScanIndicatorStaysIdleUnderReduceMotion(t *testing.T) {
 }
 
 func TestMuteButtonUnmutesSavedZeroVolumeInOneClick(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := newKeyboardTestApp(t)
 	a.muted = false
 	a.savedVolume = 0

@@ -16,6 +16,7 @@ import (
 )
 
 func TestPrivateSearchSMBUI(t *testing.T) {
+	t.Parallel()
 	north := savedSMB{ID: "north", Address: "north.example.com", Share: "Videos", Name: "家庭共享"}
 	south := savedSMB{ID: "south", Address: "south.example.com", Share: "Videos", Name: "家庭共享"}
 	unindexed := savedSMB{ID: "unindexed", Address: "unindexed.example.com", Share: "Videos", Name: "待索引共享"}

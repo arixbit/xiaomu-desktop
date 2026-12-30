@@ -27,7 +27,9 @@ func (s *bufferingStubPlayer) Err() error      { return nil }
 // appearing/disappearing resized the seek bar) for a center overlay
 // shown only while buffering or first loading.
 func TestBufferingCenterOverlay(t *testing.T) {
+	t.Parallel()
 	t.Run("buffering shows dots at center, hides idle speed, no pill text", func(t *testing.T) {
+		skipRenderOnlyUnderRace(t)
 		a := newPlayerTestApp(t)
 		a.player = &bufferingStubPlayer{mediaPlayer: a.player, ready: true, buffering: true}
 		tt := ui.NewTester(a.view, 1120, 760)
@@ -44,6 +46,7 @@ func TestBufferingCenterOverlay(t *testing.T) {
 	})
 
 	t.Run("first load shows center overlay", func(t *testing.T) {
+		skipRenderOnlyUnderRace(t)
 		a := newPlayerTestApp(t)
 		a.player = &bufferingStubPlayer{mediaPlayer: a.player, ready: false}
 		tt := ui.NewTester(a.view, 1120, 760)
@@ -57,6 +60,7 @@ func TestBufferingCenterOverlay(t *testing.T) {
 	})
 
 	t.Run("adopted episode opening shows center overlay without opening pill or bottom loading", func(t *testing.T) {
+		skipRenderOnlyUnderRace(t)
 		a := newPlayerTestApp(t)
 		stub := &bufferingStubPlayer{mediaPlayer: a.player, ready: false}
 		a.player = stub
@@ -76,6 +80,7 @@ func TestBufferingCenterOverlay(t *testing.T) {
 	})
 
 	t.Run("local file buffering shows dots without speed line", func(t *testing.T) {
+		skipRenderOnlyUnderRace(t)
 		a := newPlayerTestApp(t)
 		a.playingFile = true
 		a.player = &bufferingStubPlayer{mediaPlayer: a.player, ready: true, buffering: true}
@@ -90,6 +95,7 @@ func TestBufferingCenterOverlay(t *testing.T) {
 	})
 
 	t.Run("playing shows no overlay and no speed in controls", func(t *testing.T) {
+		skipRenderOnlyUnderRace(t)
 		a := newPlayerTestApp(t)
 		a.player = &bufferingStubPlayer{mediaPlayer: a.player, ready: true}
 		tt := ui.NewTester(a.view, 1120, 760)
@@ -103,6 +109,7 @@ func TestBufferingCenterOverlay(t *testing.T) {
 	})
 
 	t.Run("re-buffering after steady playback resets stale speed baseline", func(t *testing.T) {
+		t.Parallel()
 		a := newPlayerTestApp(t)
 		stub := &bufferingStubPlayer{mediaPlayer: a.player, ready: true, buffering: true}
 		a.player = stub
@@ -170,6 +177,7 @@ func TestBufferingCenterOverlay(t *testing.T) {
 	})
 
 	t.Run("header shows real-time speed without resizing seek bar and holds across brief gaps", func(t *testing.T) {
+		t.Parallel()
 		a := newPlayerTestApp(t)
 		// Timed player so the seek bar renders and its width can be asserted.
 		vp, err := ui.NewVideoPlayer(&timedVideo{})
@@ -241,6 +249,7 @@ func TestBufferingCenterOverlay(t *testing.T) {
 	})
 
 	t.Run("stats overlay samples speed during normal playback", func(t *testing.T) {
+		t.Parallel()
 		a := newPlayerTestApp(t)
 		a.player = &bufferingStubPlayer{mediaPlayer: a.player, ready: true, buffering: false}
 

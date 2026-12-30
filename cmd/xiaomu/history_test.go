@@ -387,6 +387,8 @@ func TestReadHistoryKeepsSMBEntries(t *testing.T) {
 }
 
 func TestHistoryViewClearUndoAndUnavailableActions(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	now := time.Now()
 	a := &app{nav: []routeKind{routeHistory}}
 	defer a.close()
@@ -447,6 +449,8 @@ func TestHistoryViewClearUndoAndUnavailableActions(t *testing.T) {
 }
 
 func TestHistoryViewClearPreservesHiddenMediaEntries(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := &app{nav: []routeKind{routeHistory}}
 	defer a.close()
 	a.media.servers = []savedMediaServer{{ID: "saved", ServerID: "server", UserID: "current"}}

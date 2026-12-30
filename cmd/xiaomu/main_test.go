@@ -96,6 +96,8 @@ func TestPlaybackHeaders(t *testing.T) {
 }
 
 func TestViewPlay(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := &app{}
 	var opened string
 	a.open = func(u string) (*ui.VideoPlayer, error) {

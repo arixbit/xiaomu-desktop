@@ -152,6 +152,8 @@ func TestHandleDroppedFilesPicksFirstPlayableVideo(t *testing.T) {
 }
 
 func TestOpenLocalFileUIEntryPointsAndShortcut(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	// 1. Welcome page button works without any imported source.
 	var opened string
 	a := &app{

@@ -16,6 +16,8 @@ import (
 )
 
 func TestSourcesS2TopTabsAndEmbeddedPanSection(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	doc := &config.Config{
 		URL: "https://example.com/vod/config.json",
 		Sites: []config.Site{
@@ -306,6 +308,8 @@ func TestSourcesBackupActionsStayInManagement(t *testing.T) {
 }
 
 func TestSourcesS2PanSectionCollapsesWhenNoPanSitesAndNoCreds(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	doc := &config.Config{
 		URL: "https://example.com/regular-only.json",
 		Sites: []config.Site{
@@ -452,6 +456,8 @@ func TestSourcesMultiProfileSwitcherOrderAndLatencySort(t *testing.T) {
 }
 
 func TestSourcesS2LiveTabListEnterLiveAndEmptyState(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	// 1. Empty live tab offers friendly guidance and opens the live dialog.
 	a := &app{nav: []routeKind{routeSources}, sourcesTab: 1}
 	defer a.close()

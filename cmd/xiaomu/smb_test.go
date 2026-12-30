@@ -44,6 +44,8 @@ func TestSMBDanmakuUsesFileName(t *testing.T) {
 }
 
 func TestSMBLibraryPlaybackAndResume(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	share := &smbMem{dirs: map[string][]smbMemItem{
 		"": {
 			{name: "Movies", dir: true},
@@ -483,6 +485,8 @@ func TestSMBAddressInput(t *testing.T) {
 }
 
 func TestSMBDialogFitsMinimumWindow(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := &app{nav: []routeKind{routeHome}}
 	defer a.close()
 	a.openAddSMB("")

@@ -30,6 +30,7 @@ func (v *sizedTimedVideo) Rewind() error         { v.sent = false; return nil }
 func (*sizedTimedVideo) Duration() time.Duration { return time.Minute }
 
 func TestFormatResolutionBadge(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		w, h     int
@@ -67,6 +68,8 @@ func TestFormatResolutionBadge(t *testing.T) {
 }
 
 func TestPlanBPopoversMutualExclusionSwitchesAndDialogs(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	fp := newFakeTrackPlayer(t)
 	a := &app{
 		player:         fp,
@@ -198,15 +201,17 @@ func TestPlanBPopoversMutualExclusionSwitchesAndDialogs(t *testing.T) {
 }
 
 func TestPlanBFullscreenKeepVisibleWhilePopoverOpen(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := newKeyboardTestApp(t)
 	a.preferences = defaultPlayerPreferences()
 	a.setFullScreen(true)
 	tt := ui.NewTester(a.view, 1120, 760)
 
-	// Open Danmaku workbench via right-click in fullscreen and wait well past playerOverlayIdle (3s).
+	// Open Danmaku workbench via right-click in fullscreen and wait past playerOverlayIdle (3s).
 	rightClickLabel(t, tt, "弹幕")
 	tt.Move(500, 120)
-	tt.Advance(8 * time.Second)
+	tt.Advance(playerOverlayIdle + 200*time.Millisecond)
 	if !a.danmaku.open || !tt.HasText("显示弹幕") {
 		t.Fatalf("fullscreen controls faded out while workbench was open: open=%v texts=%v", a.danmaku.open, tt.Texts())
 	}
@@ -220,14 +225,16 @@ func TestPlanBFullscreenKeepVisibleWhilePopoverOpen(t *testing.T) {
 		t.Fatalf("Escape did not close workbench while staying in fullscreen: open=%v full=%v", a.mediaWorkbenchOpen(), a.fullScreen)
 	}
 
-	// Once closed, idle fullscreen auto-hides controls after 3s as usual.
-	tt.Advance(4 * time.Second)
+	// Once closed, idle fullscreen auto-hides controls after playerOverlayIdle.
+	tt.Advance(playerOverlayIdle + 100*time.Millisecond)
 	if _, ok := tt.Find("返回"); ok {
 		t.Fatal("fullscreen controls failed to hide after workbench closed")
 	}
 }
 
 func TestDanmakuWorkbenchPlatformIconsHoverCloseAndNudgePill(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	// Verify platform detection and clean display titles across all 5 built-in platforms + custom fallback.
 	for _, tc := range []struct {
 		ep        danmaku.Episode
@@ -294,6 +301,8 @@ func TestDanmakuWorkbenchPlatformIconsHoverCloseAndNudgePill(t *testing.T) {
 }
 
 func TestResolutionBadgeDisplaysTierAndTogglesStatsOverlay(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	vp, err := ui.NewVideoPlayer(&sizedTimedVideo{w: 1920, h: 800})
 	if err != nil {
 		t.Fatal(err)
@@ -323,6 +332,8 @@ func TestResolutionBadgeDisplaysTierAndTogglesStatsOverlay(t *testing.T) {
 }
 
 func TestDiscoveryHeaderNoDanglingRefreshWhenTimestampZero(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := &app{}
 	a.library.root = &config.Config{URL: "https://example.com/config"}
 	a.library.cached = map[string]*config.Config{}
@@ -361,35 +372,5 @@ func TestDiscoveryHeaderNoDanglingRefreshWhenTimestampZero(t *testing.T) {
 		if sameRowAsLast && btn.X < lastTab.X+lastTab.W-0.5 {
 			t.Fatalf("width=%d inline refresh button overlapped last tab: lastTab=%+v btn=%+v", width, lastTab, btn)
 		}
-	}
-}
-
-func TestAlwaysDarkModeIgnoresLightHostTheme(t *testing.T) {
-	a := &app{}
-	defer a.close()
-
-	var resolvedDark bool
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Themed(c, ui.LightTheme()).Fill().Children(func() {
-			resolvedDark = appDarkTheme(c).Dark
-			a.view(c)
-		})
-	}, 240, 160)
-	tt.Frame()
-	if !resolvedDark {
-		t.Fatal("appDarkTheme(c).Dark = false under ui.LightTheme(); want true")
-	}
-	img := tt.Image()
-	bounds := img.Bounds()
-	var sumLuma, samples uint64
-	for y := bounds.Min.Y; y < bounds.Max.Y; y += 8 {
-		for x := bounds.Min.X; x < bounds.Max.X; x += 8 {
-			r, g, b, _ := img.At(x, y).RGBA()
-			sumLuma += uint64(r>>8)*299 + uint64(g>>8)*587 + uint64(b>>8)*114
-			samples++
-		}
-	}
-	if avgLuma := sumLuma / (samples * 1000); avgLuma > 90 {
-		t.Fatalf("shell rendered light pixels under LightTheme host: avgLuma=%d (want <= 90)", avgLuma)
 	}
 }

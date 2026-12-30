@@ -23,11 +23,13 @@ func (d *widePointerVideo) Rewind() error         { d.sent = false; return nil }
 func (*widePointerVideo) Duration() time.Duration { return time.Minute }
 
 func TestPlayerPictureClickTogglesPlayback(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := newKeyboardTestApp(t)
 	tt := ui.NewTester(a.view, 1120, 760)
 	for _, playing := range []bool{false, true} {
 		tt.ClickAt(500, 300)
-		tt.Advance(600 * time.Millisecond)
+		tt.Advance(playerClickDelay + 40*time.Millisecond)
 		if a.player.Playing() != playing {
 			t.Fatalf("picture click: playing=%v, want %v", a.player.Playing(), playing)
 		}
@@ -35,6 +37,8 @@ func TestPlayerPictureClickTogglesPlayback(t *testing.T) {
 }
 
 func TestPlayerPictureDoubleClickOnlyTogglesFullscreen(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	for _, playing := range []bool{true, false} {
 		t.Run(map[bool]string{true: "playing", false: "paused"}[playing], func(t *testing.T) {
 			a := newKeyboardTestApp(t)
@@ -49,17 +53,22 @@ func TestPlayerPictureDoubleClickOnlyTogglesFullscreen(t *testing.T) {
 					t.Fatal("first half of double click changed playback")
 				}
 				tt.ClickAt(500, 300)
-				tt.Advance(600 * time.Millisecond)
+				tt.Advance(playerClickDelay + 40*time.Millisecond)
 				if a.fullScreen != full || a.player.Playing() != playing {
 					t.Fatalf("double click: fullscreen=%v want %v, playing=%v want %v", a.fullScreen, full, a.player.Playing(), playing)
 				}
-				tt.Advance(4 * time.Second) // also exercise hidden fullscreen controls
+				if playing && full {
+					// Exercise hidden fullscreen controls once instead of 4x idle loops.
+					tt.Advance(playerOverlayIdle + 200*time.Millisecond)
+				}
 			}
 		})
 	}
 }
 
 func TestPlayerPictureIgnoresDragCancelAndOtherButtons(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	for _, gesture := range []string{"drag", "cancel", "right", "middle"} {
 		t.Run(gesture, func(t *testing.T) {
 			a := newKeyboardTestApp(t)
@@ -77,7 +86,7 @@ func TestPlayerPictureIgnoresDragCancelAndOtherButtons(t *testing.T) {
 				tt.PressButton(b, 500, 300)
 				tt.ReleaseButton(b, 500, 300)
 			}
-			tt.Advance(time.Second)
+			tt.Advance(playerClickDelay + 40*time.Millisecond)
 			if !a.player.Playing() || a.fullScreen {
 				t.Fatal("non-click changed playback or fullscreen")
 			}
@@ -86,6 +95,8 @@ func TestPlayerPictureIgnoresDragCancelAndOtherButtons(t *testing.T) {
 }
 
 func TestPlayerLetterboxDoesNotTogglePlayback(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	for _, size := range []struct{ w, h int }{{1120, 760}, {1600, 700}} {
 		a := newKeyboardTestApp(t)
 		p, err := ui.NewVideoPlayer(&widePointerVideo{})
@@ -103,12 +114,12 @@ func TestPlayerLetterboxDoesNotTogglePlayback(t *testing.T) {
 		for range 2 {
 			tt.ClickAt(x, y)
 		}
-		tt.Advance(time.Second)
+		tt.Advance(playerClickDelay + 40*time.Millisecond)
 		if !p.Playing() || a.fullScreen || tt.Focused("视频画面") {
 			t.Fatalf("%dx%d: letterbox consumed as a picture gesture", size.w, size.h)
 		}
 		tt.ClickAt(float32(size.w)/2, float32(size.h)/2)
-		tt.Advance(600 * time.Millisecond)
+		tt.Advance(playerClickDelay + 40*time.Millisecond)
 		if p.Playing() {
 			t.Fatal("visible picture no longer takes clicks")
 		}
@@ -116,6 +127,8 @@ func TestPlayerLetterboxDoesNotTogglePlayback(t *testing.T) {
 }
 
 func TestPlayerPointerLeavesControlsAndDialogsAlone(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := newKeyboardTestApp(t)
 	a.setFullScreen(true)
 	open := false
@@ -129,7 +142,7 @@ func TestPlayerPointerLeavesControlsAndDialogsAlone(t *testing.T) {
 	if err := tt.Click("暂停"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Advance(time.Second)
+	tt.Advance(playerClickDelay + 40*time.Millisecond)
 	if a.player.Playing() {
 		t.Fatal("pause button also clicked the picture underneath")
 	}
@@ -137,7 +150,7 @@ func TestPlayerPointerLeavesControlsAndDialogsAlone(t *testing.T) {
 		if err := tt.Click(control); err != nil {
 			t.Fatal(err)
 		}
-		tt.Advance(time.Second)
+		tt.Advance(playerClickDelay + 40*time.Millisecond)
 		if a.player.Playing() || !a.fullScreen {
 			t.Fatalf("%s triggered a picture gesture", control)
 		}
@@ -146,13 +159,15 @@ func TestPlayerPointerLeavesControlsAndDialogsAlone(t *testing.T) {
 	tt.Frame()
 	tt.ClickAt(500, 350)
 	tt.ClickAt(500, 350)
-	tt.Advance(time.Second)
+	tt.Advance(playerClickDelay + 40*time.Millisecond)
 	if a.player.Playing() || !a.fullScreen {
 		t.Fatal("dialog click reached the picture")
 	}
 }
 
 func TestPlayerPendingClickDoesNotAffectNewEpisode(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := newKeyboardTestApp(t)
 	tt := ui.NewTester(a.view, 1120, 760)
 	tt.ClickAt(500, 300)

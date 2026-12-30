@@ -10,6 +10,8 @@ import (
 )
 
 func TestLocalPosterSettingsSaveCancelAndClear(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	const token = "fixture-token"
 	a := &app{
 		nav:             []routeKind{routeHistory},
@@ -68,6 +70,8 @@ func TestLocalPosterSettingsSaveCancelAndClear(t *testing.T) {
 }
 
 func TestLocalPosterSettingsSaveFailureKeepsPreviousToken(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := &app{
 		nav:             []routeKind{routeHistory},
 		preferences:     defaultPlayerPreferences(),
@@ -90,6 +94,8 @@ func TestLocalPosterSettingsSaveFailureKeepsPreviousToken(t *testing.T) {
 }
 
 func TestLocalPosterSettingsWorkerNoTokenInput(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := &app{
 		nav:             []routeKind{routeHistory},
 		preferences:     defaultPlayerPreferences(),

@@ -456,6 +456,8 @@ func TestDoubanScrollNearBottomAutoLoadsNextPage(t *testing.T) {
 }
 
 func TestDiscoveryHeaderLayoutWideAndCompact(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := &app{}
 	a.library.root = &config.Config{URL: "https://example.com/config"}
 	a.library.cached = map[string]*config.Config{}

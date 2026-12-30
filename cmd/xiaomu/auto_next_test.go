@@ -155,6 +155,8 @@ func TestSleepAfterEpisodeSuppressesLaterEndCallbacks(t *testing.T) {
 }
 
 func TestAutoNextWhenClockStopsJustBeforeDuration(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := newKeyboardTestApp(t)
 	a.autoNext = true
 	a.setFullScreen(true)

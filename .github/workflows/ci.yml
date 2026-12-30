@@ -59,7 +59,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        suite: [player, playlist, remaining]
+        suite: [linux]
         include:
           # Keep macOS to one runner so hosted arm64 capacity limits do not abandon jobs.
           - os: macos-latest
@@ -84,26 +84,17 @@ jobs:
         with:
           go-version: ${{ steps.go-version.outputs.version }}
       - name: Vet
-        if: runner.os == 'Linux' && matrix.suite == 'remaining'
+        if: runner.os == 'Linux'
         run: go vet ./...
       - name: Test poster Worker
-        if: runner.os == 'Linux' && matrix.suite == 'remaining'
+        if: runner.os == 'Linux'
         run: node --test tools/poster-worker/worker.test.mjs
       - name: Race Test
         if: runner.os == 'Linux'
-        env:
-          SUITE: ${{ matrix.suite }}
-        run: |
-          player='^Test(Player|Danmaku)'
-          playlist='^Test(Floating|Local|Live)'
-          # The complement also covers new tests, examples and fuzz seeds.
-          case "$SUITE" in
-            player)    set -- -run "$player" ;;
-            playlist)  set -- -run "$playlist" ;;
-            remaining) set -- -skip "$player|$playlist" ;;
-            *) exit 1 ;;
-          esac
-          go test -race -vet=off -count=1 -timeout 30m "$@" ./...
+        run: go test -race -vet=off -count=1 -timeout 10m ./...
+      - name: UI Render Tests (Linux)
+        if: runner.os == 'Linux'
+        run: go test -vet=off -count=1 ./cmd/xiaomu
       - name: Test
         if: runner.os != 'Linux'
         run: go test -vet=off -count=1 ./...

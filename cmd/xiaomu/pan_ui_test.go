@@ -8,6 +8,8 @@ import (
 )
 
 func TestPanShareLoadingView(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	// Hold the loading state without sending a request to the provider.
 	a := &app{closed: true}
 	a.openPanShare(pan.ShareRef{Provider: pan.ProviderBaidu, ShareID: "sample", RawURL: "https://example.com/s/sample"})
