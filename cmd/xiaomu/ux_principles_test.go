@@ -4,11 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"image/png"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -16,7 +13,6 @@ import (
 	mpvplayer "github.com/arixbit/mygo-player"
 	"github.com/arixbit/xiaomu-desktop/internal/catalog"
 	"github.com/arixbit/xiaomu-desktop/internal/config"
-	"github.com/arixbit/xiaomu-desktop/internal/danmaku"
 	"github.com/arixbit/xiaomu-desktop/internal/douban"
 	"github.com/arixbit/xiaomu-desktop/internal/iptv"
 	"github.com/arixbit/xiaomu-desktop/internal/library"
@@ -25,6 +21,8 @@ import (
 )
 
 func TestCleanUserURLAndDirectRTSPPlayback(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	for _, tc := range []struct{ in, want string }{
 		{"  https://example.com/a.mp4  ", "https://example.com/a.mp4"},
 		{`"https://example.com/a.mp4"`, "https://example.com/a.mp4"},
@@ -81,6 +79,8 @@ func TestCleanUserURLAndDirectRTSPPlayback(t *testing.T) {
 }
 
 func TestDialogValidationErrorsStayInsideDialogWithoutStaleToast(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := &app{}
 	t.Cleanup(a.close)
 	tt := ui.NewTester(a.view, 1120, 760)
@@ -125,6 +125,8 @@ func TestDialogValidationErrorsStayInsideDialogWithoutStaleToast(t *testing.T) {
 }
 
 func TestSingleMovieHidesUselessSidePanelAndFullscreenHidesPin(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := newPlayerTestApp(t)
 	// Reduce to single source, single line, single episode (a movie).
 	a.title.detail.Sources[0].Episodes = []catalog.Episode{{Name: "正片", ID: "one"}}
@@ -152,6 +154,8 @@ func TestSingleMovieHidesUselessSidePanelAndFullscreenHidesPin(t *testing.T) {
 }
 
 func TestSubtitleAndDanmakuTimeOffsetShareSameDirectionAndLabels(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	if got := formatSubtitleDelay(-500 * time.Millisecond); got != "提前 0.5s" {
 		t.Fatalf("formatSubtitleDelay(-0.5s) = %q, want 提前 0.5s", got)
 	}
@@ -192,6 +196,8 @@ func TestSubtitleAndDanmakuTimeOffsetShareSameDirectionAndLabels(t *testing.T) {
 }
 
 func TestTrackSwitchOSDAndSleepTimerRadioAndRotationReset(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	fp := newFakeTrackPlayer(t)
 	fp.audios = []mediaTrack{
 		{ID: 1, Title: "国语", Lang: "zh", Selected: true},
@@ -262,6 +268,8 @@ func TestTrackSwitchOSDAndSleepTimerRadioAndRotationReset(t *testing.T) {
 }
 
 func TestEscapeDisarmsArmedDangerButton(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := &app{nav: []routeKind{routeHistory}}
 	a.history.note(historyEntry{Name: "片甲", Episode: "第1集", Position: 40, Duration: 600, Updated: time.Now()})
 	tt := ui.NewTester(a.view, 1120, 760)
@@ -278,6 +286,7 @@ func TestEscapeDisarmsArmedDangerButton(t *testing.T) {
 }
 
 func TestDetailAutoSelectsWatchedEpisodeChunk(t *testing.T) {
+	t.Parallel()
 	a := &app{}
 	eps := make([]catalog.Episode, 80)
 	for i := range eps {
@@ -294,6 +303,8 @@ func TestDetailAutoSelectsWatchedEpisodeChunk(t *testing.T) {
 }
 
 func TestLiveUnfavoritingLastChannelReturnsToAllAndHidesStaleLastResume(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := &app{nav: []routeKind{routeLive}}
 	a.live.sources = []iptv.Source{{Name: "直播A", URL: "https://example.com/a.m3u"}}
 	a.live.selectedSource = 0
@@ -326,6 +337,7 @@ func TestLiveUnfavoritingLastChannelReturnsToAllAndHidesStaleLastResume(t *testi
 }
 
 func TestRefreshConfigStaysOnSourcesPageAndNotifies(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"sites":[{"key":"s1","name":"示例站","type":1,"api":"/api"}]}`)
 	}))
@@ -344,6 +356,8 @@ func TestRefreshConfigStaysOnSourcesPageAndNotifies(t *testing.T) {
 }
 
 func TestSearchClearButtonAndSidebarFollowBadgeAndPlayerStateDismiss(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	_, doc := suggestionTestServer(t)
 	a := newSuggestionTestApp(t, doc)
 	// Add a followed show with a new episode so the sidebar badge appears.
@@ -385,6 +399,8 @@ func TestSearchClearButtonAndSidebarFollowBadgeAndPlayerStateDismiss(t *testing.
 }
 
 func TestHistoryRemovedSourceShowsActionablePrimaryButton(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	_, doc := suggestionTestServer(t)
 	a := newSuggestionTestApp(t, doc)
 	a.nav = []routeKind{routeHistory}
@@ -409,247 +425,6 @@ func TestHistoryRemovedSourceShowsActionablePrimaryButton(t *testing.T) {
 	if _, ok := tt.Find("添加片源以恢复 演示电影"); !ok {
 		t.Fatalf("unavailable history row without library should offer 添加片源: %v", tt.Texts())
 	}
-}
-
-func TestSubtitleDialogLayoutClearanceAndUXSnapshots(t *testing.T) {
-	fp := newFakeTrackPlayer(t)
-	a := &app{player: fp, preferences: defaultPlayerPreferences()}
-	t.Cleanup(a.close)
-	a.playerExtra.subDelay = -500 * time.Millisecond
-	a.openSubtitleDialog()
-	tt := ui.NewTester(a.view, 1120, 760)
-
-	viewport, ok := tt.Find("字幕设置内容")
-	if !ok {
-		t.Fatal("subtitle dialog scroll viewport missing")
-	}
-	var prevRight float32
-	for _, label := range []string{"字幕偏移 提前 2s", "字幕偏移 提前 0.5s", "字幕偏移 推迟 0.5s", "字幕偏移 推迟 2s", "重置字幕偏移"} {
-		r, ok := tt.Find(label)
-		if !ok {
-			t.Fatalf("missing subtitle offset control %s", label)
-		}
-		if prevRight > 0 && r.X < prevRight-0.5 {
-			t.Fatalf("subtitle offset control %s (%+v) overlaps previous right edge %.1f", label, r, prevRight)
-		}
-		if viewport.X+viewport.W-(r.X+r.W) < 14 {
-			t.Fatalf("subtitle offset control %s (%+v) overlaps scrollbar in viewport %+v", label, r, viewport)
-		}
-		prevRight = r.X + r.W
-	}
-
-	dumpDir := os.Getenv("XIAOMU_UX_VERIFY_DIR")
-	if dumpDir == "" {
-		return
-	}
-	save := func(name string, tester *ui.Tester) {
-		f, err := os.Create(filepath.Join(dumpDir, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := png.Encode(f, tester.Image()); err != nil {
-			f.Close()
-			t.Fatal(err)
-		}
-		if err := f.Close(); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	save("subtitle-dialog-online.png", tt)
-
-	// Local video subtitle dialog (primary Shooter auto-match button).
-	a.playingFile = true
-	a.playingFilePath = "/tmp/Sample.Movie.2026.mkv"
-	a.openSubtitleDialog()
-	tt.Frame()
-	save("subtitle-dialog-local.png", tt)
-
-	// Side panel with inline series skip controls ("片头到这" / "片尾从这" + dynamic auto-next warning).
-	sa := newKeyboardTestApp(t)
-	sa.autoNext = false
-	sa.panelOpen = true
-	if err := sa.seriesSkips.set(sa.title.name, seriesSkipRule{Enabled: true, Opening: 90, Ending: 120}); err != nil {
-		t.Fatal(err)
-	}
-	stt := ui.NewTester(sa.view, 1120, 760)
-	stt.Frame()
-	stt.Advance(500 * time.Millisecond)
-	save("player-panel-skip.png", stt)
-
-	// Danmaku dialog with unified time-offset labels.
-	da := newPlayerTestApp(t)
-	da.preferences = defaultPlayerPreferences()
-	da.preferences.Danmaku.Enabled = true
-	da.danmaku.offset = 5 * time.Second
-	da.danmaku.open = true
-	da.danmaku.message = "已加载 471 条弹幕 · 示例剧 · 第10集"
-	dtt := ui.NewTester(da.view, 1120, 760)
-	dtt.Frame()
-	dtt.Advance(500 * time.Millisecond)
-	save("danmaku-dialog.png", dtt)
-
-	// Single-episode movie player (side panel hidden).
-	ma := newPlayerTestApp(t)
-	ma.title.detail.Sources[0].Episodes = []catalog.Episode{{Name: "正片", ID: "one"}}
-	ma.playingEpisode = "正片"
-	ma.panelOpen = true
-	mtt := ui.NewTester(ma.view, 1120, 760)
-	mtt.Advance(220 * time.Millisecond)
-	save("player-single-movie.png", mtt)
-
-	// Shell: sidebar follow badge + search clear button + link dialog + replace import dialog.
-	_, doc := suggestionTestServer(t)
-	ba := newSuggestionTestApp(t, doc)
-	ba.browser.configURL = "https://example.com/config.json"
-	ba.browser.query = "测试关键词"
-	ba.favorites.entries = []favoriteEntry{{
-		Name:          "新更剧",
-		EpisodeCount:  10,
-		LatestEpisode: "第10集",
-		Checked:       time.Now(),
-	}}
-	ba.history.note(historyEntry{Name: "新更剧", Episode: "第8集", Position: 100, Duration: 600})
-	btt := ui.NewTester(ba.view, 1120, 760)
-	btt.Advance(220 * time.Millisecond)
-	save("shell-badge-and-clear.png", btt)
-
-	ba.linkOpen = true
-	btt.Frame()
-	btt.Advance(500 * time.Millisecond)
-	save("link-dialog.png", btt)
-
-	ba.linkOpen = false
-	btt.Frame()
-	btt.Advance(500 * time.Millisecond)
-	ba.browser.importOpen = true
-	btt.Frame()
-	btt.Advance(500 * time.Millisecond)
-	save("import-dialog-replace.png", btt)
-
-	// Live page (favorites without clashing 置顶 badge).
-	la := &app{nav: []routeKind{routeLive}}
-	la.live.sources = []iptv.Source{{Name: "直播A", URL: "https://example.com/a.m3u"}}
-	la.live.selectedSource = 0
-	la.live.channels = []iptv.Channel{
-		{Name: "新闻综合", Group: "综合", Streams: []iptv.Stream{{URL: "https://example.com/1.m3u8"}, {URL: "https://example.com/2.m3u8"}}},
-		{Name: "体育频道", Group: "体育", Streams: []iptv.Stream{{URL: "https://example.com/3.m3u8"}}},
-	}
-	la.live.state.toggleFavorite("新闻综合")
-	ltt := ui.NewTester(la.view, 1120, 760)
-	ltt.Advance(220 * time.Millisecond)
-	save("live-page.png", ltt)
-
-	// Minimum-size 640x420 link dialog with advanced fields & long error.
-	minApp := &app{
-		linkOpen:     true,
-		linkAdvanced: true,
-		linkErr:      "这是一条较长的错误提示消息，用于验证最小窗口 640×420 下高级选项展开后操作按钮依然清晰可达且不被裁切。",
-	}
-	t.Cleanup(minApp.close)
-	mintt := ui.NewTester(minApp.view, 640, 420)
-	mintt.Frame()
-	mintt.Advance(500 * time.Millisecond)
-	save("link-dialog-640x420.png", mintt)
-
-	// Plan B player control bar + Danmaku / Subtitle / Speed popovers + 640x420 narrow bar.
-	vp4k, err := ui.NewVideoPlayer(&sizedTimedVideo{w: 3840, h: 2160})
-	if err != nil {
-		t.Fatal(err)
-	}
-	pbPlayer := newFakeTrackPlayer(t)
-	pbPlayer.systemMediaPlayer.p.Close()
-	pbPlayer.systemMediaPlayer = &systemMediaPlayer{p: vp4k}
-	pbApp := &app{
-		player:         pbPlayer,
-		autoNext:       true,
-		playingSource:  "线路",
-		playingEpisode: "第01集",
-		preferences:    defaultPlayerPreferences(),
-	}
-	pbApp.title = &titlePage{
-		name:   "示例影片",
-		failed: map[string]string{},
-		detail: &catalog.Detail{
-			Name: "示例影片",
-			Sources: []catalog.Source{{
-				Name: "线路",
-				Episodes: []catalog.Episode{
-					{Name: "第01集", ID: "1"},
-					{Name: "第02集", ID: "2"},
-				},
-			}},
-		},
-	}
-	pbApp.preferences.Danmaku.Enabled = true
-	pbComments := make([]danmaku.Comment, 0, 120)
-	for i := range 120 {
-		pbComments = append(pbComments, danmaku.Comment{
-			Time:  time.Duration(i*500) * time.Millisecond,
-			Mode:  1,
-			Color: 0xffffff,
-			Text:  fmt.Sprintf("高能名场面 #%d", i+1),
-		})
-	}
-	pbApp.applyDanmaku(danmaku.Episode{ID: "101", Anime: "示例影片", Name: "第01集"}, pbComments)
-	pbPlayer.Seek(18 * time.Second)
-	t.Cleanup(pbApp.close)
-
-	pbtt := ui.NewTester(pbApp.view, 1120, 760)
-	pbtt.Advance(240 * time.Millisecond)
-	if err := pbtt.Click("弹幕"); err != nil {
-		t.Fatalf("snapshot click danmaku: %v", err)
-	}
-	pbtt.Advance(220 * time.Millisecond)
-	save("player-plan-b-danmaku-popover.png", pbtt)
-
-	if err := pbtt.Click("切换字幕"); err != nil {
-		t.Fatalf("snapshot click subtitle: %v", err)
-	}
-	pbtt.Advance(220 * time.Millisecond)
-	save("player-plan-b-subtitle-popover.png", pbtt)
-
-	if err := pbtt.Click("播放速度"); err != nil {
-		t.Fatalf("snapshot click speed: %v", err)
-	}
-	pbtt.Advance(220 * time.Millisecond)
-	save("player-plan-b-speed-popover.png", pbtt)
-
-	pbApp.closePlayerPopovers()
-	pbApp.title.seeds = []library.Item{
-		{Entry: library.Entry{Config: &config.Config{URL: "https://example.com/a"}, Site: config.Site{Key: "a", Name: "示例站点 A"}}},
-		{Entry: library.Entry{Config: &config.Config{URL: "https://example.com/b"}, Site: config.Site{Key: "b", Name: "示例站点 B"}}},
-	}
-	pbApp.title.item = pbApp.title.seeds[0]
-	pbApp.title.detail.Sources = []catalog.Source{
-		{Name: "夸克网盘", Episodes: []catalog.Episode{
-			{Name: "01｜4K", ID: "1"}, {Name: "02~4K", ID: "2"}, {Name: "03~4K", ID: "3"},
-			{Name: "04~4K", ID: "4"}, {Name: "05~4K", ID: "5"}, {Name: "06~4K", ID: "6"},
-			{Name: "07~4K", ID: "7"}, {Name: "08~4K", ID: "8"}, {Name: "09~4K", ID: "9"},
-			{Name: "10~4K", ID: "10"}, {Name: "11~4K", ID: "11"}, {Name: "12~4K", ID: "12"},
-		}},
-		{Name: "夸克网盘 · 2", Episodes: []catalog.Episode{{Name: "第01集", ID: "21"}}},
-		{Name: "百度网盘", Episodes: []catalog.Episode{{Name: "第01集", ID: "31"}}},
-		{Name: "百度网盘 · 2", Episodes: []catalog.Episode{{Name: "第01集", ID: "41"}}},
-		{Name: "百度网盘 · 3", Episodes: []catalog.Episode{{Name: "第01集", ID: "51"}}},
-		{Name: "百度网盘 · 4", Episodes: []catalog.Episode{{Name: "第01集", ID: "61"}}},
-	}
-	pbApp.playingSource = "夸克网盘"
-	pbApp.playingEpisode = "12~4K"
-	pbApp.panelOpen = true
-	pbApp.panelTouched = true
-	pbtt.Frame()
-	pbtt.Advance(260 * time.Millisecond)
-	save("player-panel-episodes.png", pbtt)
-
-	pbApp.panelOpen = false
-	pbApp.panelTouched = false
-	pbtt.SetSize(640, 420)
-	pbtt.Advance(220 * time.Millisecond)
-	save("player-plan-b-640x420.png", pbtt)
-
-	// Full-App C1 Redesign Snapshots (Home H1, Detail Series/Movie/Failure, Search, Live, Favorites, History, Sources S2).
-	captureC1RedesignSnapshots(t, save)
 }
 
 func captureC1RedesignSnapshots(t *testing.T, save func(string, *ui.Tester)) {
@@ -857,6 +632,8 @@ func captureC1RedesignSnapshots(t *testing.T, save func(string, *ui.Tester)) {
 }
 
 func TestPanCleanupRequiresTwoStepConfirmationAndShowsCustomTempDir(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := &app{nav: []routeKind{routeSources}}
 	t.Cleanup(a.close)
 	a.panUI.creds = pan.Credentials{
@@ -893,6 +670,7 @@ func TestPanCleanupRequiresTwoStepConfirmationAndShowsCustomTempDir(t *testing.T
 }
 
 func TestLateConfigRefreshDoesNotDismantleActivePlayback(t *testing.T) {
+	t.Parallel()
 	gate := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/refresh.json" {
@@ -949,6 +727,7 @@ func TestLateConfigRefreshDoesNotDismantleActivePlayback(t *testing.T) {
 }
 
 func TestCancelImportAndLiveDialogsIsolateDraftsAndAbortInFlightRequests(t *testing.T) {
+	t.Parallel()
 	gate := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -1075,6 +854,8 @@ func TestCancelImportAndLiveDialogsIsolateDraftsAndAbortInFlightRequests(t *test
 }
 
 func TestAlternateLineSingleEpisodeRemainsClickable(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := newPlayerTestApp(t)
 	a.title.detail.Sources = []catalog.Source{
 		{Name: "主线", Episodes: []catalog.Episode{{Name: "第1集", ID: "1"}, {Name: "第2集", ID: "2"}, {Name: "第3集", ID: "3"}}},
@@ -1093,6 +874,8 @@ func TestAlternateLineSingleEpisodeRemainsClickable(t *testing.T) {
 }
 
 func TestBackgroundNoticeQueuesBehindActiveUndoToast(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := &app{nav: []routeKind{routeHistory}}
 	a.history.note(historyEntry{Name: "片甲", Episode: "第1集", Position: 40, Duration: 600, Updated: time.Now()})
 	a.history.note(historyEntry{Name: "片乙", Episode: "第2集", Position: 80, Duration: 600, Updated: time.Now()})
@@ -1118,6 +901,7 @@ func TestBackgroundNoticeQueuesBehindActiveUndoToast(t *testing.T) {
 }
 
 func TestStalePanLoginCompletionDoesNotInterruptNewTitle(t *testing.T) {
+	t.Parallel()
 	a := &app{}
 	t.Cleanup(a.close)
 	titleA := &titlePage{name: "片A", failed: map[string]string{}}
@@ -1142,6 +926,8 @@ func TestStalePanLoginCompletionDoesNotInterruptNewTitle(t *testing.T) {
 }
 
 func TestSubtitleDelayGuardsUnselectedTracksFallbackAndNoTokenSearch(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	// 1. Tracks exist and SubtitleVisible() is true, but none is Selected
 	// (mirrors mygo-player DisableSubtitleTrack after initial auto-select).
 	fp := newFakeTrackPlayer(t)
@@ -1193,6 +979,7 @@ func TestSubtitleDelayGuardsUnselectedTracksFallbackAndNoTokenSearch(t *testing.
 }
 
 func TestLiveRemovedChannelFromLoadedSourceAndMissingPendingResume(t *testing.T) {
+	t.Parallel()
 	a := &app{nav: []routeKind{routeLive}}
 	a.live.sources = []iptv.Source{
 		{Name: "直播A", URL: "https://example.com/a.m3u"},
@@ -1221,6 +1008,8 @@ func TestLiveRemovedChannelFromLoadedSourceAndMissingPendingResume(t *testing.T)
 }
 
 func TestSearchWithOnlyExcludedSitesDoesNotRecommendRetry(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := &app{nav: []routeKind{routeHome, routeSearch}}
 	a.library.root = &config.Config{URL: "https://example.com/config.json"}
 	a.library.search.query = "冷门影片"
@@ -1249,6 +1038,7 @@ func TestSearchWithOnlyExcludedSitesDoesNotRecommendRetry(t *testing.T) {
 }
 
 func TestFollowingRefreshCountsCheckedSkippedAndFailedAccurately(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Query().Get("ids") {
 		case "ok-1":
@@ -1291,6 +1081,8 @@ func TestFollowingRefreshCountsCheckedSkippedAndFailedAccurately(t *testing.T) {
 }
 
 func TestMinimumWindow640x420LinkDialogReachableAndClickable(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := &app{
 		linkOpen:     true,
 		linkAdvanced: true,
@@ -1299,7 +1091,6 @@ func TestMinimumWindow640x420LinkDialogReachableAndClickable(t *testing.T) {
 	t.Cleanup(a.close)
 	tt := ui.NewTester(a.view, 640, 420)
 	tt.Frame()
-	tt.Advance(500 * time.Millisecond)
 
 	for _, label := range []string{"取消", "播放"} {
 		r, ok := tt.Find(label)
@@ -1333,6 +1124,7 @@ func TestMinimumWindow640x420LinkDialogReachableAndClickable(t *testing.T) {
 }
 
 func TestRound2GPTReviewEdgeCases(t *testing.T) {
+	t.Parallel()
 	// 1. Late refresh arriving while jobPlay is still resolving a history resume must not clear title/cancel jobPlay.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

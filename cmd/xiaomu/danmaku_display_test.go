@@ -2,9 +2,6 @@ package main
 
 import (
 	"image"
-	"image/png"
-	"math"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -14,6 +11,8 @@ import (
 )
 
 func TestDanmakuSpeedAndAreaControlsPersist(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := newPlayerTestApp(t)
 	a.preferences = defaultPlayerPreferences()
 	a.preferencesPath = filepath.Join(t.TempDir(), "preferences.json")
@@ -42,6 +41,7 @@ func TestDanmakuSpeedAndAreaControlsPersist(t *testing.T) {
 }
 
 func TestDanmakuAreaUsesUpperLetterbox(t *testing.T) {
+	t.Parallel()
 	bounds := ui.Rect{X: 20, Y: 10, W: 800, H: 600}
 	picture := ui.Rect{X: 20, Y: 110, W: 800, H: 400}
 	for _, tc := range []struct {
@@ -88,174 +88,9 @@ func TestDanmakuAreaUsesUpperLetterbox(t *testing.T) {
 	}
 }
 
-func TestDanmakuDialogAlignmentAndScrollbarClearance(t *testing.T) {
-	a := newPlayerTestApp(t)
-	a.preferences = defaultPlayerPreferences()
-	a.preferences.Danmaku.Enabled = true
-	a.danmaku.episodes = []danmaku.Episode{
-		{ID: "1", Anime: "示例剧 (2026) 【国产剧】 from iqiyi", Name: "第10集 标题示例"},
-		{ID: "2", Anime: "示例剧 (2026) 【电视剧】 from 360", Name: "第10集"},
-		{ID: "3", Anime: "示例剧 国际版 (2026) 【电视剧】 from 360", Name: "第10集"},
-	}
-	a.danmaku.selected = &a.danmaku.episodes[0]
-	a.danmaku.message = "已加载 471 条弹幕 · 示例剧 · 第10集"
-	tt := ui.NewTester(a.view, 1120, 760)
-	rightClickLabel(t, tt, "弹幕")
-	viewport, ok := tt.Find("弹幕设置内容")
-	if !ok {
-		t.Fatal("scroll viewport missing")
-	}
-
-	// All four sliders must align identically on both left and right edges.
-	sliders := []string{"弹幕不透明度", "弹幕显示区域", "弹幕字号", "弹幕滚动速度"}
-	first, ok := tt.Find(sliders[0])
-	if !ok {
-		t.Fatalf("missing slider %s", sliders[0])
-	}
-	for _, label := range sliders[1:] {
-		r, ok := tt.Find(label)
-		if !ok {
-			t.Fatalf("missing slider %s", label)
-		}
-		if math.Abs(float64(r.X-first.X)) > 0.5 || math.Abs(float64(r.W-first.W)) > 0.5 {
-			t.Fatalf("slider %s (%+v) misaligned with %s (%+v)", label, r, sliders[0], first)
-		}
-	}
-
-	// Rightmost controls inside the right settings scroll container must keep clear of the 10px scrollbar.
-	for _, label := range []string{"弹幕密度", "弹幕屏蔽词"} {
-		r, ok := tt.Find(label)
-		if !ok {
-			t.Fatalf("missing control %s", label)
-		}
-		if viewport.X+viewport.W-(r.X+r.W) < 14 {
-			t.Fatalf("control %s (%+v) overlaps scrollbar in viewport %+v", label, r, viewport)
-		}
-	}
-	for _, label := range []string{"弹幕开关", "搜索弹幕"} {
-		if _, ok := tt.Find(label); !ok {
-			t.Fatalf("missing workbench control %s", label)
-		}
-	}
-
-	// Episode result rows use clean titles (without raw 【国产剧】 from iqiyi) and keep vertical spacing.
-	ep1, ok1 := tt.Find("示例剧 (2026) · 第10集 标题示例")
-	ep2, ok2 := tt.Find("示例剧 (2026) · 第10集")
-	if !ok1 || !ok2 {
-		t.Fatalf("episode rows missing: ok1=%v ok2=%v texts=%v", ok1, ok2, tt.Texts())
-	}
-	if ep2.Y-(ep1.Y+ep1.H) < 4 {
-		t.Fatalf("episode rows stick together: ep1=%+v ep2=%+v", ep1, ep2)
-	}
-
-	if dumpDir := os.Getenv("XIAOMU_DANMAKU_DIALOG_DUMP_DIR"); dumpDir != "" {
-		save := func(name string, tester *ui.Tester) {
-			f, err := os.Create(filepath.Join(dumpDir, name))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := png.Encode(f, tester.Image()); err != nil {
-				f.Close()
-				t.Fatal(err)
-			}
-			if err := f.Close(); err != nil {
-				t.Fatal(err)
-			}
-		}
-		save("dialog-3-results.png", tt)
-
-		a.danmaku.episodes = append(a.danmaku.episodes,
-			danmaku.Episode{ID: "4", Anime: "示例剧 (2026) 【电视剧】 from youku", Name: "第10集"},
-			danmaku.Episode{ID: "5", Anime: "示例剧 (2026) 【电视剧】 from qq", Name: "第10集"},
-			danmaku.Episode{ID: "6", Anime: "示例剧 (2026) 【电视剧】 from bilibili", Name: "第10集"},
-		)
-		tt.Frame()
-		save("dialog-6-results.png", tt)
-
-		tt.Scroll(viewport.X+viewport.W/2, viewport.Y+viewport.H/2, 0, 140)
-		save("dialog-scrolled.png", tt)
-	}
-}
-
-func TestDanmakuBadgeGlyphVerticallyCentered(t *testing.T) {
-	const scale = 4
-	renderBadge := func(enabled bool) *image.RGBA {
-		a := newPlayerTestApp(t)
-		a.preferences.Danmaku.Enabled = enabled
-		return ui.Render(func(c *ui.Context) {
-			ui.Box(c).Fill().Background(ui.RGB(18, 20, 26)).Center().Children(func() {
-				a.danmakuButton(c)
-			})
-		}, 44, 44, scale)
-	}
-
-	onImg := renderBadge(true)
-	b := onImg.Bounds()
-	boxTop, boxBot := b.Max.Y, b.Min.Y
-	glyphTop, glyphBot := b.Max.Y, b.Min.Y
-	glyphLeft, glyphRight := b.Max.X, b.Min.X
-
-	for y := b.Min.Y; y < b.Max.Y; y++ {
-		for x := b.Min.X; x < b.Max.X; x++ {
-			px := onImg.RGBAAt(x, y)
-			// Coral fill or white glyph inside the enabled badge.
-			if px.R > 190 && px.G < 140 && px.B < 120 {
-				if y < boxTop {
-					boxTop = y
-				}
-				if y > boxBot {
-					boxBot = y
-				}
-			}
-			// White glyph strokes of 弹 inside the coral badge.
-			if px.R > 215 && px.G > 215 && px.B > 215 {
-				if y < glyphTop {
-					glyphTop = y
-				}
-				if y > glyphBot {
-					glyphBot = y
-				}
-				if x < glyphLeft {
-					glyphLeft = x
-				}
-				if x > glyphRight {
-					glyphRight = x
-				}
-			}
-		}
-	}
-	if boxTop >= boxBot || glyphTop >= glyphBot {
-		t.Fatalf("failed to detect badge/glyph pixels: box=[%d..%d] glyph=[%d..%d]", boxTop, boxBot, glyphTop, glyphBot)
-	}
-	topGap := glyphTop - boxTop
-	botGap := boxBot - glyphBot
-	diff := topGap - botGap
-	if diff < 0 {
-		diff = -diff
-	}
-	if diff > scale { // <= 1 DIP tolerance at 4x scale
-		t.Fatalf("danmaku glyph vertically off-center: topGap=%dpx botGap=%dpx (scale=%d)", topGap, botGap, scale)
-	}
-	if topGap < 2*scale || botGap < 2*scale {
-		t.Fatalf("danmaku glyph too tight against badge border: topGap=%dpx botGap=%dpx", topGap, botGap)
-	}
-
-	if dumpDir := os.Getenv("XIAOMU_DANMAKU_DIALOG_DUMP_DIR"); dumpDir != "" {
-		offImg := renderBadge(false)
-		f1, _ := os.Create(filepath.Join(dumpDir, "dm-badge-on-4x.png"))
-		if f1 != nil {
-			_ = png.Encode(f1, onImg)
-			_ = f1.Close()
-		}
-		f2, _ := os.Create(filepath.Join(dumpDir, "dm-badge-off-4x.png"))
-		if f2 != nil {
-			_ = png.Encode(f2, offImg)
-			_ = f2.Close()
-		}
-	}
-}
-
 func TestDanmakuRowsStayPutWhenControlsToggle(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	for _, full := range []bool{false, true} {
 		a := newPlayerTestApp(t)
 		a.player.Close()

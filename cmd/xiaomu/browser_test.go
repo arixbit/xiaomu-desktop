@@ -19,6 +19,7 @@ import (
 )
 
 func TestBrowserFlow(t *testing.T) {
+	t.Parallel()
 	engine, err := os.ReadFile("../../internal/drpy/testdata/engine.js")
 	if err != nil {
 		t.Fatal(err)
@@ -197,6 +198,7 @@ func TestBrowserFlow(t *testing.T) {
 }
 
 func TestCanceledJobDoesNotApply(t *testing.T) {
+	t.Parallel()
 	for _, closeWindow := range []bool{false, true} {
 		t.Run(fmt.Sprintf("close=%v", closeWindow), func(t *testing.T) {
 			updates := make(chan func(), 1)
@@ -228,6 +230,7 @@ func TestCanceledJobDoesNotApply(t *testing.T) {
 }
 
 func TestNewJobReplacesOnlyTheOneInItsSlot(t *testing.T) {
+	t.Parallel()
 	updates := make(chan func(), 3)
 	a := &app{dispatch: func(fn func()) { updates <- fn }}
 	applied := map[string]bool{}
@@ -258,6 +261,7 @@ func TestNewJobReplacesOnlyTheOneInItsSlot(t *testing.T) {
 }
 
 func TestFailedJobReportsInPlace(t *testing.T) {
+	t.Parallel()
 	a := &app{}
 	var inPlace error
 	a.run(jobTitle, "读取", func(context.Context) (jobResult, error) {
@@ -301,6 +305,7 @@ func (stubSession) Play(context.Context, string, catalog.Episode) (catalog.Playb
 func (stubSession) Close() {}
 
 func TestSiteGridArrowsMoveWithoutOpening(t *testing.T) {
+	t.Parallel()
 	a := &app{}
 	a.browser.site = library.Entry{Site: config.Site{Key: "demo", Name: "演示站点"}, Config: &config.Config{URL: "https://example.com/config"}}
 	a.browser.session = stubSession{}
@@ -332,6 +337,7 @@ func TestSiteGridArrowsMoveWithoutOpening(t *testing.T) {
 }
 
 func TestRecentUpdatesScrollLoadsMore(t *testing.T) {
+	t.Parallel()
 	var firstPage, secondPage, unexpected atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/script.js" {

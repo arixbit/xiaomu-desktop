@@ -45,6 +45,7 @@ func playerWithTwoSites(t *testing.T, lines, episodes string) (*app, library.Ite
 }
 
 func TestSavedPlaybackDiscoversSwitchableSources(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		follow    bool
@@ -102,6 +103,7 @@ func TestSavedPlaybackDiscoversSwitchableSources(t *testing.T) {
 }
 
 func TestSavedPlaybackShowsFastSourceWhileSlowLookupIsCanceledOnExit(t *testing.T) {
+	t.Parallel()
 	a, _ := playerWithTwoSites(t, "主线", "第1集$/one.mp4#第2集$/two.mp4")
 	saved := a.title.item
 	a.leavePlayer()
@@ -154,6 +156,7 @@ func TestSavedPlaybackShowsFastSourceWhileSlowLookupIsCanceledOnExit(t *testing.
 }
 
 func TestSavedPlaybackRechecksCachedMissAndTracksConfigRefresh(t *testing.T) {
+	t.Parallel()
 	a, _ := playerWithTwoSites(t, "主线", "第1集$/one.mp4#第2集$/two.mp4")
 	saved := a.title.item
 	a.leavePlayer()
@@ -188,6 +191,7 @@ func TestSavedPlaybackRechecksCachedMissAndTracksConfigRefresh(t *testing.T) {
 }
 
 func TestPlayerSwitchesKnownSourcesAndRecoversOnChosenLine(t *testing.T) {
+	t.Parallel()
 	a, other := playerWithTwoSites(t, "主线$$$备用线", "02$/broken.mp4#01$/first.mp4$$$03$/third.mp4#2$/second.mp4")
 	a.library.search.query = "示例"
 	a.nav = []routeKind{routeHome, routeSearch, routeDetail}
@@ -227,6 +231,7 @@ func TestPlayerSwitchesKnownSourcesAndRecoversOnChosenLine(t *testing.T) {
 }
 
 func TestPlayerCanChooseEpisodeMissingFromAlternateSource(t *testing.T) {
+	t.Parallel()
 	a, other := playerWithTwoSites(t, "新线路", "特别篇$/special.mp4")
 	a.title.seeds = append(a.title.seeds, other)
 	a.panelOpen = true
@@ -250,6 +255,7 @@ func TestPlayerCanChooseEpisodeMissingFromAlternateSource(t *testing.T) {
 }
 
 func TestReturningToPlayingSourceDiscardsPendingDetail(t *testing.T) {
+	t.Parallel()
 	a, other := playerWithTwoSites(t, "备用线", "01$/first.mp4")
 	old := a.player
 	results := make(chan func(), 1)
@@ -269,6 +275,7 @@ func TestReturningToPlayingSourceDiscardsPendingDetail(t *testing.T) {
 }
 
 func TestPlayerSwitchesFromPan4KFilenameToCMS1080PEpisode(t *testing.T) {
+	t.Parallel()
 	a, other := playerWithTwoSites(t, "1080P线路", "第01集$/ep1.m3u8#第02集$/ep2.m3u8#第03集$/ep3.m3u8")
 	a.title.detail.Sources = []catalog.Source{{
 		Name: "夸克4K",
@@ -298,6 +305,7 @@ func TestPlayerSwitchesFromPan4KFilenameToCMS1080PEpisode(t *testing.T) {
 }
 
 func TestPlayerSwitchesSingleMovieFromPan4KToCMS1080P(t *testing.T) {
+	t.Parallel()
 	a, other := playerWithTwoSites(t, "1080P线路", "HD1080P$/movie1080.m3u8")
 	a.title.detail.Sources = []catalog.Source{{
 		Name:     "夸克4K",
@@ -321,6 +329,7 @@ func TestPlayerSwitchesSingleMovieFromPan4KToCMS1080P(t *testing.T) {
 }
 
 func TestPlayerSourceSwitchFailureShowsOSDAllowsRetryAndBackToCurrent(t *testing.T) {
+	t.Parallel()
 	a, other := playerWithTwoSites(t, "1080P线路", "第1集$/broken.mp4")
 	a.title.seeds = append(a.title.seeds, other)
 	a.panelOpen = true
@@ -360,6 +369,7 @@ func TestPlayerSourceSwitchFailureShowsOSDAllowsRetryAndBackToCurrent(t *testing
 }
 
 func TestPlayerSameSourceUnmatchedLineShowsFeedbackAndKeepsCurrent(t *testing.T) {
+	t.Parallel()
 	a := newPlayerTestApp(t)
 	a.title.detail.Sources = []catalog.Source{
 		{Name: "4K线路", Episodes: []catalog.Episode{{Name: "第1集", ID: "1"}, {Name: "第2集", ID: "2"}, {Name: "第3集", ID: "3"}}},

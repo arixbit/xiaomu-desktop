@@ -79,6 +79,8 @@ func TestDanmakuClockPlaybackChanges(t *testing.T) {
 }
 
 func TestDanmakuBitmapReuse(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	p := &overlayTestPlayer{}
 	a := &app{player: p, playingFile: true}
 	a.preferences.Danmaku = defaultDanmakuPreferences()

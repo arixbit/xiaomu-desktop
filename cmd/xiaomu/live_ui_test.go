@@ -19,6 +19,7 @@ import (
 )
 
 func TestImportM3UShowsLiveChannels(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, "#EXTM3U\n#EXTINF:-1 group-title=\"示例分组\",演示频道\nhttps://example.com/live.m3u8\n")
 	}))
@@ -34,6 +35,7 @@ func TestImportM3UShowsLiveChannels(t *testing.T) {
 }
 
 func TestLiveChannelPresentationCleansSourceMetadata(t *testing.T) {
+	t.Parallel()
 	channel := iptv.Channel{
 		Name:    "2026-08-27 14:06:22",
 		Group:   "央视",
@@ -51,6 +53,7 @@ func TestLiveChannelPresentationCleansSourceMetadata(t *testing.T) {
 }
 
 func TestLiveUnsupportedChannelKeepsCurrentPlaybackState(t *testing.T) {
+	t.Parallel()
 	a := &app{}
 	t.Cleanup(a.close)
 	a.open = func(string) (*ui.VideoPlayer, error) { return ui.NewVideoPlayer(&stillVideo{}) }
@@ -76,6 +79,7 @@ func TestLiveUnsupportedChannelKeepsCurrentPlaybackState(t *testing.T) {
 }
 
 func TestLiveImportPlaybackAndChannelControls(t *testing.T) {
+	t.Parallel()
 	var mediaRequests []string
 	var requestsMu sync.Mutex
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -185,6 +189,7 @@ func (*failedLiveVideo) Next() (ui.VideoFrame, error) {
 func (*failedLiveVideo) Rewind() error { return nil }
 
 func TestLiveFailureTriesAlternativesOnce(t *testing.T) {
+	t.Parallel()
 	a := &app{}
 	defer a.close()
 	a.live.channels = []iptv.Channel{{Name: "演示", Streams: []iptv.Stream{{URL: "https://example.com/first.m3u8"}, {URL: "https://example.com/second.m3u8"}}}}
@@ -212,6 +217,7 @@ func TestLiveFailureTriesAlternativesOnce(t *testing.T) {
 }
 
 func TestLiveChannelListsVirtualizeLargePlaylists(t *testing.T) {
+	t.Parallel()
 	const total = 2000
 	channels := make([]iptv.Channel, total)
 	for i := range channels {
@@ -274,6 +280,7 @@ func TestLiveChannelListsVirtualizeLargePlaylists(t *testing.T) {
 }
 
 func TestLiveSupportsRTSPAndRTMPWithMPVHeaders(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		url  string
@@ -335,6 +342,8 @@ func TestLiveSupportsRTSPAndRTMPWithMPVHeaders(t *testing.T) {
 }
 
 func TestLiveHeaderConditionalSearchAndResponsiveColumns(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := &app{nav: []routeKind{routeLive}}
 	defer a.close()
 	a.live.sources = []iptv.Source{
@@ -414,6 +423,8 @@ func TestLiveHeaderConditionalSearchAndResponsiveColumns(t *testing.T) {
 }
 
 func TestLiveRedesignGroupsCleaningOverflowTrayAndBroadcastStage(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := &app{nav: []routeKind{routeLive}}
 	defer a.close()
 	a.open = func(string) (*ui.VideoPlayer, error) { return ui.NewVideoPlayer(&stillVideo{}) }

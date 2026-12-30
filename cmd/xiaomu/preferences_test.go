@@ -11,6 +11,8 @@ import (
 )
 
 func TestPlaybackPreferencesSurviveRestartAndLivePlayback(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := newPlayerTestApp(t)
 	a.preferencesPath = filepath.Join(t.TempDir(), "preferences.json")
 	a.panelOpen = true

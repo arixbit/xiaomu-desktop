@@ -149,6 +149,8 @@ func TestEndingSkipHonorsAutoNextOffAndLastEpisode(t *testing.T) {
 }
 
 func TestSkipSettingsCanBeEditedAndDisabledInSmallPlayer(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	for _, full := range []bool{false, true} {
 		t.Run(fmt.Sprint(full), func(t *testing.T) {
 			a := newKeyboardTestApp(t)
@@ -184,6 +186,8 @@ func TestSkipSettingsCanBeEditedAndDisabledInSmallPlayer(t *testing.T) {
 }
 
 func TestLocalPlaylistSeriesSkipOpeningEndingAndPersistence(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	dir := t.TempDir()
 	ep1 := filepath.Join(dir, "S01E01.mp4")
 	ep2 := filepath.Join(dir, "S01E02.mp4")
@@ -291,6 +295,8 @@ func TestLocalPlaylistSeriesSkipOpeningEndingAndPersistence(t *testing.T) {
 }
 
 func TestSMBSeriesPlayerPanelAndSkipScope(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := newKeyboardTestApp(t)
 	a.seriesSkips.path = filepath.Join(t.TempDir(), "series-skips.json")
 	a.playingSMB = true

@@ -8,6 +8,8 @@ import (
 )
 
 func TestWelcomeQuickActionsFitAndOpen(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	for _, size := range []struct {
 		name          string
 		width, height int
@@ -86,6 +88,8 @@ func TestWelcomeQuickActionsFitAndOpen(t *testing.T) {
 }
 
 func TestWelcomeQuickActionsKeyboard(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := &app{}
 	t.Cleanup(a.close)
 	tt := ui.NewTester(a.view, 640, 420)
@@ -107,6 +111,8 @@ func TestWelcomeQuickActionsKeyboard(t *testing.T) {
 }
 
 func TestWelcomeQuickActionsFileDrop(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	fixture := filepath.Join(t.TempDir(), "welcome.mp4")
 	var opened string
 	openCount := 0

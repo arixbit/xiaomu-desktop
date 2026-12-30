@@ -44,6 +44,7 @@ func rightClickLabel(t *testing.T, tt *ui.Tester, label string) {
 }
 
 func TestDanmakuPlayerSettingsAndEpisodeTransition(t *testing.T) {
+	t.Parallel()
 	a := newPlayerTestApp(t)
 	a.preferences = defaultPlayerPreferences()
 	a.preferencesPath = filepath.Join(t.TempDir(), "preferences.json")
@@ -100,6 +101,7 @@ func TestDanmakuPlayerSettingsAndEpisodeTransition(t *testing.T) {
 }
 
 func TestDanmakuRejectsStaleJobResults(t *testing.T) {
+	t.Parallel()
 	for _, action := range []string{"leave", "disable", "replace", "close", "close current", "edit episode", "edit title"} {
 		t.Run(action, func(t *testing.T) {
 			a := newPlayerTestApp(t)
@@ -162,6 +164,7 @@ func TestDanmakuRejectsStaleJobResults(t *testing.T) {
 }
 
 func TestDanmakuCancelsInFlightRequest(t *testing.T) {
+	t.Parallel()
 	started, stopped := make(chan struct{}), make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		close(started)
@@ -195,6 +198,7 @@ func TestDanmakuCancelsInFlightRequest(t *testing.T) {
 }
 
 func TestMatchDanmakuEpisode(t *testing.T) {
+	t.Parallel()
 	results := []danmaku.Episode{
 		{ID: "11", AnimeID: "a", Anime: "示例片 (2026)", Name: "第01话 开始"},
 		{ID: "12", AnimeID: "a", Anime: "示例片 (2026)", Name: "EP02: 继续"},
@@ -223,6 +227,7 @@ func TestMatchDanmakuEpisode(t *testing.T) {
 }
 
 func TestDanmakuManualEpisodeSearch(t *testing.T) {
+	t.Parallel()
 	a := newPlayerTestApp(t)
 	a.preferences = defaultPlayerPreferences()
 	var calls atomic.Int32
@@ -271,6 +276,7 @@ func TestDanmakuManualEpisodeSearch(t *testing.T) {
 }
 
 func TestDanmakuEpisodeSearchValidation(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		input string
 		want  []string
@@ -325,6 +331,8 @@ func TestDanmakuEpisodeSearchValidation(t *testing.T) {
 }
 
 func TestDanmakuOverlayPassesVideoClicks(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := newPlayerTestApp(t)
 	a.preferences = defaultPlayerPreferences()
 	a.preferences.Danmaku.Enabled = true
@@ -338,6 +346,7 @@ func TestDanmakuOverlayPassesVideoClicks(t *testing.T) {
 }
 
 func TestDanmakuDialogFitsMinimumWindow(t *testing.T) {
+	t.Parallel()
 	a := newPlayerTestApp(t)
 	a.preferences = defaultPlayerPreferences()
 	a.danmaku.episodes = []danmaku.Episode{{ID: "101", Anime: "示例片", Name: "第1话"}}
@@ -377,6 +386,7 @@ func TestDanmakuDialogFitsMinimumWindow(t *testing.T) {
 }
 
 func TestDanmakuManualSelectionEnablesOverlayAndPersists(t *testing.T) {
+	t.Parallel()
 	a := newPlayerTestApp(t)
 	a.preferences = defaultPlayerPreferences()
 	a.preferencesPath = filepath.Join(t.TempDir(), "preferences.json")
@@ -408,6 +418,7 @@ func TestDanmakuManualSelectionEnablesOverlayAndPersists(t *testing.T) {
 }
 
 func TestDanmakuNumberParsesTaggedEpisodesWithoutFalsePositives(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		want int
@@ -437,6 +448,7 @@ func TestDanmakuNumberParsesTaggedEpisodesWithoutFalsePositives(t *testing.T) {
 }
 
 func TestDanmakuJobLeavesPlayerStatusQuietAndUsesDanmakuErrors(t *testing.T) {
+	t.Parallel()
 	started, release := make(chan struct{}), make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
@@ -472,6 +484,7 @@ func TestDanmakuJobLeavesPlayerStatusQuietAndUsesDanmakuErrors(t *testing.T) {
 }
 
 func TestMatchDanmakuEpisodeSkipsIndexFallbackWhenUnknown(t *testing.T) {
+	t.Parallel()
 	results := []danmaku.Episode{
 		{ID: "11", AnimeID: "a", Anime: "示例片", Name: "第1集"},
 		{ID: "12", AnimeID: "a", Anime: "示例片", Name: "第2集"},
@@ -485,6 +498,7 @@ func TestMatchDanmakuEpisodeSkipsIndexFallbackWhenUnknown(t *testing.T) {
 }
 
 func TestHasEpisodesExcludesLocalFilePlayback(t *testing.T) {
+	t.Parallel()
 	a := newPlayerTestApp(t)
 	if !a.hasEpisodes() {
 		t.Fatal("episode player should report episodes")
@@ -499,6 +513,7 @@ func TestHasEpisodesExcludesLocalFilePlayback(t *testing.T) {
 }
 
 func TestParseLocalDanmakuMeta(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		file    string
 		title   string
@@ -522,6 +537,7 @@ func TestParseLocalDanmakuMeta(t *testing.T) {
 }
 
 func TestLocalFileDanmakuSearchAndToggle(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	server := danmakuTestServer(t, &calls)
 	a := &app{
@@ -558,6 +574,7 @@ func TestLocalFileDanmakuSearchAndToggle(t *testing.T) {
 }
 
 func TestDanmakuOffsetControlsAndResetOnEpisodeChange(t *testing.T) {
+	t.Parallel()
 	a := newPlayerTestApp(t)
 	a.preferences = defaultPlayerPreferences()
 	a.preferences.Danmaku.Enabled = true
@@ -592,6 +609,8 @@ func TestDanmakuOffsetControlsAndResetOnEpisodeChange(t *testing.T) {
 }
 
 func TestDanmakuFiltersDensityAndHighlightCurve(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := newKeyboardTestApp(t)
 	a.preferences = defaultPlayerPreferences()
 	a.preferencesPath = filepath.Join(t.TempDir(), "preferences.json")
@@ -660,6 +679,7 @@ func TestDanmakuFiltersDensityAndHighlightCurve(t *testing.T) {
 }
 
 func TestDanmakuEnterSubmitsSearchAndButtonShowsStatus(t *testing.T) {
+	t.Parallel()
 	a := newPlayerTestApp(t)
 	a.preferences = defaultPlayerPreferences()
 	var calls atomic.Int32

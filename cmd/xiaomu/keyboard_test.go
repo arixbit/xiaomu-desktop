@@ -25,6 +25,8 @@ func newKeyboardTestApp(t *testing.T) *app {
 }
 
 func TestPlayerKeyboardPauseAndRevealControls(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := newKeyboardTestApp(t)
 	a.setFullScreen(true)
 	tt := ui.NewTester(a.view, 1120, 760)
@@ -48,6 +50,8 @@ func TestPlayerKeyboardPauseAndRevealControls(t *testing.T) {
 }
 
 func TestPlayerKeyboardSeek(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := newKeyboardTestApp(t)
 	p := a.player
 	p.Pause()
@@ -84,6 +88,8 @@ func TestPlayerKeyboardSeek(t *testing.T) {
 }
 
 func TestPlayerKeyboardDoesNotSeekLiveOrUnknownDuration(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	for _, live := range []bool{false, true} {
 		t.Run(map[bool]string{false: "unknown duration", true: "live"}[live], func(t *testing.T) {
 			a := newPlayerTestApp(t)
@@ -114,6 +120,8 @@ func TestPlayerKeyboardDoesNotSeekLiveOrUnknownDuration(t *testing.T) {
 }
 
 func TestKeyboardEscapeLeavesFullscreenWithoutStoppingPlayback(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := newKeyboardTestApp(t)
 	a.setFullScreen(true)
 	p := a.player
@@ -129,6 +137,8 @@ func TestKeyboardEscapeLeavesFullscreenWithoutStoppingPlayback(t *testing.T) {
 }
 
 func TestKeyboardEscapeGoesBackFromSearchAndDetail(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := &app{nav: []routeKind{routeHome, routeSearch}}
 	a.library.search.query = "示例"
 	tt := ui.NewTester(a.view, 1120, 760)
@@ -145,6 +155,8 @@ func TestKeyboardEscapeGoesBackFromSearchAndDetail(t *testing.T) {
 }
 
 func TestKeyboardEscapeStaysOnHome(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := &app{nav: []routeKind{routeHome}}
 	tt := ui.NewTester(a.view, 1120, 760)
 	tt.Key(0, ui.KeyEscape)
@@ -154,6 +166,8 @@ func TestKeyboardEscapeStaysOnHome(t *testing.T) {
 }
 
 func TestKeyboardEscapeDismissesDialogBeforeGoingBack(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := &app{nav: []routeKind{routeHome, routeSearch}}
 	a.library.search.query = "示例"
 	open := true
@@ -178,6 +192,8 @@ func TestKeyboardEscapeDismissesDialogBeforeGoingBack(t *testing.T) {
 }
 
 func TestKeyboardEscapeInFullscreenLeavesFullscreenFirst(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := &app{nav: []routeKind{routeHome, routeSearch}}
 	a.library.search.query = "示例"
 	a.setFullScreen(true)
@@ -192,6 +208,8 @@ func TestKeyboardEscapeInFullscreenLeavesFullscreenFirst(t *testing.T) {
 	}
 }
 func TestKeyboardEscapeFromFullscreenHome(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := &app{}
 	a.setFullScreen(true)
 	tt := ui.NewTester(a.view, 1120, 760)
@@ -202,6 +220,8 @@ func TestKeyboardEscapeFromFullscreenHome(t *testing.T) {
 }
 
 func TestPlayerKeyboardRespectsDialog(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := newKeyboardTestApp(t)
 	a.player.Pause()
 	a.player.Seek(20 * time.Second)
@@ -231,6 +251,8 @@ func TestPlayerKeyboardRespectsDialog(t *testing.T) {
 }
 
 func TestPlayerKeyboardLeavesTextInputAndModifiersAlone(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := newKeyboardTestApp(t)
 	a.player.Pause()
 	a.player.Seek(20 * time.Second)

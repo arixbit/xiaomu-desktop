@@ -12,6 +12,8 @@ import (
 )
 
 func TestSidebarAbout(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	for _, width := range []int{1120, 640, 560} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			a := &app{}
@@ -67,6 +69,7 @@ func TestSidebarAbout(t *testing.T) {
 }
 
 func TestRootPagesHideBackButton(t *testing.T) {
+	t.Parallel()
 	_, doc := suggestionTestServer(t)
 	for _, tab := range tabs {
 		t.Run(tab.label, func(t *testing.T) {
@@ -81,6 +84,7 @@ func TestRootPagesHideBackButton(t *testing.T) {
 }
 
 func TestToolbarBackPreservesSearchThenDisappearsAtRoot(t *testing.T) {
+	t.Parallel()
 	_, doc := suggestionTestServer(t)
 	a := newSuggestionTestApp(t, doc)
 	tt := ui.NewTester(a.view, 1120, 760)
@@ -112,6 +116,7 @@ func TestToolbarBackPreservesSearchThenDisappearsAtRoot(t *testing.T) {
 }
 
 func TestToolbarSearchLayoutSurvivesResizeAndNavigation(t *testing.T) {
+	t.Parallel()
 	_, doc := suggestionTestServer(t)
 	a := newSuggestionTestApp(t, doc)
 	tt := ui.NewTester(a.view, 1120, 760)
@@ -165,6 +170,7 @@ func TestToolbarSearchLayoutSurvivesResizeAndNavigation(t *testing.T) {
 }
 
 func TestSearchShortcutAndEscape(t *testing.T) {
+	t.Parallel()
 	_, doc := suggestionTestServer(t)
 	a := newSuggestionTestApp(t, doc)
 	a.nav = []routeKind{routeHome, routeSearch}
@@ -192,6 +198,7 @@ func TestSearchShortcutAndEscape(t *testing.T) {
 }
 
 func TestSearchShortcutRespectsDialog(t *testing.T) {
+	t.Parallel()
 	_, doc := suggestionTestServer(t)
 	a := newSuggestionTestApp(t, doc)
 	a.linkOpen = true
@@ -206,6 +213,7 @@ func TestSearchShortcutRespectsDialog(t *testing.T) {
 }
 
 func TestSearchShortcutSelectsExistingQuery(t *testing.T) {
+	t.Parallel()
 	_, doc := suggestionTestServer(t)
 	a := newSuggestionTestApp(t, doc)
 	tt := ui.NewTester(a.view, 1120, 760)
@@ -234,6 +242,7 @@ func TestSearchShortcutSelectsExistingQuery(t *testing.T) {
 }
 
 func TestHomeScrollbarClearance(t *testing.T) {
+	t.Parallel()
 	_, doc := suggestionTestServer(t)
 	a := newSuggestionTestApp(t, doc)
 	a.favorites.entries = []favoriteEntry{{Name: "追剧样本", EpisodeCount: 12, LatestEpisode: "第12集"}}
@@ -258,6 +267,7 @@ func TestHomeScrollbarClearance(t *testing.T) {
 }
 
 func TestSidebarPlacesSourcesManagementWithBottomUtilities(t *testing.T) {
+	t.Parallel()
 	_, doc := suggestionTestServer(t)
 	a := newSuggestionTestApp(t, doc)
 	tt := ui.NewTester(a.view, 1120, 760)
@@ -290,6 +300,7 @@ func TestSidebarPlacesSourcesManagementWithBottomUtilities(t *testing.T) {
 }
 
 func TestSidebarLayoutManualCollapse(t *testing.T) {
+	t.Parallel()
 	a := &app{}
 	for _, tc := range []struct {
 		winW      float32
@@ -314,6 +325,7 @@ func TestSidebarLayoutManualCollapse(t *testing.T) {
 }
 
 func TestSidebarManualCollapseToggle(t *testing.T) {
+	t.Parallel()
 	_, doc := suggestionTestServer(t)
 	a := newSuggestionTestApp(t, doc)
 	tt := ui.NewTester(a.view, 1120, 760)
@@ -345,6 +357,7 @@ func TestSidebarManualCollapseToggle(t *testing.T) {
 }
 
 func TestSidebarCollapseShortcut(t *testing.T) {
+	t.Parallel()
 	_, doc := suggestionTestServer(t)
 	a := newSuggestionTestApp(t, doc)
 	tt := ui.NewTester(a.view, 1120, 760)
@@ -372,6 +385,7 @@ func TestSidebarCollapseShortcut(t *testing.T) {
 }
 
 func TestSidebarNarrowWindowStillRails(t *testing.T) {
+	t.Parallel()
 	_, doc := suggestionTestServer(t)
 	a := newSuggestionTestApp(t, doc)
 	tt := ui.NewTester(a.view, 560, 760)
@@ -396,6 +410,7 @@ func TestSidebarNarrowWindowStillRails(t *testing.T) {
 }
 
 func TestSidebarCollapsedPersists(t *testing.T) {
+	t.Parallel()
 	a := &app{preferencesPath: filepath.Join(t.TempDir(), "preferences.json")}
 	a.toggleSidebar(1120)
 	if !a.sidebarCollapsed {
@@ -419,6 +434,7 @@ func TestSidebarCollapsedPersists(t *testing.T) {
 }
 
 func TestSidebarMediaMonogram(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		in, want string
 	}{
@@ -436,6 +452,7 @@ func TestSidebarMediaMonogram(t *testing.T) {
 }
 
 func TestSidebarRailPrivateLibrariesUseMonogramBadges(t *testing.T) {
+	t.Parallel()
 	_, doc := suggestionTestServer(t)
 	a := newSuggestionTestApp(t, doc)
 	a.media.servers = []savedMediaServer{
@@ -467,6 +484,7 @@ func TestSidebarRailPrivateLibrariesUseMonogramBadges(t *testing.T) {
 }
 
 func TestToolbarOmitsTopLevelTabTitles(t *testing.T) {
+	t.Parallel()
 	_, doc := suggestionTestServer(t)
 	a := newSuggestionTestApp(t, doc)
 	tt := ui.NewTester(a.view, 1120, 760)

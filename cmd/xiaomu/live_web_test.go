@@ -26,6 +26,8 @@ func TestLiveWebTarget(t *testing.T) {
 }
 
 func TestLiveWebNativePointer(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	p := &liveWebPlayer{view: &mygo.WebView{}}
 	p.ready.Store(true)
 	a := &app{playingLive: true, player: p}

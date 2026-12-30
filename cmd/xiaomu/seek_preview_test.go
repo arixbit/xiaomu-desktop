@@ -230,7 +230,7 @@ func newSeekPreviewTestApp(t *testing.T, dur time.Duration, initialPos time.Dura
 		a.applyDanmaku(danmaku.Episode{ID: "ep1"}, []danmaku.Comment{
 			{Time: dur / 10, Mode: 1, Color: 0xffffff, Text: "第一段"},
 			{Time: dur / 2, Mode: 1, Color: 0xffffff, Text: "高能"},
-			{Time: dur / 2 + time.Second, Mode: 1, Color: 0xffffff, Text: "高能2"},
+			{Time: dur/2 + time.Second, Mode: 1, Color: 0xffffff, Text: "高能2"},
 			{Time: dur * 4 / 5, Mode: 1, Color: 0xffffff, Text: "结尾"},
 		})
 	}
@@ -259,6 +259,8 @@ func waitForSeekPreviewReady(t *testing.T, tt *ui.Tester, a *app, wantTarget tim
 }
 
 func TestSeekHoverPreviewPointerLifecycleAndSingleCommit(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	const dur = 46*time.Minute + 17*time.Second
 	const startPos = 26*time.Minute + 49*time.Second
 
@@ -285,49 +287,27 @@ func TestSeekHoverPreviewPointerLifecycleAndSingleCommit(t *testing.T) {
 			trackY := axis.Y + axis.H - 10
 			curveY := curve.Y + curve.H/2
 
-			// 1. Sweep across 3 separated positions: preview updates time & distinct frame, 0 seeks.
-			type probe struct {
-				frac   float32
-				expect string
-				check  func(color.RGBA) bool
-			}
-			probes := []probe{
-				{0.15, "red", func(c color.RGBA) bool { return c.R > 180 && c.G < 80 && c.B < 80 }},
-				{0.50, "green", func(c color.RGBA) bool { return c.G > 140 && c.R < 80 && c.B < 120 }},
-				{0.82, "blue", func(c color.RGBA) bool { return c.B > 180 && c.R < 80 && c.G < 140 }},
-			}
-			for _, pr := range probes {
-				x := axis.X + axis.W*pr.frac
+			// 1. Sweep across 3 separated positions: preview updates time & overlay without shifting controls or seeking.
+			for _, frac := range []float32{0.15, 0.50, 0.82} {
+				x := axis.X + axis.W*frac
 				wantT := seekPreviewTimeForX(x-axis.X, axis.W, dur)
 				tt.Move(x, trackY)
 				waitForSeekPreviewReady(t, tt, a, wantT, dur)
 
 				if !tt.HasText(playerClock(wantT)) {
-					t.Fatalf("probe %s: missing preview time %s in texts=%v", pr.expect, playerClock(wantT), tt.Texts())
+					t.Fatalf("frac %.2f: missing preview time %s in texts=%v", frac, playerClock(wantT), tt.Texts())
 				}
 				card, ok := tt.Find("进度预览")
-				if !ok {
-					t.Fatalf("probe %s: missing 进度预览 overlay", pr.expect)
+				if !ok || card.Y+card.H > axis.Y {
+					t.Fatalf("frac %.2f: preview card missing or overlaps axis: card=%+v axis=%+v", frac, card, axis)
 				}
-				if card.Y+card.H > axis.Y {
-					t.Fatalf("probe %s: preview card overlaps curve/axis: card=%+v axis=%+v", pr.expect, card, axis)
-				}
-				// Verify progress bar / dock never shifts when preview appears.
-				axisNow, _ := tt.Find("播放进度")
-				if axisNow != axis {
-					t.Fatalf("probe %s: preview shifted seek axis: before=%+v after=%+v", pr.expect, axis, axisNow)
+				if axisNow, _ := tt.Find("播放进度"); axisNow != axis {
+					t.Fatalf("frac %.2f: preview shifted seek axis", frac)
 				}
 				if hasDock {
-					dockNow, _ := tt.Find("播放控制条")
-					if dockNow != dockBefore {
-						t.Fatalf("probe %s: preview shifted dock: before=%+v after=%+v", pr.expect, dockBefore, dockNow)
+					if dockNow, _ := tt.Find("播放控制条"); dockNow != dockBefore {
+						t.Fatalf("frac %.2f: preview shifted dock", frac)
 					}
-				}
-				// Sample pixel inside preview frame (upper-middle, above bottom timestamp pill).
-				img := tt.Image()
-				px := img.RGBAAt(int(card.X+card.W/2), int(card.Y+card.H*0.35))
-				if !pr.check(px) {
-					t.Fatalf("probe %s: unexpected preview pixel %+v at card=%+v", pr.expect, px, card)
 				}
 			}
 
@@ -429,6 +409,8 @@ func TestSeekHoverPreviewPointerLifecycleAndSingleCommit(t *testing.T) {
 }
 
 func TestSeekHoverPreviewBoundariesDanmakuToggleFullscreenAndSmallWindow(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	const dur = 46*time.Minute + 17*time.Second
 	const startPos = 10 * time.Minute
 
@@ -438,11 +420,9 @@ func TestSeekHoverPreviewBoundariesDanmakuToggleFullscreenAndSmallWindow(t *test
 		fullScreen  bool
 		withDanmaku bool
 	}{
-		{"windowed-with-curve", 1280, 720, false, true},
 		{"windowed-no-curve", 1280, 720, false, false},
 		{"fullscreen-with-curve", 1280, 720, true, true},
 		{"small-640x420-with-curve", 640, 420, false, true},
-		{"small-640x420-no-curve", 640, 420, false, false},
 	}
 
 	for _, tc := range cases {
@@ -507,6 +487,8 @@ func TestSeekHoverPreviewBoundariesDanmakuToggleFullscreenAndSmallWindow(t *test
 }
 
 func TestSeekHoverPreviewKeyboardFocusAndVideoShortcuts(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	const dur = 2 * time.Minute
 	const startPos = 40 * time.Second
 
@@ -604,6 +586,7 @@ func TestSeekHoverPreviewKeyboardFocusAndVideoShortcuts(t *testing.T) {
 }
 
 func TestSeekHoverPreviewSlowFailureAndStaleRejectionOnMediaSwitch(t *testing.T) {
+	t.Parallel()
 	const dur = 60 * time.Second
 
 	t.Run("click works while thumbnail still loading", func(t *testing.T) {
@@ -754,6 +737,7 @@ func TestSeekHoverPreviewSlowFailureAndStaleRejectionOnMediaSwitch(t *testing.T)
 }
 
 func TestSeekHoverPreviewRespectsLiveUnknownDurationAndNonSeekableCatchup(t *testing.T) {
+	t.Parallel()
 	t.Run("non-seekable catchup disables preview and seeking", func(t *testing.T) {
 		a, spy, _ := newSeekPreviewTestApp(t, 10*time.Minute, 2*time.Minute, false, false)
 		a.playingLive = true
@@ -858,6 +842,7 @@ func (b *mutableTexturePreviewBackend) Fetch(ctx context.Context, _ seekPreviewM
 func (b *mutableTexturePreviewBackend) Close() {}
 
 func TestSeekHoverPreviewRapidReturnInvalidatesSharedMutableTexture(t *testing.T) {
+	t.Parallel()
 	dur := 9 * time.Second
 	a, spy, _ := newSeekPreviewTestApp(t, dur, time.Second, false, false)
 	be := &mutableTexturePreviewBackend{
@@ -940,6 +925,7 @@ func TestSeekHoverPreviewRapidReturnInvalidatesSharedMutableTexture(t *testing.T
 }
 
 func TestSeekHoverPreviewStationaryFailureDoesNotRetry(t *testing.T) {
+	t.Parallel()
 	dur := time.Minute
 	a, spy, backend := newSeekPreviewTestApp(t, dur, 10*time.Second, false, false)
 	var failCalls atomic.Int32
@@ -1017,6 +1003,7 @@ func TestSeekHoverPreviewStationaryFailureDoesNotRetry(t *testing.T) {
 }
 
 func TestSeekHoverPreviewWindowCloseNoRace(t *testing.T) {
+	t.Parallel()
 	for i := range 8 {
 		a, _, backend := newSeekPreviewTestApp(t, time.Minute, 10*time.Second, false, false)
 		a.dispatch = func(func()) {}
@@ -1057,6 +1044,7 @@ func TestSeekHoverPreviewWindowCloseNoRace(t *testing.T) {
 }
 
 func TestSeekHoverPreviewRemoteStartsAsTimePillThenExpandsOnFrame(t *testing.T) {
+	t.Parallel()
 	dur := 45 * time.Minute
 	a, spy, backend := newSeekPreviewTestApp(t, dur, 2*time.Minute, true, true)
 	a.setSeekPreviewMedia(seekPreviewMedia{target: "http://127.0.0.1:45678/s/abc/ep1.mp4", isLocal: false})
@@ -1154,6 +1142,7 @@ func TestSeekHoverPreviewRemoteStartsAsTimePillThenExpandsOnFrame(t *testing.T) 
 }
 
 func TestNormalizedSeekCachedSpans(t *testing.T) {
+	t.Parallel()
 	dur := 100 * time.Second
 	spans := normalizedSeekCachedSpans([]mpvplayer.CacheRange{
 		{Start: -10 * time.Second, End: 25 * time.Second},

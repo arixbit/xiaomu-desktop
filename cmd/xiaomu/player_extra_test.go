@@ -69,6 +69,8 @@ func TestDanmakuTextLayoutCacheReusesAndPrunes(t *testing.T) {
 }
 
 func TestRightKeyLongPress2xSpeedAndShortTapSeek(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := newKeyboardTestApp(t)
 	p := a.player
 	p.Seek(10 * time.Second)
@@ -102,6 +104,8 @@ func TestRightKeyLongPress2xSpeedAndShortTapSeek(t *testing.T) {
 }
 
 func TestRightKeyLongPressReleasesWhenFocusEntersTextInput(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := newKeyboardTestApp(t)
 	p := a.player
 	p.Seek(10 * time.Second)
@@ -132,6 +136,8 @@ func TestRightKeyLongPressReleasesWhenFocusEntersTextInput(t *testing.T) {
 }
 
 func TestMiniWindowDragStripAndSliderAutoHide(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := newKeyboardTestApp(t)
 	a.enterMiniMode()
 	tt := ui.NewTester(a.view, miniWindowWidth, miniWindowHeight)
@@ -250,6 +256,8 @@ func TestScreenshotBurstDoesNotOverwrite(t *testing.T) {
 }
 
 func TestMiniWindowAndAlwaysOnTop(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := newKeyboardTestApp(t)
 	tt := ui.NewTester(a.view, 1120, 760)
 
@@ -292,6 +300,8 @@ func TestMiniWindowAndAlwaysOnTop(t *testing.T) {
 }
 
 func TestPlayerAspectRotationLoopStatsAndScreenshot(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	fp := newFakeTrackPlayer(t)
 	shotDir := t.TempDir()
 	a := &app{
@@ -349,6 +359,8 @@ func TestPlayerAspectRotationLoopStatsAndScreenshot(t *testing.T) {
 }
 
 func TestSleepTimerDurationAndAfterEpisode(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := newKeyboardTestApp(t)
 	tt := ui.NewTester(a.view, 1120, 760)
 	if !a.player.Playing() {

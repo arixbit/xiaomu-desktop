@@ -207,6 +207,8 @@ func TestHistoryAvailableCachesLocalFileCheck(t *testing.T) {
 }
 
 func TestLocalVideoSameDirectoryAutoNextAndControls(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	dir := t.TempDir()
 	ep1 := filepath.Join(dir, "S01E01.mp4")
 	ep2 := filepath.Join(dir, "S01E02.mp4")

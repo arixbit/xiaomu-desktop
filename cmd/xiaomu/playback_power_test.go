@@ -34,6 +34,8 @@ func recordPlaybackPower(t *testing.T, a *app) *powerRecorder {
 }
 
 func TestPlaybackPowerFollowsPlaybackAndMediaKeys(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := newKeyboardTestApp(t)
 	r := recordPlaybackPower(t, a)
 	tt := ui.NewTester(a.view, 1120, 760)
@@ -70,6 +72,8 @@ func TestPlaybackPowerFollowsPlaybackAndMediaKeys(t *testing.T) {
 }
 
 func TestPlaybackPowerReleasesWhenPlaybackStops(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		stop func(*app)

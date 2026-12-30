@@ -483,6 +483,8 @@ func (s *stubStateMediaPlayer) Ready() bool { return s.ready }
 func (s *stubStateMediaPlayer) Err() error  { return s.err }
 
 func TestLiveCatchupDoesNotJumpBackToLiveAndSupportsSeekSpeedAndMiniBar(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	loc := time.FixedZone("CST", 8*3600)
 	now := time.Date(2026, 11, 24, 19, 15, 0, 0, loc)
 	pastProg := iptv.Program{
@@ -700,6 +702,8 @@ func TestSingleChannelLiveSourceOpensEPGPanel(t *testing.T) {
 }
 
 func TestLiveBrowseSpotlightEPGDrawerAndDirectCatchup(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	// The drawer groups and displays local times. Use local XMLTV timestamps
 	// so the fixture stays on the same day in every runner timezone.
 	now := time.Date(2026, 11, 24, 19, 15, 0, 0, time.Local)

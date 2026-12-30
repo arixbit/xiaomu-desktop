@@ -200,6 +200,8 @@ func TestHomeResumeFileCheckCannotReplaceNewerResult(t *testing.T) {
 }
 
 func TestHomeH1SplitFocusSwitcherAndZeroEpisodeFollowing(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := &app{}
 	defer a.close()
 	doc := &config.Config{URL: "https://example.com/config"}

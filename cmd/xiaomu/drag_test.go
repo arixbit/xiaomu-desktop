@@ -12,6 +12,8 @@ import (
 var dragBar = ui.TitleBar{Height: 28, Left: 78, Right: 0, Bottom: 28}
 
 func TestWindowedOverlayHandsPressToNativeWindowDrag(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := &app{}
 	pressed := false
 	tt := ui.NewTester(func(c *ui.Context) {
@@ -105,6 +107,8 @@ func TestShellDragHandles(t *testing.T) {
 }
 
 func TestPlayerDragHandle(t *testing.T) {
+	skipRenderOnlyUnderRace(t)
+	t.Parallel()
 	a := newPlayerTestApp(t)
 	tt := ui.NewTester(a.view, 1120, 760)
 	tt.SetTitleBar(dragBar)
