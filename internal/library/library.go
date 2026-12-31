@@ -102,6 +102,7 @@ type task struct {
 	url, line string
 	depth     int
 	target    *Target
+	entryKey  string
 }
 
 type completion struct {
@@ -156,7 +157,7 @@ func Scan(ctx context.Context, root *config.Config, options Options, emit func(E
 	}
 	defer func() { close(jobs); wg.Wait() }()
 
-	var queue []task
+	var queue scanQueue
 	seenDocs, seenSites := map[string]bool{root.URL: true}, map[string]bool{}
 	progress := Event{}
 	enqueue := func(doc *config.Config, line string, depth int) {
@@ -171,31 +172,31 @@ func Scan(ctx context.Context, root *config.Config, options Options, emit func(E
 				}
 				continue
 			}
-			queue = append(queue, task{url: child.URL, line: child.Name, depth: depth + 1})
+			queue.docs = append(queue.docs, task{url: child.URL, line: child.Name, depth: depth + 1})
 		}
 		for _, site := range doc.Sites {
 			entry := Entry{Site: site, Config: doc, Line: line}
-			if seenSites[entry.Key()] {
+			key := entry.Key()
+			if seenSites[key] {
 				continue
 			}
-			seenSites[entry.Key()] = true
+			seenSites[key] = true
 			if site.Kind.Unsupported() || (options.Query != "" && !site.SearchEnabled()) {
 				progress.Skipped++
 				continue
 			}
-			if options.Query != "" && options.Skip[entry.Key()] {
+			if options.Query != "" && options.Skip[key] {
 				progress.Skipped++
 				progress.SkippedHealth++
 				continue
 			}
-			target := Target{Entry: entry, Page: 1}
-			queue = append(queue, task{target: &target})
+			queue.addSite(Target{Entry: entry, Page: 1}, key, options)
 			progress.Total++
 		}
 	}
 	if len(options.More) > 0 {
 		for _, target := range options.More {
-			queue = append(queue, task{target: &target})
+			queue.addSite(target, target.Entry.Key(), options)
 			progress.Total++
 		}
 	} else {
@@ -206,45 +207,18 @@ func Scan(ctx context.Context, root *config.Config, options Options, emit func(E
 	emit(initial)
 	running, runningDocs, runningScripts := 0, 0, 0
 	docLimit := max(2, workerCount/2)
-	served := map[string]int{}
-	for len(queue) > 0 || running > 0 {
+	for !queue.empty() || running > 0 {
 		var send chan task
-		var next task
-		nextIndex := -1
-		if len(queue) > 0 {
-			// Keep room for videos while slow depot lines are still loading,
-			// prefer preferred/fast lightweight sites, and avoid dispatching
-			// extra script sites while the script pool is already saturated.
-			docIndex, siteIndex := -1, -1
-			for i, candidate := range queue {
-				if candidate.target == nil {
-					if docIndex < 0 {
-						docIndex = i
-					}
-					continue
-				}
-				if runningScripts >= source.ScriptLimit && isScriptSite(candidate.target.Entry.Site.Kind) {
-					continue
-				}
-				if siteIndex < 0 || betterSiteTask(candidate, queue[siteIndex], options, served) {
-					siteIndex = i
-				}
-			}
-			nextIndex = siteIndex
-			if docIndex >= 0 && (siteIndex < 0 || runningDocs < docLimit) {
-				nextIndex = docIndex
-			}
-			if nextIndex >= 0 {
-				send, next = jobs, queue[nextIndex]
-			}
+		next, ready := queue.next(runningDocs, docLimit, runningScripts < source.ScriptLimit)
+		if ready {
+			send = jobs
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case send <- next:
-			queue = append(queue[:nextIndex], queue[nextIndex+1:]...)
+			queue.dispatched(next)
 			if next.target != nil {
-				served[next.target.Entry.Config.URL]++
 				if isScriptSite(next.target.Entry.Site.Kind) {
 					runningScripts++
 				}
@@ -297,34 +271,6 @@ func isScriptSite(kind config.Kind) bool {
 	return taskPriority(task{target: &Target{Entry: Entry{Site: config.Site{Kind: kind}}}}) != 0
 }
 
-func betterSiteTask(a, b task, options Options, served map[string]int) bool {
-	keyA, keyB := a.target.Entry.Key(), b.target.Entry.Key()
-	prefA, prefB := options.PreferredKeys[keyA], options.PreferredKeys[keyB]
-	if prefA != prefB {
-		return prefA
-	}
-	priA, priB := taskPriority(a), taskPriority(b)
-	if priA != priB {
-		return priA < priB
-	}
-	latA, hasLatA := options.Latency[keyA]
-	latB, hasLatB := options.Latency[keyB]
-	if hasLatA || hasLatB {
-		effA := unknownLatencyThreshold
-		if hasLatA && latA > 0 {
-			effA = latA
-		}
-		effB := unknownLatencyThreshold
-		if hasLatB && latB > 0 {
-			effB = latB
-		}
-		if effA != effB {
-			return effA < effB
-		}
-	}
-	return served[a.target.Entry.Config.URL] < served[b.target.Entry.Config.URL]
-}
-
 func acquireScanSlot(ctx context.Context, interactive bool) (func(), error) {
 	if interactive {
 		return source.AcquireInteractive(ctx)
@@ -374,7 +320,7 @@ func execute(parent context.Context, work task, options Options) (out completion
 		return out
 	}
 	if options.Query != "" && options.SearchCache != nil {
-		key := searchKey{origin: target.Entry.Key(), assets: options.Assets, kind: target.Entry.Site.Kind, query: options.Query, page: max(target.Page, 1)}
+		key := searchKey{origin: work.entryKey, assets: options.Assets, kind: target.Entry.Site.Kind, query: options.Query, page: max(target.Page, 1)}
 		if page, err, ok := options.SearchCache.get(key); ok {
 			out.page, out.err, out.cooling, out.cached = page, err, err != nil, true
 			return out
