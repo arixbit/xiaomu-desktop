@@ -171,19 +171,15 @@ func (p *asyncAdFakePlayer) seekCalls() []time.Duration {
 }
 
 func specExamplePlaylist() string {
-	// Original 300s:
-	// [0, 15): intro ad (/ads/intro.ts, 15s) -> strong_path + intro_short = 100
-	// [15, 135): 20 * 6s = 120s main
-	// [135, 150): CUE ad 15s
-	// [150, 300): 25 * 6s = 150s main
-	// Playback: 270s
+	// Original 300s. Two marked cues v5 removes, playback 270s:
+	// [0, 15) /ads/intro_1.ts, [135, 150) /slot/mid_1.ts.
 	var b strings.Builder
 	b.WriteString("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:15\n")
-	b.WriteString("#EXTINF:15.0,\n/ads/intro.ts\n#EXT-X-DISCONTINUITY\n")
+	b.WriteString("#EXT-X-CUE-OUT:15.0\n#EXTINF:15.0,\n/ads/intro_1.ts\n#EXT-X-CUE-IN\n")
 	for i := 1; i <= 20; i++ {
 		fmt.Fprintf(&b, "#EXTINF:6.0,\nep_%02d.ts\n", i)
 	}
-	b.WriteString("#EXT-X-CUE-OUT:15.0\n#EXTINF:15.0,\nmid_ad.ts\n#EXT-X-CUE-IN\n")
+	b.WriteString("#EXT-X-CUE-OUT:15.0\n#EXTINF:15.0,\n/slot/mid_1.ts\n#EXT-X-CUE-IN\n")
 	for i := 21; i <= 45; i++ {
 		fmt.Fprintf(&b, "#EXTINF:6.0,\nep_%02d.ts\n", i)
 	}
@@ -223,7 +219,7 @@ func newAdTestApp(t *testing.T, adEnabled bool) (*app, library.Entry) {
 
 func TestAdFilterPreferencesDefaultsNormalizationAndSiteID(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "preferences.json")
-	// Legacy config without ad_filter migrates to default ON.
+	// Legacy config without ad_filter stays off during the trial.
 	if err := os.WriteFile(path, []byte(`{"volume":0.8,"rate":1}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -231,11 +227,11 @@ func TestAdFilterPreferencesDefaultsNormalizationAndSiteID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !got.AdFilter.Enabled || len(got.AdFilter.DisabledSites) != 0 {
-		t.Fatalf("legacy config without ad_filter did not default to enabled: %+v", got.AdFilter)
+	if got.AdFilter.Enabled || len(got.AdFilter.DisabledSites) != 0 {
+		t.Fatalf("legacy config without ad_filter did not stay off: %+v", got.AdFilter)
 	}
 
-	// Missing enabled field with disabled_sites stays enabled globally while honoring site disable.
+	// A missing enabled field stays off while still honoring an explicit site disable.
 	if err := os.WriteFile(path, []byte(`{"ad_filter":{"disabled_sites":["site:a"]}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +239,7 @@ func TestAdFilterPreferencesDefaultsNormalizationAndSiteID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !got.AdFilter.Enabled || !slices.Equal(got.AdFilter.DisabledSites, []string{"site:a"}) {
+	if got.AdFilter.Enabled || !slices.Equal(got.AdFilter.DisabledSites, []string{"site:a"}) {
 		t.Fatalf("missing enabled field unexpected result: %+v", got.AdFilter)
 	}
 
@@ -284,8 +280,8 @@ func TestAdFilterPreferencesDefaultsNormalizationAndSiteID(t *testing.T) {
 	if en, reason := got.AdFilter.effectiveEnabled("site:a"); en || reason != proxy.BypassSiteDisabled {
 		t.Fatalf("site disable should override global enable: en=%v reason=%s", en, reason)
 	}
-	if en, reason := got.AdFilter.effectiveEnabled(""); en || reason != proxy.BypassUnknownSite {
-		t.Fatalf("empty site id should bypass: en=%v reason=%s", en, reason)
+	if en, reason := got.AdFilter.effectiveEnabled(""); !en || reason != "" {
+		t.Fatalf("empty site id should still filter when globally enabled: en=%v reason=%s", en, reason)
 	}
 	if en, reason := got.AdFilter.effectiveEnabled("site:c"); !en || reason != "" {
 		t.Fatalf("other site should stay enabled: en=%v reason=%s", en, reason)
@@ -512,7 +508,7 @@ func TestAdFilterToggleLifecycleOSDAndStatsOverlay(t *testing.T) {
 	tt := ui.NewTester(a.view, 1120, 760)
 	tt.Key(0, ui.KeyI)
 	texts := strings.Join(tt.Texts(), "\n")
-	for _, want := range []string{"智能去广", "已过滤 2 段", "00:00–00:15", "02:15–02:30", "强广告路径", "显式 CUE", "从此段回看", "恢复本集原版"} {
+	for _, want := range []string{"智能去广", "已过滤 2 段", "00:00–00:15", "02:15–02:30", "显式 CUE", "从此段回看", "恢复本集原版"} {
 		if !strings.Contains(texts, want) {
 			t.Fatalf("stats overlay missing %q; got texts:\n%s", want, texts)
 		}
@@ -707,7 +703,7 @@ func TestAdRestoreSuccessReplayAndFailureRollback(t *testing.T) {
 		}
 		data, _ := io.ReadAll(rBody.Body)
 		rBody.Body.Close()
-		if !strings.Contains(string(data), "%2Fads%2Fintro.ts") || strings.Contains(string(data), "sid="+oldID) {
+		if !strings.Contains(string(data), "intro_1.ts") || strings.Contains(string(data), "sid="+oldID) {
 			t.Fatalf("restored playlist did not serve original segments with new sid: %s", data)
 		}
 		// Ensure disabling site persists and disables next episode open even while global stays on.
@@ -914,18 +910,21 @@ func TestAdFilterNoAdsNoOSDRepeatedToggleAndFailoverIsolation(t *testing.T) {
 }
 
 func build42sCuePlaylist() string {
+	// One middle cue at [12s, 18s). The tail is long enough that v5 keeps
+	// at least 90s: original 96s, playback 90s. Programme numbering
+	// continues across a different insert path.
 	var b strings.Builder
 	b.WriteString("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n")
-	for i := 0; i < 6; i++ {
-		fmt.Fprintf(&b, "#EXTINF:2.000000,\nindex%d.ts\n", i)
+	for i := 1; i <= 6; i++ {
+		fmt.Fprintf(&b, "#EXTINF:2.000000,\nshow/ep_%02d.ts\n", i)
 	}
 	b.WriteString("#EXT-X-CUE-OUT:6\n")
-	for i := 6; i < 9; i++ {
-		fmt.Fprintf(&b, "#EXTINF:2.000000,\nindex%d.ts\n", i)
+	for i := 1; i <= 3; i++ {
+		fmt.Fprintf(&b, "#EXTINF:2.000000,\ninsert/ad_%d.ts\n", i)
 	}
 	b.WriteString("#EXT-X-CUE-IN\n")
-	for i := 9; i < 21; i++ {
-		fmt.Fprintf(&b, "#EXTINF:2.000000,\nindex%d.ts\n", i)
+	for i := 7; i <= 45; i++ {
+		fmt.Fprintf(&b, "#EXTINF:2.000000,\nshow/ep_%02d.ts\n", i)
 	}
 	b.WriteString("#EXT-X-ENDLIST\n")
 	return b.String()
@@ -1044,7 +1043,7 @@ func TestAdFilterClockHealthThreeTimestampClasses(t *testing.T) {
 	defer srv.Close()
 
 	t.Run("fixture_duration_hole_and_seam_jump", func(t *testing.T) {
-		// (a) Duration hole 42.005s vs 36s plan -> auto-restores targeting 19.982s (not 25.982s).
+		// (a) Duration hole 96.005s vs 90s plan -> auto-restores targeting 19.982s (not 25.982s).
 		a, entry := newAdTestApp(t, true)
 		now := time.Unix(1_700_000_000, 0)
 		a.adFilter.nowFn = func() time.Time { return now }
@@ -1054,7 +1053,7 @@ func TestAdFilterClockHealthThreeTimestampClasses(t *testing.T) {
 		}
 		a.proxy = p
 		id, opts := seedFiltered42sSession(t, a, entry, srv.URL+"/pl.m3u8", p)
-		holePlayer := newAsyncAdFakePlayer(42005*time.Millisecond, true, true, true)
+		holePlayer := newAsyncAdFakePlayer(96005*time.Millisecond, true, true, true)
 		holePlayer.setPos(19982 * time.Millisecond)
 		a.adoptPlayer(holePlayer)
 		a.proxySession = id
@@ -1062,7 +1061,7 @@ func TestAdFilterClockHealthThreeTimestampClasses(t *testing.T) {
 		a.playingSource, a.playingEpisode = "主线", "第1集"
 
 		var openCalls atomic.Int32
-		restoredFake := newAsyncAdFakePlayer(42005*time.Millisecond, false, true, true)
+		restoredFake := newAsyncAdFakePlayer(96005*time.Millisecond, false, true, true)
 		setAdTestOpenHook(a, func(string) (mediaPlayer, error) {
 			openCalls.Add(1)
 			return restoredFake, nil
@@ -1087,7 +1086,7 @@ func TestAdFilterClockHealthThreeTimestampClasses(t *testing.T) {
 		// (b) Auto-restore fails (open error): no reload loop, coords stay 19.982s (never 25.982s),
 		// and switching source clears clockHole.
 		id2, opts2 := seedFiltered42sSession(t, a, entry, srv.URL+"/pl.m3u8", p)
-		failPlayer := newAsyncAdFakePlayer(42005*time.Millisecond, true, true, true)
+		failPlayer := newAsyncAdFakePlayer(96005*time.Millisecond, true, true, true)
 		failPlayer.setPos(19982 * time.Millisecond)
 		a.adoptPlayer(failPlayer)
 		a.proxySession = id2
@@ -1137,15 +1136,15 @@ func TestAdFilterClockHealthThreeTimestampClasses(t *testing.T) {
 			t.Fatalf("source switch leaked clockHole=%v attempted=%v", a.adFilter.clockHole, a.adFilter.clockFallbackAttempted)
 		}
 
-		// (c) Player reports 36s initially but jumps 11.815s -> 18.023s across seam.
+		// (c) Player reports 90s initially but jumps 11.815s -> 18.023s across seam.
 		id3, opts3 := seedFiltered42sSession(t, a, entry, srv.URL+"/pl.m3u8", p)
-		jumpPlayer := newAsyncAdFakePlayer(36*time.Second, true, true, true)
+		jumpPlayer := newAsyncAdFakePlayer(90*time.Second, true, true, true)
 		jumpPlayer.setPos(10 * time.Second)
 		a.adoptPlayer(jumpPlayer)
 		a.proxySession = id3
 		a.initAdPlaybackState(id3, opts3)
 		a.playingSource, a.playingEpisode = "主线", "第1集"
-		restoredJump := newAsyncAdFakePlayer(42*time.Second, false, true, true)
+		restoredJump := newAsyncAdFakePlayer(96*time.Second, false, true, true)
 		setAdTestOpenHook(a, func(string) (mediaPlayer, error) {
 			return restoredJump, nil
 		})
@@ -1177,7 +1176,7 @@ func TestAdFilterClockHealthThreeTimestampClasses(t *testing.T) {
 		}
 		a.proxy = p
 		id, opts := seedFiltered42sSession(t, a, entry, srv.URL+"/pl.m3u8", p)
-		insPlayer := newAsyncAdFakePlayer(36014*time.Millisecond, true, true, true)
+		insPlayer := newAsyncAdFakePlayer(90014*time.Millisecond, true, true, true)
 		insPlayer.setPos(10 * time.Second)
 		a.adoptPlayer(insPlayer)
 		a.proxySession = id
@@ -1185,7 +1184,7 @@ func TestAdFilterClockHealthThreeTimestampClasses(t *testing.T) {
 		a.playingSource, a.playingEpisode = "主线", "第1集"
 		var lastStaged *asyncAdFakePlayer
 		setAdTestOpenHook(a, func(string) (mediaPlayer, error) {
-			lastStaged = newAsyncAdFakePlayer(42*time.Second, false, true, true)
+			lastStaged = newAsyncAdFakePlayer(96*time.Second, false, true, true)
 			return lastStaged, nil
 		})
 		tt := ui.NewTester(a.view, 1120, 760)
@@ -1209,11 +1208,11 @@ func TestAdFilterClockHealthThreeTimestampClasses(t *testing.T) {
 		}
 		a.history.noted = time.Time{}
 		a.recordHistory(insPlayer, now)
-		if len(a.history.entries) == 0 || a.history.entries[0].Position != 19.982 || a.history.entries[0].Duration != 42 {
-			t.Fatalf("inserted history = %+v, want (19.982 / 42)", a.history.entries)
+		if len(a.history.entries) == 0 || a.history.entries[0].Position != 19.982 || a.history.entries[0].Duration != 96 {
+			t.Fatalf("inserted history = %+v, want (19.982 / 96)", a.history.entries)
 		}
 		// Cross-seam seek to 20s stays filtered and maps to 26s Original.
-		a.commitSeekTarget(insPlayer, 20*time.Second, 36014*time.Millisecond)
+		a.commitSeekTarget(insPlayer, 20*time.Second, 90014*time.Millisecond)
 		now = now.Add(500 * time.Millisecond)
 		tt.Frame()
 		if a.adFilter.restore.active || a.adFilter.clockHole {
@@ -1221,8 +1220,8 @@ func TestAdFilterClockHealthThreeTimestampClasses(t *testing.T) {
 		}
 		a.history.noted = time.Time{}
 		a.recordHistory(insPlayer, now)
-		if a.history.entries[0].Position != 26 || a.history.entries[0].Duration != 42 {
-			t.Fatalf("inserted seek history = %+v, want (26 / 42)", a.history.entries[0])
+		if a.history.entries[0].Position != 26 || a.history.entries[0].Duration != 96 {
+			t.Fatalf("inserted seek history = %+v, want (26 / 96)", a.history.entries[0])
 		}
 		if !a.beginAdRestore(a.currentOriginalPosition(insPlayer), false, -1) || a.adFilter.restore.targetOrig != 26*time.Second {
 			t.Fatalf("manual restore target = %s, want 26s", a.adFilter.restore.targetOrig)
@@ -1241,13 +1240,13 @@ func TestAdFilterClockHealthThreeTimestampClasses(t *testing.T) {
 		tt := ui.NewTester(a.view, 1120, 760)
 		var lastStaged *asyncAdFakePlayer
 		setAdTestOpenHook(a, func(string) (mediaPlayer, error) {
-			lastStaged = newAsyncAdFakePlayer(42*time.Second, false, true, true)
+			lastStaged = newAsyncAdFakePlayer(96*time.Second, false, true, true)
 			return lastStaged, nil
 		})
 
 		// (a) Buffering or paused at 11.982s for 5s must NOT trigger fallback.
 		idA, optsA := seedFiltered42sSession(t, a, entry, srv.URL+"/pl.m3u8", p)
-		rpA := newAsyncAdFakePlayer(36*time.Second, true, true, true)
+		rpA := newAsyncAdFakePlayer(90*time.Second, true, true, true)
 		rpA.setPos(11982 * time.Millisecond)
 		rpA.buffering = true
 		a.adoptPlayer(rpA)
@@ -1291,7 +1290,7 @@ func TestAdFilterClockHealthThreeTimestampClasses(t *testing.T) {
 
 		// (c) Backward PTS jump 11.982s -> 0.05s triggers auto-restore at 11.982s (not 0.05s).
 		idC, optsC := seedFiltered42sSession(t, a, entry, srv.URL+"/pl.m3u8", p)
-		rpC := newAsyncAdFakePlayer(36*time.Second, true, true, true)
+		rpC := newAsyncAdFakePlayer(90*time.Second, true, true, true)
 		rpC.setPos(11982 * time.Millisecond)
 		a.adoptPlayer(rpC)
 		a.proxySession = idC
@@ -1308,14 +1307,14 @@ func TestAdFilterClockHealthThreeTimestampClasses(t *testing.T) {
 
 		// (d) Cross-seam seek to 15s landing on reset clock 2.0s -> 2.8s restores targeting 21s Original.
 		idD, optsD := seedFiltered42sSession(t, a, entry, srv.URL+"/pl.m3u8", p)
-		rpD := newAsyncAdFakePlayer(36*time.Second, true, true, false)
+		rpD := newAsyncAdFakePlayer(90*time.Second, true, true, false)
 		rpD.setPos(10 * time.Second)
 		a.adoptPlayer(rpD)
 		a.proxySession = idD
 		a.initAdPlaybackState(idD, optsD)
 		a.playingSource, a.playingEpisode = "主线", "第1集"
 		tt.Frame()
-		a.commitSeekTarget(rpD, 15*time.Second, 36*time.Second)
+		a.commitSeekTarget(rpD, 15*time.Second, 90*time.Second)
 		rpD.setPos(2 * time.Second)
 		tt.Frame()
 		now = now.Add(1600 * time.Millisecond)
@@ -1352,7 +1351,7 @@ func TestAdRestoreStagedViewRenderLifecycle(t *testing.T) {
 			}
 			a.proxy = p
 			id, opts := seedFiltered42sSession(t, a, entry, srv.URL+"/pl.m3u8", p)
-			oldPlayer := newAsyncAdFakePlayer(36*time.Second, true, false, true)
+			oldPlayer := newAsyncAdFakePlayer(90*time.Second, true, false, true)
 			oldPlayer.setPos(14 * time.Second) // maps to 20s Original
 			a.adoptPlayer(oldPlayer)
 			oldPlayer.SetRate(1.5)
@@ -1361,7 +1360,7 @@ func TestAdRestoreStagedViewRenderLifecycle(t *testing.T) {
 			a.initAdPlaybackState(id, opts)
 			a.playingSource, a.playingEpisode = "主线", "第1集"
 
-			staged := newAsyncAdFakePlayer(42*time.Second, false, true, true)
+			staged := newAsyncAdFakePlayer(96*time.Second, false, true, true)
 			staged.requireViewReady = true
 			staged.readyAfterViews = 2
 			setAdTestOpenHook(a, func(string) (mediaPlayer, error) { return staged, nil })
@@ -1420,14 +1419,14 @@ func TestAdRestoreStagedViewRenderLifecycle(t *testing.T) {
 		}
 		a.proxy = p
 		id, opts := seedFiltered42sSession(t, a, entry, srv.URL+"/pl.m3u8", p)
-		oldPlayer := newAsyncAdFakePlayer(36*time.Second, true, true, true)
+		oldPlayer := newAsyncAdFakePlayer(90*time.Second, true, true, true)
 		oldPlayer.setPos(14 * time.Second)
 		a.adoptPlayer(oldPlayer)
 		a.proxySession = id
 		a.initAdPlaybackState(id, opts)
 		a.playingSource, a.playingEpisode = "主线", "第1集"
 
-		neverReady := newAsyncAdFakePlayer(42*time.Second, false, true, false)
+		neverReady := newAsyncAdFakePlayer(96*time.Second, false, true, false)
 		neverReady.requireViewReady = true
 		neverReady.readyAfterViews = 999
 		setAdTestOpenHook(a, func(string) (mediaPlayer, error) { return neverReady, nil })
@@ -1452,7 +1451,7 @@ func TestAdRestoreStagedViewRenderLifecycle(t *testing.T) {
 		}
 
 		// Cancel via leavePlayer unmounts staged view, closes player, removes session.
-		staged2 := newAsyncAdFakePlayer(42*time.Second, false, true, false)
+		staged2 := newAsyncAdFakePlayer(96*time.Second, false, true, false)
 		staged2.requireViewReady = true
 		staged2.readyAfterViews = 999
 		setAdTestOpenHook(a, func(string) (mediaPlayer, error) { return staged2, nil })
@@ -1529,7 +1528,6 @@ func TestAdFilterSingleVariantStrongRepeatEndToEndAndRestore(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	// Use default preferences (AdFilter.Enabled defaults to true).
 	prefsPath := filepath.Join(t.TempDir(), "preferences.json")
 	cfg := &config.Config{URL: "https://config-sv.example.com/depot.json"}
 	entry := library.Entry{
@@ -1542,6 +1540,7 @@ func TestAdFilterSingleVariantStrongRepeatEndToEndAndRestore(t *testing.T) {
 		preferencesPath: prefsPath,
 		autoNext:        true,
 	}
+	a.preferences.AdFilter.Enabled = true
 	a.title = &titlePage{
 		name: "测试剧集",
 		item: library.Item{Entry: entry, Video: catalog.Video{ID: "vidSV", Name: "测试剧集"}},
@@ -1552,9 +1551,6 @@ func TestAdFilterSingleVariantStrongRepeatEndToEndAndRestore(t *testing.T) {
 		failed: map[string]string{},
 	}
 	defer a.close()
-	if !a.preferences.AdFilter.Enabled {
-		t.Fatal("defaultPlayerPreferences did not enable ad filter by default")
-	}
 
 	fake := newAsyncAdFakePlayer(2706240*time.Millisecond, true, true, false)
 	var openedURL string

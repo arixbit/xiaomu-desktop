@@ -74,7 +74,7 @@ func TestReadPlaybackPreferencesDefaultsAndInvalidFile(t *testing.T) {
 			Volume: 1, Rate: 1, AutoNext: true,
 			Danmaku:  defaultDanmakuPreferences(),
 			Subtitle: defSub,
-			AdFilter: adFilterPreferences{Enabled: true, DisabledSites: []string{"site:a"}},
+			AdFilter: adFilterPreferences{Enabled: false, DisabledSites: []string{"site:a"}},
 		}, false},
 		{`{"ad_filter":{"enabled":false}}`, playerPreferences{
 			Volume: 1, Rate: 1, AutoNext: true,
@@ -169,8 +169,8 @@ func TestAdFilterDisablePersistsExplicitFalse(t *testing.T) {
 	a := &app{preferencesPath: path}
 	defer a.close()
 	a.ensurePreferences()
-	if !a.preferences.AdFilter.Enabled {
-		t.Fatal("ensurePreferences did not default ad filter to enabled")
+	if a.preferences.AdFilter.Enabled {
+		t.Fatal("ensurePreferences defaulted the trial ad filter to enabled")
 	}
 	a.preferences.AdFilter.Enabled = false
 	a.preferences.AdFilter.DisabledSites = []string{"site:x"}

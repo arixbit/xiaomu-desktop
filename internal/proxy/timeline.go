@@ -74,6 +74,8 @@ const (
 	AdReasonSeqBridge    = "seq_bridge"
 	AdReasonShortBetween = "short_between"
 	AdReasonIntroShort   = "intro_short"
+	AdReasonTwoSegment   = "two_segment"
+	AdReasonGridSpot     = "grid_spot"
 )
 
 // RemovedRange is a half-open interval [Start, End) in Original playlist time.

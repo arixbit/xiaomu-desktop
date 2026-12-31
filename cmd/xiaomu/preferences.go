@@ -18,7 +18,8 @@ type adFilterPreferences struct {
 }
 
 func defaultAdFilterPreferences() adFilterPreferences {
-	return adFilterPreferences{Enabled: true}
+	// Trial builds stay off until the user turns the switch on.
+	return adFilterPreferences{}
 }
 
 func (p adFilterPreferences) normalized() adFilterPreferences {
@@ -56,9 +57,7 @@ func (p adFilterPreferences) effectiveEnabled(siteID string) (bool, string) {
 	if !p.Enabled {
 		return false, proxy.BypassDisabled
 	}
-	if siteID == "" {
-		return false, proxy.BypassUnknownSite
-	}
+	// Site ID is only an explicit user override. Detection never depends on it.
 	if p.isSiteDisabled(siteID) {
 		return false, proxy.BypassSiteDisabled
 	}
@@ -162,9 +161,8 @@ func (a *app) ensurePreferences() {
 		adFilter := a.preferences.AdFilter
 		a.preferences = defaultPlayerPreferences()
 		a.preferences.DisableAutoFailover = disableFailover
-		if len(adFilter.DisabledSites) > 0 {
-			a.preferences.AdFilter.DisabledSites = adFilter.DisabledSites
-		}
+		// Trial default is off. Keep an explicit choice made before rate init.
+		a.preferences.AdFilter = adFilter.normalized()
 	}
 	a.preferences.Danmaku = a.preferences.Danmaku.normalized()
 	a.preferences.Subtitle = a.preferences.Subtitle.normalized()

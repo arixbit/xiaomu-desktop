@@ -1174,6 +1174,10 @@ func adReasonLabel(code string) string {
 		return "两长夹一短"
 	case proxy.AdReasonIntroShort:
 		return "片头短块"
+	case proxy.AdReasonTwoSegment:
+		return "两片插播"
+	case proxy.AdReasonGridSpot:
+		return "独立短段"
 	default:
 		return code
 	}
@@ -1238,8 +1242,8 @@ func (a *app) adFilterStatsSection(c *ui.Context) {
 				i := idx
 				rng := r
 				secs := int(math.Round(rng.Duration().Seconds()))
-				line := fmt.Sprintf("%s–%s · %d秒 · %d分 · %s",
-					playerClock(rng.Start), playerClock(rng.End), secs, rng.Score, formatAdReasons(rng.Reasons))
+				line := fmt.Sprintf("%s–%s · %d秒 · %s",
+					playerClock(rng.Start), playerClock(rng.End), secs, formatAdReasons(rng.Reasons))
 				ui.Row(c.Key(fmt.Sprintf("ad-range-%d", i))).Gap(6).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, line).FontSize(10.5).FontFeatures("tnum").TextColor(ui.RGBA(228, 234, 250, 0.86)).SingleLine()
 					btn := playerPopoverSmallChip(c, "从此段回看", fmt.Sprintf("从此段回看 %d", i+1), "恢复原版并定位到此段原始起点")

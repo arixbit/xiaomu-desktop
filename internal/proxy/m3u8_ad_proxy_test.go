@@ -26,11 +26,12 @@ func buildProxyAdVOD() string {
 }
 
 func buildProxyAdVODCleanIntro() string {
+	// Opening cue on another path, with enough following programme for v5.
 	var b strings.Builder
-	b.WriteString("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n")
-	b.WriteString("#EXT-X-CUE-OUT:12.0\n#EXTINF:6.0,\nad_1.ts\n#EXTINF:6.0,\nad_2.ts\n#EXT-X-CUE-IN\n")
-	for i := 1; i <= 10; i++ {
-		fmt.Fprintf(&b, "#EXTINF:6.0,\nseg_%02d.ts\n", i)
+	b.WriteString("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n#EXT-X-PLAYLIST-TYPE:VOD\n")
+	b.WriteString("#EXT-X-CUE-OUT:20\n#EXTINF:10.0,\ninsert/ad_1.ts\n#EXTINF:10.0,\ninsert/ad_2.ts\n#EXT-X-CUE-IN\n")
+	for i := 1; i <= 12; i++ {
+		fmt.Fprintf(&b, "#EXTINF:10.0,\nseg_%02d.ts\n", i)
 	}
 	b.WriteString("#EXT-X-ENDLIST\n")
 	return b.String()
@@ -45,7 +46,7 @@ func TestAdFilterProxyNoExtraRequestsAndPrefetchSkipsRemoved(t *testing.T) {
 			plHits.Add(1)
 			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 			_, _ = io.WriteString(w, playlist)
-		case "/ad_1.ts", "/ad_2.ts":
+		case "/insert/ad_1.ts", "/insert/ad_2.ts":
 			adHits.Add(1)
 			_, _ = io.WriteString(w, "AD")
 		case "/seg_02.ts":
@@ -256,7 +257,7 @@ func TestAdFilterProxyPreviewHeadMasterLiveAndRestore(t *testing.T) {
 		case "/nested/vod.m3u8":
 			vodHits.Add(1)
 			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
-			_, _ = io.WriteString(w, strings.Replace(playlist, "seg_01.ts", cross.URL+"/seg_01.ts", 1))
+			_, _ = io.WriteString(w, strings.Replace(playlist, "seg_12.ts", cross.URL+"/seg_12.ts", 1))
 		case "/master.m3u8":
 			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 			_, _ = io.WriteString(w, "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000000\nchild.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2000000\nchild_hd.m3u8\n")
@@ -268,7 +269,7 @@ func TestAdFilterProxyPreviewHeadMasterLiveAndRestore(t *testing.T) {
 			n := liveHits.Add(1)
 			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 			fmt.Fprintf(w, "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-MEDIA-SEQUENCE:%d\n#EXTINF:6.0,\nl%d.ts\n", n, n)
-		case "/nested/ad_1.ts", "/nested/ad_2.ts":
+		case "/nested/insert/ad_1.ts", "/nested/insert/ad_2.ts":
 			if r.Header.Get("Authorization") != "Bearer secret" {
 				http.Error(w, "missing auth", http.StatusUnauthorized)
 				return
@@ -367,7 +368,17 @@ func TestAdFilterProxyPreviewHeadMasterLiveAndRestore(t *testing.T) {
 	if adResp.StatusCode != http.StatusOK || string(adData) != "AD" {
 		t.Fatalf("restored same-origin segment failed: status=%d body=%q", adResp.StatusCode, adData)
 	}
-	crossResp, err := http.Get(restURIs[2])
+	var crossURI string
+	for _, u := range restURIs {
+		if strings.Contains(u, "seg_12.ts") {
+			crossURI = u
+			break
+		}
+	}
+	if crossURI == "" {
+		t.Fatal("restored playlist missing cross-origin segment")
+	}
+	crossResp, err := http.Get(crossURI)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -788,10 +799,9 @@ func TestAdFilterProxyNonHLSRootBypassRangePrefetchAndExtensionlessHLS(t *testin
 func TestAdFilterProxySafeSingleVariantMasterFlowAndRestore(t *testing.T) {
 	var rb strings.Builder
 	rb.WriteString("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n")
-	rb.WriteString("#EXT-X-DISCONTINUITY\n#EXT-X-KEY:METHOD=NONE\n#EXT-X-CUE-OUT:12.0\n#EXTINF:6.0,\nad_1.ts\n#EXTINF:6.0,\nad_2.ts\n#EXT-X-CUE-IN\n")
-	rb.WriteString("#EXT-X-DISCONTINUITY\n#EXT-X-KEY:METHOD=NONE\n")
-	for i := 1; i <= 10; i++ {
-		fmt.Fprintf(&rb, "#EXTINF:6.0,\nseg_%02d.ts\n", i)
+	rb.WriteString("#EXT-X-KEY:METHOD=NONE\n#EXT-X-CUE-OUT:20\n#EXTINF:10.0,\ninsert/ad_1.ts\n#EXTINF:10.0,\ninsert/ad_2.ts\n#EXT-X-CUE-IN\n")
+	for i := 1; i <= 12; i++ {
+		fmt.Fprintf(&rb, "#EXTINF:10.0,\nseg_%02d.ts\n", i)
 	}
 	rb.WriteString("#EXT-X-ENDLIST\n")
 	relChild := rb.String()
@@ -831,8 +841,8 @@ func TestAdFilterProxySafeSingleVariantMasterFlowAndRestore(t *testing.T) {
 						<-childGate
 					}
 					w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
-					_, _ = io.WriteString(w, strings.Replace(relChild, "seg_01.ts", cross.URL+"/seg_01.ts", 1))
-				case "/cdn/v2/ad_1.ts", "/cdn/v2/ad_2.ts":
+					_, _ = io.WriteString(w, strings.Replace(relChild, "seg_12.ts", cross.URL+"/seg_12.ts", 1))
+				case "/cdn/v2/insert/ad_1.ts", "/cdn/v2/insert/ad_2.ts":
 					adHits.Add(1)
 					if r.Header.Get("Authorization") != "Bearer master-tok" {
 						http.Error(w, "missing auth", http.StatusUnauthorized)
@@ -963,7 +973,7 @@ func TestAdFilterProxySafeSingleVariantMasterFlowAndRestore(t *testing.T) {
 				t.Fatalf("filtered child leaked ad or METHOD=NONE: %s", childBodies[0])
 			}
 			plan, ok := p.AdPlan(onID)
-			if !ok || plan.Status != AdStatusFiltered || plan.OrigDuration != 72*time.Second || plan.PlaybackDuration != 60*time.Second {
+			if !ok || plan.Status != AdStatusFiltered || plan.OrigDuration != 140*time.Second || plan.PlaybackDuration != 120*time.Second {
 				t.Fatalf("unexpected child plan: (%+v, %v)", plan, ok)
 			}
 
@@ -1040,7 +1050,17 @@ func TestAdFilterProxySafeSingleVariantMasterFlowAndRestore(t *testing.T) {
 			if adR.StatusCode != http.StatusOK || string(adBody) != "AD" {
 				t.Fatalf("restored redirected child same-origin segment failed: %d %q", adR.StatusCode, adBody)
 			}
-			crossR, err := http.Get(restURIs[2])
+			var crossURI string
+			for _, u := range restURIs {
+				if strings.Contains(u, "seg_12.ts") {
+					crossURI = u
+					break
+				}
+			}
+			if crossURI == "" {
+				t.Fatal("restored child missing cross-origin segment")
+			}
+			crossR, err := http.Get(crossURI)
 			if err != nil {
 				t.Fatal(err)
 			}
