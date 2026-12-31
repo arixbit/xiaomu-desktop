@@ -410,6 +410,11 @@ func (a *app) recordHistory(p mediaPlayer, now time.Time) {
 	switch {
 	case a.hasEpisodes() && a.playingEpisode != "":
 		t := a.title
+		origPos := a.playbackToOrigForPlayer(p, p.Position()).Seconds()
+		origDur := a.playbackOrigDuration(p.Duration()).Seconds()
+		if p.Ended() && origDur > 0 {
+			origPos = origDur
+		}
 		a.history.noted = now
 		a.history.note(historyEntry{
 			Name:      t.name,
@@ -422,8 +427,8 @@ func (a *app) recordHistory(p mediaPlayer, now time.Time) {
 			VideoID:   string(t.item.Video.ID),
 			Line:      a.playingSource,
 			Episode:   a.playingEpisode,
-			Position:  position,
-			Duration:  duration,
+			Position:  origPos,
+			Duration:  origDur,
 			Updated:   now,
 		})
 	case a.playingMedia && a.playingMediaItem != "":

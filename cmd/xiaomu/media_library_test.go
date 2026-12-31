@@ -187,6 +187,9 @@ func TestHomeContinueWatchingResumesPrivateMediaLocalAndSite(t *testing.T) {
 			io.WriteString(w, `{"name":"纸月亮","id":"movie","type":"Movie","mediaSources":[{"id":"original","protocol":"File","container":"mp4","supportsDirectPlay":true}]}`)
 		case "/cms":
 			fmt.Fprintf(w, `{"list":[{"vod_id":7,"vod_name":"山间来信","vod_play_from":"示例线路","vod_play_url":"第1集$http://%s/site.mp4"}]}`, r.Host)
+		case "/site.mp4":
+			w.Header().Set("Content-Type", "video/mp4")
+			http.ServeContent(w, r, "site.mp4", time.Time{}, strings.NewReader("0000ftypisom"))
 		default:
 			t.Errorf("unexpected request to %s", r.URL.Path)
 			http.NotFound(w, r)
@@ -228,6 +231,14 @@ func TestHomeContinueWatchingResumesPrivateMediaLocalAndSite(t *testing.T) {
 	var opened string
 	a.open = func(raw string) (*ui.VideoPlayer, error) {
 		opened = playedURL(t, raw)
+		if a.proxy != nil && strings.HasPrefix(raw, a.proxy.Base()) && strings.HasSuffix(opened, "/site.mp4") {
+			req, _ := http.NewRequest(http.MethodGet, raw, nil)
+			req.Header.Set("Range", "bytes=0-1")
+			if resp, err := http.DefaultClient.Do(req); err == nil {
+				_, _ = io.Copy(io.Discard, resp.Body)
+				resp.Body.Close()
+			}
+		}
 		return ui.NewVideoPlayer(&timedVideo{})
 	}
 	a.openLocal = func(raw string) (*ui.VideoPlayer, error) {

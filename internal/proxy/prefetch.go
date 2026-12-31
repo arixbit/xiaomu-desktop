@@ -24,7 +24,7 @@ const (
 // servePrefetch accelerates large non-HLS range streams (such as cloud-drive 4K MP4/MKV
 // files throttled per connection) using bounded concurrent range reads.
 // Returns true if the response was completely handled; false falls back to direct proxy.
-func (p *Proxy) servePrefetch(w http.ResponseWriter, r *http.Request, sess *proxySession, target string, headers boundHeaders) bool {
+func (p *Proxy) servePrefetch(w http.ResponseWriter, r *http.Request, sess *proxySession, target string, headers boundHeaders, releaseFlight func()) bool {
 	reqStart, reqEnd, hasRange, ok := parseSingleByteRange(r.Header.Get("Range"))
 	if !ok {
 		return false
@@ -76,6 +76,9 @@ func (p *Proxy) servePrefetch(w http.ResponseWriter, r *http.Request, sess *prox
 	if err != nil {
 		return errors.Is(err, context.Canceled)
 	}
+	if playlist(ct, "") || (actualStart == 0 && (hasEXTM3UPrefix(firstData) || couldBeM3U8Prefix(firstData, actualEnd < total-1))) {
+		return false
+	}
 
 	finalEnd := total - 1
 	if reqEnd >= 0 && reqEnd < finalEnd {
@@ -83,6 +86,21 @@ func (p *Proxy) servePrefetch(w http.ResponseWriter, r *http.Request, sess *prox
 	}
 	if finalEnd < reqStart {
 		return false
+	}
+
+	var (
+		plan      AdPlan
+		onPlan    func(AdPlan)
+		published bool
+	)
+	if sess != nil && sess.adFilterActive() && (actualStart == 0 || isDefiniteNonHLSContentType(ct)) {
+		plan, onPlan, published = sess.publishNonHLSBypass()
+	}
+	if releaseFlight != nil {
+		releaseFlight()
+	}
+	if published && onPlan != nil {
+		onPlan(plan)
 	}
 
 	if ct != "" {

@@ -167,7 +167,9 @@ func (a *app) handleKeyboard(c *ui.Context) {
 		return
 	}
 	if c.Shortcut(0, ui.KeyLeft) {
-		p.Seek(min(max(p.Position()-10*time.Second, 0), p.Duration()))
+		target := min(max(p.Position()-10*time.Second, 0), p.Duration())
+		p.Seek(target)
+		a.noteAdPlayerSeek(target, a.adNow(c.Now()))
 		a.syncNowPlayingState()
 		a.showPlayerOSD("快退 10 秒")
 		a.playerOverlay.hideAt = c.Now().Add(playerOverlayIdle)

@@ -6,8 +6,63 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+
+	"github.com/arixbit/xiaomu-desktop/internal/proxy"
 )
+
+type adFilterPreferences struct {
+	Enabled       bool     `json:"enabled"`
+	DisabledSites []string `json:"disabled_sites,omitempty"`
+}
+
+func defaultAdFilterPreferences() adFilterPreferences {
+	// Trial builds stay off until the user turns the switch on.
+	return adFilterPreferences{}
+}
+
+func (p adFilterPreferences) normalized() adFilterPreferences {
+	if len(p.DisabledSites) == 0 {
+		p.DisabledSites = nil
+		return p
+	}
+	seen := make(map[string]struct{}, len(p.DisabledSites))
+	out := make([]string, 0, len(p.DisabledSites))
+	for _, s := range p.DisabledSites {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		if _, dup := seen[s]; dup {
+			continue
+		}
+		seen[s] = struct{}{}
+		out = append(out, s)
+	}
+	if len(out) == 0 {
+		p.DisabledSites = nil
+		return p
+	}
+	slices.Sort(out)
+	p.DisabledSites = out
+	return p
+}
+
+func (p adFilterPreferences) isSiteDisabled(siteID string) bool {
+	return siteID != "" && slices.Contains(p.DisabledSites, siteID)
+}
+
+func (p adFilterPreferences) effectiveEnabled(siteID string) (bool, string) {
+	if !p.Enabled {
+		return false, proxy.BypassDisabled
+	}
+	// Site ID is only an explicit user override. Detection never depends on it.
+	if p.isSiteDisabled(siteID) {
+		return false, proxy.BypassSiteDisabled
+	}
+	return true, ""
+}
 
 type subtitlePreferences struct {
 	Scale         float64 `json:"scale"`
@@ -39,9 +94,10 @@ type playerPreferences struct {
 	Subtitle  subtitlePreferences `json:"subtitle"`
 	TMDBToken string              `json:"tmdb_token,omitempty"`
 
-	DisableAutoLocalPoster bool `json:"disable_auto_local_poster,omitempty"`
-	DisableAutoFailover    bool `json:"disable_auto_failover,omitempty"`
-	SidebarCollapsed       bool `json:"sidebar_collapsed,omitempty"`
+	DisableAutoLocalPoster bool                `json:"disable_auto_local_poster,omitempty"`
+	DisableAutoFailover    bool                `json:"disable_auto_failover,omitempty"`
+	SidebarCollapsed       bool                `json:"sidebar_collapsed,omitempty"`
+	AdFilter               adFilterPreferences `json:"ad_filter"`
 }
 
 func defaultPlayerPreferences() playerPreferences {
@@ -51,6 +107,7 @@ func defaultPlayerPreferences() playerPreferences {
 		AutoNext: true,
 		Danmaku:  defaultDanmakuPreferences(),
 		Subtitle: defaultSubtitlePreferences(),
+		AdFilter: defaultAdFilterPreferences(),
 	}
 }
 
@@ -76,6 +133,7 @@ func readPlayerPreferences(path string) (playerPreferences, error) {
 	}
 	p.Danmaku = p.Danmaku.normalized()
 	p.Subtitle = p.Subtitle.normalized()
+	p.AdFilter = p.AdFilter.normalized()
 	p.TMDBToken = strings.TrimSpace(p.TMDBToken)
 	return p, nil
 }
@@ -100,11 +158,15 @@ func (a *app) restorePreferences() {
 func (a *app) ensurePreferences() {
 	if a.preferences.Rate == 0 {
 		disableFailover := a.preferences.DisableAutoFailover
+		adFilter := a.preferences.AdFilter
 		a.preferences = defaultPlayerPreferences()
 		a.preferences.DisableAutoFailover = disableFailover
+		// Trial default is off. Keep an explicit choice made before rate init.
+		a.preferences.AdFilter = adFilter.normalized()
 	}
 	a.preferences.Danmaku = a.preferences.Danmaku.normalized()
 	a.preferences.Subtitle = a.preferences.Subtitle.normalized()
+	a.preferences.AdFilter = a.preferences.AdFilter.normalized()
 }
 
 func (a *app) savePreferences() error {

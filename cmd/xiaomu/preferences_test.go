@@ -3,6 +3,8 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/arixbit/xiaomu-desktop/internal/iptv"
@@ -53,28 +55,50 @@ func TestPlaybackPreferencesSurviveRestartAndLivePlayback(t *testing.T) {
 
 func TestReadPlaybackPreferencesDefaultsAndInvalidFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "preferences.json")
-	if got, err := readPlayerPreferences(path); err != nil || got != defaultPlayerPreferences() {
+	if got, err := readPlayerPreferences(path); err != nil || !reflect.DeepEqual(got, defaultPlayerPreferences()) {
 		t.Fatalf("missing file: %+v %v", got, err)
 	}
 	defSub := defaultSubtitlePreferences()
+	defAd := defaultAdFilterPreferences()
 	for _, tc := range []struct {
 		data string
 		want playerPreferences
 		bad  bool
 	}{
-		{`{"auto_next":false}`, playerPreferences{Volume: 1, Rate: 1, Danmaku: defaultDanmakuPreferences(), Subtitle: defSub}, false},
-		{`{"disable_auto_failover":true}`, playerPreferences{Volume: 1, Rate: 1, AutoNext: true, DisableAutoFailover: true, Danmaku: defaultDanmakuPreferences(), Subtitle: defSub}, false},
-		{`{"volume":0,"rate":2}`, playerPreferences{Volume: 0, Rate: 2, AutoNext: true, Danmaku: defaultDanmakuPreferences(), Subtitle: defSub}, false},
+		{`{"auto_next":false}`, playerPreferences{Volume: 1, Rate: 1, Danmaku: defaultDanmakuPreferences(), Subtitle: defSub, AdFilter: defAd}, false},
+		{`{"disable_auto_failover":true}`, playerPreferences{Volume: 1, Rate: 1, AutoNext: true, DisableAutoFailover: true, Danmaku: defaultDanmakuPreferences(), Subtitle: defSub, AdFilter: defAd}, false},
+		{`{"volume":0,"rate":2}`, playerPreferences{Volume: 0, Rate: 2, AutoNext: true, Danmaku: defaultDanmakuPreferences(), Subtitle: defSub, AdFilter: defAd}, false},
 		{`{"volume":4,"rate":-1}`, defaultPlayerPreferences(), false},
+		{`{"ad_filter":{}}`, defaultPlayerPreferences(), false},
+		{`{"ad_filter":{"disabled_sites":["site:a"]}}`, playerPreferences{
+			Volume: 1, Rate: 1, AutoNext: true,
+			Danmaku:  defaultDanmakuPreferences(),
+			Subtitle: defSub,
+			AdFilter: adFilterPreferences{Enabled: false, DisabledSites: []string{"site:a"}},
+		}, false},
+		{`{"ad_filter":{"enabled":false}}`, playerPreferences{
+			Volume: 1, Rate: 1, AutoNext: true,
+			Danmaku:  defaultDanmakuPreferences(),
+			Subtitle: defSub,
+			AdFilter: adFilterPreferences{Enabled: false},
+		}, false},
+		{`{"ad_filter":{"enabled":false,"disabled_sites":[" site:b ","","site:a","site:b"]}}`, playerPreferences{
+			Volume: 1, Rate: 1, AutoNext: true,
+			Danmaku:  defaultDanmakuPreferences(),
+			Subtitle: defSub,
+			AdFilter: adFilterPreferences{Enabled: false, DisabledSites: []string{"site:a", "site:b"}},
+		}, false},
 		{`{"danmaku":{"enabled":true,"api":"https://example.com/api/v2","size":999,"opacity":-1}}`, playerPreferences{
 			Volume: 1, Rate: 1, AutoNext: true,
 			Danmaku:  danmakuPreferences{Enabled: true, API: "https://example.com/api/v2", Size: 22, Opacity: 0.85, Speed: 0.5, Area: 0.5, MergeRepeat: true, ProtectSubtitle: true},
 			Subtitle: defSub,
+			AdFilter: defAd,
 		}, false},
 		{`{"danmaku":{"speed":0.25,"area":0.75,"protect_subtitle":false}}`, playerPreferences{
 			Volume: 1, Rate: 1, AutoNext: true,
 			Danmaku:  danmakuPreferences{Size: 22, Opacity: 0.85, Speed: 0.25, Area: 0.75, MergeRepeat: true, ProtectSubtitle: false},
 			Subtitle: defSub,
+			AdFilter: defAd,
 		}, false},
 		{`{"danmaku":{"density":"low","hide_top":true,"hide_bottom":true,"hide_color":true,"merge_repeat":false,"protect_subtitle":true,"blocked":" 剧透, 广告 "}}`, playerPreferences{
 			Volume: 1, Rate: 1, AutoNext: true,
@@ -84,16 +108,19 @@ func TestReadPlaybackPreferencesDefaultsAndInvalidFile(t *testing.T) {
 				MergeRepeat: false, ProtectSubtitle: true, Blocked: "剧透, 广告",
 			},
 			Subtitle: defSub,
+			AdFilter: defAd,
 		}, false},
 		{`{"subtitle":{"scale":1.5,"pos":85,"prefer_chinese":false,"assrt_token":" tok123 "}}`, playerPreferences{
 			Volume: 1, Rate: 1, AutoNext: true,
 			Danmaku:  defaultDanmakuPreferences(),
 			Subtitle: subtitlePreferences{Scale: 1.5, Pos: 85, PreferChinese: false, ASSRTToken: "tok123"},
+			AdFilter: defAd,
 		}, false},
 		{`{"subtitle":{"scale":9,"pos":10}}`, playerPreferences{
 			Volume: 1, Rate: 1, AutoNext: true,
 			Danmaku:  defaultDanmakuPreferences(),
 			Subtitle: subtitlePreferences{Scale: 1.0, Pos: 100, PreferChinese: true},
+			AdFilter: defAd,
 		}, false},
 		{`{"danmaku":{"density":"bogus"}}`, defaultPlayerPreferences(), false},
 		{`{"danmaku":{"speed":0,"area":2}}`, defaultPlayerPreferences(), false},
@@ -104,7 +131,7 @@ func TestReadPlaybackPreferencesDefaultsAndInvalidFile(t *testing.T) {
 			t.Fatal(err)
 		}
 		got, err := readPlayerPreferences(path)
-		if got != tc.want || (err != nil) != tc.bad {
+		if !reflect.DeepEqual(got, tc.want) || (err != nil) != tc.bad {
 			t.Fatalf("%s: %+v, %v", tc.data, got, err)
 		}
 	}
@@ -122,7 +149,7 @@ func TestPlaybackPreferencesDoNotOverwriteUnreadableFile(t *testing.T) {
 
 	a := &app{}
 	a.restorePreferences()
-	if a.preferences != defaultPlayerPreferences() || a.status == "" {
+	if !reflect.DeepEqual(a.preferences, defaultPlayerPreferences()) || a.status == "" {
 		t.Fatalf("startup did not use defaults and report the error: %q", a.status)
 	}
 	a.preferences.Volume = 0.5
@@ -134,5 +161,34 @@ func TestPlaybackPreferencesDoNotOverwriteUnreadableFile(t *testing.T) {
 	}
 	if saveErr == nil {
 		t.Fatal("save reported success despite failing to load the file")
+	}
+}
+
+func TestAdFilterDisablePersistsExplicitFalse(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "preferences.json")
+	a := &app{preferencesPath: path}
+	defer a.close()
+	a.ensurePreferences()
+	if a.preferences.AdFilter.Enabled {
+		t.Fatal("ensurePreferences defaulted the trial ad filter to enabled")
+	}
+	a.preferences.AdFilter.Enabled = false
+	a.preferences.AdFilter.DisabledSites = []string{"site:x"}
+	if err := a.savePreferences(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"enabled": false`) && !strings.Contains(string(data), `"enabled":false`) {
+		t.Fatalf("saved preferences omitted explicit false: %s", data)
+	}
+	got, err := readPlayerPreferences(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.AdFilter.Enabled || !reflect.DeepEqual(got.AdFilter.DisabledSites, []string{"site:x"}) {
+		t.Fatalf("reloaded preferences lost explicit disable: %+v", got.AdFilter)
 	}
 }

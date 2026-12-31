@@ -113,6 +113,8 @@ type app struct {
 	skipPlayback      seriesSkipPlayback
 	focusSearchGrid   bool
 	preferences       playerPreferences
+	adPolicyVersion   uint64
+	adFilter          adPlaybackState
 	sidebarCollapsed  bool
 	danmaku           danmakuState
 	preferencesPath   string
@@ -260,6 +262,7 @@ func (a *app) play() {
 }
 
 func (a *app) closeCurrentPlayer() {
+	a.cancelPendingAdRestore()
 	a.closeShareDialog()
 	a.episodeOpening = nil
 	a.clearWebDAVPlayback()
@@ -318,6 +321,7 @@ func (a *app) adoptPlayer(p mediaPlayer) {
 	a.playingSource, a.playingEpisode = "", ""
 	a.playingSourceIdx, a.playingEpisodeIdx = -1, -1
 	a.playingStreams, a.playingStreamIdx = nil, 0
+	a.adFilter = adPlaybackState{nowFn: a.adFilter.nowFn}
 }
 
 func (a *app) ensureProxy() (*proxy.Proxy, error) {
@@ -374,18 +378,59 @@ func (a *app) openProxySession(cfg proxy.SessionConfig, keepCurrent bool) bool {
 // preserves its filename extension and applies bounded range prefetch for
 // non-HLS cloud-drive media.
 func (a *app) openPlaybackStream(stream catalog.Stream, keepCurrent bool) bool {
+	return a.openPlaybackStreamWithOptions(stream, keepCurrent, openPlaybackOptions{})
+}
+
+func (a *app) openPlaybackStreamWithOptions(stream catalog.Stream, keepCurrent bool, opts openPlaybackOptions) bool {
 	raw := strings.TrimSpace(stream.URL)
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		a.status = "请输入 http 或 https 播放地址"
 		return false
 	}
-	return a.openProxySession(proxy.SessionConfig{
-		URL:      raw,
-		Headers:  stream.Headers,
-		Filename: stream.Filename,
-		Prefetch: !stream.IsHLS,
-	}, keepCurrent)
+	p, err := a.ensureProxy()
+	if err != nil {
+		a.status = "代理启动失败：" + err.Error()
+		return false
+	}
+	oldSession := a.proxySession
+	if !keepCurrent {
+		a.closeCurrentPlayer()
+		if oldSession != "" {
+			p.RemoveSession(oldSession)
+			a.proxySession = ""
+			oldSession = ""
+		}
+	}
+	cfg := proxy.SessionConfig{
+		URL:          raw,
+		Headers:      stream.Headers,
+		Filename:     stream.Filename,
+		Prefetch:     !stream.IsHLS,
+		PlaybackKind: opts.kind,
+		AdPolicy:     opts.adPolicy,
+	}
+	if opts.kind == proxy.PlaybackKindEpisode {
+		cfg.OnAdPlan = a.makeAdPlanCallback()
+	}
+	sessID, localURL := p.RegisterSession(cfg)
+	player, err := a.openMediaURL(localURL)
+	if err != nil {
+		p.RemoveSession(sessID)
+		a.status = "无法打开：" + err.Error()
+		a.syncNowPlaying()
+		return false
+	}
+	a.adoptPlayer(player)
+	if oldSession != "" && oldSession != sessID {
+		p.RemoveSession(oldSession)
+	}
+	a.proxySession = sessID
+	a.initAdPlaybackState(sessID, opts)
+	a.setSeekPreviewMedia(seekPreviewMedia{target: localURL})
+	a.playingLive, a.playingDirect = false, false
+	a.status = "正在播放"
+	return true
 }
 
 func (a *app) openMediaURL(localURL string) (mediaPlayer, error) {
@@ -486,6 +531,10 @@ func (a *app) playURL(raw string, headers map[string]string) bool {
 // warm. Replacement opens stage headers under an isolated /u?sid=... session so
 // the current player stays unaffected until the new stream actually opens.
 func (a *app) openPlaybackURL(raw string, headers map[string]string, keepCurrent bool) bool {
+	return a.openPlaybackURLWithOptions(raw, headers, keepCurrent, openPlaybackOptions{})
+}
+
+func (a *app) openPlaybackURLWithOptions(raw string, headers map[string]string, keepCurrent bool, opts openPlaybackOptions) bool {
 	raw = strings.TrimSpace(raw)
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
@@ -499,7 +548,23 @@ func (a *app) openPlaybackURL(raw string, headers map[string]string, keepCurrent
 	}
 	oldSession := a.proxySession
 	var sessID, localURL string
-	if keepCurrent {
+	if opts.kind == proxy.PlaybackKindEpisode {
+		if !keepCurrent {
+			a.closeCurrentPlayer()
+			if oldSession != "" {
+				p.RemoveSession(oldSession)
+				a.proxySession = ""
+				oldSession = ""
+			}
+		}
+		sessID, localURL = p.RegisterWrapSessionWithConfig(proxy.SessionConfig{
+			URL:          raw,
+			Headers:      headers,
+			PlaybackKind: opts.kind,
+			AdPolicy:     opts.adPolicy,
+			OnAdPlan:     a.makeAdPlanCallback(),
+		})
+	} else if keepCurrent {
 		sessID, localURL = p.RegisterWrapSession(raw, headers)
 	} else {
 		a.closeCurrentPlayer()
@@ -521,13 +586,14 @@ func (a *app) openPlaybackURL(raw string, headers map[string]string, keepCurrent
 		return false
 	}
 	a.adoptPlayer(player)
-	if keepCurrent {
+	if keepCurrent && opts.kind != proxy.PlaybackKindEpisode {
 		p.SetHeadersFor(raw, headers)
 	}
 	if oldSession != "" && oldSession != sessID {
 		p.RemoveSession(oldSession)
 	}
 	a.proxySession = sessID
+	a.initAdPlaybackState(sessID, opts)
 	a.setSeekPreviewMedia(seekPreviewMedia{target: localURL})
 	a.playingLive, a.playingDirect = false, false
 	a.status = "正在播放"
@@ -584,7 +650,7 @@ func (a *app) pauseForWindowHide() {
 		}
 		// Persist the current position once playback and any resume seek settle.
 		if a.player.Ready() && a.player.Err() == nil && a.playFailure == nil &&
-			a.resumeAt == 0 && !a.autoNextPending {
+			a.resumeAt == 0 && !a.adFilter.hasPendingOrig && !a.adFilter.restore.active && !a.autoNextPending {
 			a.recordHistory(a.player, time.Now())
 		}
 	}
